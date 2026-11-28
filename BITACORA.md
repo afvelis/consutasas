@@ -10,9 +10,9 @@
 | Campo | Valor |
 |-------|-------|
 | **Rama** | `feat/ledger-casos` |
-| **HEAD** | `1153fa7` fix(registrar): congelar botón tras registrar, añadir corrección de operaciones |
+| **HEAD** | `e2c4e5b` feat(cuentas): alertas de cuentas negativas + flujo interno entre cuentas |
 | **Prod URL** | https://afvelis.github.io/consutasas/ |
-| **Avance testing** | 40% (Task 3/5 completado, 4/5 en progreso, 6/5 pendiente) |
+| **Avance testing** | 50% (Task 3/5 completado, 4/5 en progreso, 6/5 completado) |
 | **Último fix aplicado** | Cloudflare CDN cache-bypass (no-cache headers + random query param) |
 
 ---
@@ -81,12 +81,9 @@
 
 1. ✅ Cloudflare fix confirmado
 2. ✅ Task 3/5 Casos completado
-3. 🔲 Task 4/5 Cuentas — en progreso: explorar UI, verificar cuentas, saldos, movimientos
-4. **NUEVO: Task 6/5 — Alertas de cuentas + Flujo interno**
-   - Módulo de alertas para cuentas con saldo negativo
-   - Formulario de flujo interno entre cuentas
-   - Botones rápidos: "Registrar aporte" / "Flujo interno" desde alertas
-5. Task 5/5: Balance y Histórico
+3. ✅ Task 4/5 Cuentas — UI validada + alertas implementadas
+4. ✅ Task 6/5 — Alertas de cuentas + Flujo interno COMPLETADO
+5. Task 5/5: Balance y Histórico (pendiente)
 6. Si todo pasa → push to gh-pages y declarar listo para producción
 
 ---
@@ -105,3 +102,11 @@
   - Funciones existentes: createContribution, createWithdrawal, createExchange
   - Todo el contexto técnico detallado en RELEVO.md §6
   - Próxima sesión debe leer RELEVO.md primero y continuar desde §6.10
+- [2026-11-28 19:40Z] **Task 6/5 implementado y completado** ✅
+  - Panel de alertas: detecta cuentas con saldo < 0, muestra deficit y acciones
+  - Botón "Registrar aporte" → abre dialog contribución pre-llenado (account, monto, fecha)
+  - Botón "Flujo interno" → abre dialog con select de origen/destino + motivo
+  - Validación completa: IDs, monto > 0, from != to, fecha, cuentas, tasa para cross-currency
+  - Usa createExchange internamente (ya existente), hideAllDialogs al éxito
+  - Integración con renderCuentas(): alertas se refrescan automáticamente tras corrección
+  - Tests: 43/43 OK | Reviewer aprobó | Commit: e2c4e5b

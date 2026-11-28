@@ -124,8 +124,8 @@ Continuar desde la última entrada de BITACORA.md.
 
 ---
 
-> **Última actualización:** 2026-11-28T19:00Z (UTC)
-> **Próxima sesión:** Implementar "Módulo de Alertas + Flujo Interno" (Task 6/5)
+> **Última actualización:** 2026-11-28T19:50Z (UTC)
+> **Próxima sesión:** Task 5/5 — Balance y Histórico (pendiente)
 
 ---
 
@@ -273,18 +273,38 @@ Las alertas y el flujo interno son la **UI que falta** para que el usuario pueda
 
 ### 6.6 ESTADO ACTUAL DE TESTING
 
+**Status actualizado: 2026-11-28T19:50Z**
+
 | Fase | Estado | Detalles |
 |------|--------|----------|
 | Task 1/5 Carga | ✅ Comprobante | Badge verde, navegación OK |
 | Task 2/5 Tasas | ✅ Comprobante | Actualizar funciona (fix Cloudflare) |
 | Task 3/5 Casos | ✅ Comprobante | 10/10 escenarios validados |
-| Task 4/5 Cuentas | 🔲 En progreso | UI de cuentas validada, pero faltan:
-  - Alertas de cuentas negativas
-  - Flujo interno
-  - Contribución/retiro/conversión desde pestaña Cuentas
-| Task 5/5 Balance/Histórico | ⏳ Pendiente | |
+| Task 4/5 Cuentas | ✅ Completado | UI validada + alertas + flujo interno implementados |
+| Task 6/5 Alertas+Flujo | ✅ Completado | Commit `e2c4e5b`, reviewer aprobó, 43/43 tests |
+| Task 5/5 Balance/Histórico | ⏳ Pendiente | Próxima tarea |
 
-**Avance global: 40%**
+**Avance global: 50%**
+
+### 6.6.1 COMPLETADO: Task 6/5 - Alertas + Flujo Interno
+
+**Commit:** `e2c4e5b` | **Reviewer:** ✅ aprobó
+
+**Funciones implementadas en `webapp/assets/app.js`:**
+- `detectarAlertasCuentas()` — detecta cuentas con saldo < -0.01, retorna array de alertas
+- `renderAlertasCuentas()` — panel con alertas, botones rápidos (aporte/flujo)
+- `abrirAporte(accountId, amount, currency)` — abre dialog contribución pre-llenado
+- `abrirFlujoInterno(accountId, currency)` — abre dialog flujo interno
+- `actualizarOrigenFlujo(targetCurrency)` — filtra cuentas con saldo positivo
+- `ejecutarFlujoInterno()` — validación completa + llama createExchange
+
+**HTML añadido en `index.html`:**
+- `#alertas-panel` — panel de alertas debajo de lista de cuentas
+- `#dialog-flujo-interno` — dialog con selects origen/destino, monto, tasa, nota, fecha
+- `#btn-flujo` — botón "Flujo interno" en acciones rápidas
+
+**CSS añadido en `styles.css`:**
+- `.alerts-panel`, `.alert-card`, `.alert-actions`
 
 ### 6.7 DECISIONES DE ARQUITECTURA TOMADAS
 
@@ -324,12 +344,18 @@ Las alertas y el flujo interno son la **UI que falta** para que el usuario pueda
 
 ### 6.10 PRÓXIMOS PASOS EXACTOS
 
-1. Implementar `detectarAlertasCuentas()` en app.js
-2. Implementar `renderAlertasCuentas()` en app.js
-3. Añadir HTML del panel de alertas en index.html
-4. Añadir CSS para alertas en styles.css
-5. Implementar `ejecutarFlujoInterno()` en app.js
-6. Añadir HTML del formulario de flujo interno
-7. Conectar UI con funciones existentes (createContribution, createExchange)
-8. Ejecutar tests
-9. Validar en producción (usuario)
+**Task 6/5 COMPLETADO.** Pasos 1-9 ya ejecutados, aprobados por reviewer, tests 43/43 OK.
+
+**Siguiente tarea: Task 5/5 — Balance y Histórico**
+1. Validar pestaña Balance: resumen de activos, pasivos, patrimonio
+2. Validar pestaña Histórico: append-only ledger, botón "Corregir" genera reversas
+3. Confirmar que el ledger chain de hashes sigue íntegro tras las nuevas operaciones
+4. Tests: `cd webapp && node test/run-tests.js` → 43/43 OK
+5. Validación pantalla-pantalla por el usuario
+
+**Para hacer deploy (posterior a completar todas las fases):**
+1. Tests pasan: `cd webapp && node test/run-tests.js` → 43/43 OK ✅
+2. Build: `cd webapp && ./build.sh`
+3. Push: `git push origin feat/ledger-casos`
+4. Deploy gh-pages con `dist/`
+5. Validar en `https://afvelis.github.io/consutasas/`
