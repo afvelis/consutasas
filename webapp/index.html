@@ -117,6 +117,9 @@
       <div id="cuentas-avisos"></div>
       <div id="cuentas-lista" aria-label="Tarjetas de cuentas"></div>
 
+      <!-- Panel de alertas de cuentas negativas -->
+      <div id="alertas-panel" class="card alerts-panel"></div>
+
       <!-- Acciones rápidas de capital -->
       <div class="card">
         <h2>Movimientos de capital</h2>
@@ -124,6 +127,7 @@
           <button type="button" id="btn-contrib" class="btn btn-small btn-add">+ Contribuir capital</button>
           <button type="button" id="btn-withdraw" class="btn btn-small btn-warning">− Retirar capital</button>
           <button type="button" id="btn-convert" class="btn btn-small">⇄ Convertir / Transferir</button>
+          <button type="button" id="btn-flujo" class="btn btn-small">🔄 Flujo interno</button>
         </div>
       </div>
 
@@ -196,6 +200,35 @@
           <button type="submit" class="btn btn-primary btn-big">Registrar conversión</button>
           <button type="button" id="convert-cancel" class="btn btn-big">Cancelar</button>
           <p class="muted hint" id="convert-msg"></p>
+        </form>
+      </div>
+
+      <!-- Dialog: Flujo Interno entre cuentas -->
+      <div class="card dialog-capital" id="dialog-flujo-interno" hidden>
+        <h2>🔄 Flujo Interno entre Cuentas</h2>
+        <form id="form-flujo" novalidate>
+          <div class="form2col">
+            <div>
+              <label for="flujo-origen">Cuenta origen (saldo positivo)</label>
+              <select id="flujo-origen" disabled></select>
+            </div>
+            <div>
+              <label for="flujo-destino">Cuenta destino (déficit)</label>
+              <select id="flujo-destino" disabled></select>
+            </div>
+          </div>
+          <div id="flujo-currency-info" class="muted hint"></div>
+          <label for="flujo-monto">Monto a transferir</label>
+          <input id="flujo-monto" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00" required>
+          <label for="flujo-tasa">Tasa de cambio (solo si monedas diferentes)</label>
+          <input id="flujo-tasa" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="Ej: 38,50">
+          <label for="flujo-nota">Motivo del flujo</label>
+          <input id="flujo-nota" type="text" maxlength="200" autocomplete="off" placeholder="Reabastecimiento, corrección...">
+          <label for="flujo-fecha">Fecha</label>
+          <input id="flujo-fecha" type="date" autocomplete="off">
+          <button type="submit" class="btn btn-primary btn-big">Ejecutar flujo interno</button>
+          <button type="button" id="flujo-cancel" class="btn btn-big">Cancelar</button>
+          <p class="muted hint" id="flujo-msg"></p>
         </form>
       </div>
 

@@ -694,3 +694,38 @@ body.phone-mode .navbtn {
   gap: 8px;
   margin-bottom: 8px;
 }
+
+/* ===== Alertas de cuentas y flujo interno ===== */
+.alerts-panel {
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  margin-bottom: 12px;
+}
+.alerts-panel h2 {
+  color: var(--warn, #d97706);
+  margin: 0 0 10px 0;
+}
+.alert-card {
+  background: rgba(239, 68, 68, 0.06);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-left: 4px solid var(--bad, #ef4444);
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+.alert-card strong {
+  color: var(--bad, #ef4444);
+}
+.alert-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.alert-actions .btn {
+  flex: 1;
+  min-width: 120px;
+  text-align: center;
+}

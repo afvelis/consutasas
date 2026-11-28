@@ -1702,10 +1702,15 @@
       b.addEventListener('click', function () { accountAction(b.dataset.act, b.dataset.id); });
     });
     renderEditSelect();
+    // Renderizar alertas de cuentas negativas
+    renderAlertasCuentas();
   }
 
   CT.renderCuentas = renderCuentas;
   CT.parts.cuentas = renderCuentas;
+  // Handlers usados por los botones inline del panel de alertas (escapados del IIFE).
+  globalThis.abrirAporte = abrirAporte;
+  globalThis.abrirFlujoInterno = abrirFlujoInterno;
 
   function kindLabel(k) {
     return { bank: 'banco', cash: 'efectivo', exchange: 'exchange', wallet: 'billetera' }[k] || (k || '—');
@@ -1724,6 +1729,165 @@
     if (inp && sel.value) {
       const a = S.ledger.accounts.filter(function (x) { return x.id === sel.value; })[0];
       inp.value = a && a.opening != null ? String(a.opening) : '';
+    }
+  }
+
+  // === Módulo de alertas de cuentas negativas y flujo interno ===
+
+  /**
+   * Detecta cuentas con saldo negativo y retorna array de alertas.
+   * @returns {Array<{accountId:string, accountName:string, currency:string, balance:number, deficit:number}>}
+   */
+  function detectarAlertasCuentas() {
+    var alerts = [];
+    if (!S.ledger) return alerts;
+    var eng = globalThis.CTEngine;
+    S.ledger.accounts.forEach(function (acc) {
+      if (acc.archived) return;
+      var bal = eng.accountBalance(S.ledger, acc.id);
+      if (bal && bal.native < -0.01) {
+        alerts.push({
+          accountId: acc.id,
+          accountName: acc.name,
+          currency: acc.currency,
+          balance: bal.native,
+          deficit: Math.abs(bal.native)
+        });
+      }
+    });
+    return alerts;
+  }
+
+  /**
+   * Renderiza el panel de alertas de cuentas negativas.
+   */
+  function renderAlertasCuentas() {
+    var panel = el('alertas-panel');
+    if (!panel) return;
+    var alerts = detectarAlertasCuentas();
+    if (!alerts.length) {
+      panel.innerHTML = '<p class="muted hint">✅ No hay alertas de cuentas.</p>';
+      return;
+    }
+    panel.innerHTML = '<h2>⚠️ Alertas de Cuenta</h2>' +
+      alerts.map(function (a) {
+        return '<div class="alert-card">' +
+          '<strong>' + esc(a.accountName) + '</strong>: ' + esc(fmtMoney(a.balance, a.currency)) +
+          '<br>¿De dónde salió este ' + esc(a.currency) + '?' +
+          '<div class="alert-actions">' +
+          '<button type="button" class="btn btn-small btn-add" onclick="abrirAporte(\'' + esc(a.accountId) + '\', ' + a.deficit + ', \'' + esc(a.currency) + '\')">Registrar aporte</button>' +
+          '<button type="button" class="btn btn-small" onclick="abrirFlujoInterno(\'' + esc(a.accountId) + '\', \'' + esc(a.currency) + '\')">Flujo interno</button>' +
+          '</div></div>';
+      }).join('');
+  }
+
+  /**
+   * Abre el dialog de contribución pre-llenado para cuadrar cuenta negativa.
+   * @param {string} accountId - ID de la cuenta con déficit
+   * @param {number} amount - Monto a aportar
+   * @param {string} currency - Moneda de la cuenta
+   */
+  function abrirAporte(accountId, amount, currency) {
+    fillAccountSelect('contrib-cuenta', currency);
+    var sel = el('contrib-cuenta');
+    if (sel) sel.value = accountId;
+    el('contrib-monto').value = amount;
+    el('contrib-origen').value = '';
+    el('contrib-tasa').value = '';
+    el('contrib-fecha').value = todayISO();
+    el('contrib-msg').textContent = '';
+    showDialog('dialog-contrib');
+  }
+
+  /**
+   * Abre el dialog de flujo interno para reabastecer cuenta con déficit.
+   * @param {string} accountId - ID de la cuenta que necesita fondos
+   * @param {string} currency - Moneda que necesita
+   */
+  function abrirFlujoInterno(accountId, currency) {
+    fillAccountSelect('flujo-destino', currency);
+    el('flujo-destino').value = accountId;
+    el('flujo-monto').value = '';
+    el('flujo-nota').value = '';
+    el('flujo-tasa').value = '';
+    el('flujo-fecha').value = todayISO();
+    el('flujo-msg').textContent = '';
+    // Actualizar cuentas origen (las que tienen saldo positivo)
+    actualizarOrigenFlujo(currency);
+    showDialog('dialog-flujo-interno');
+  }
+
+  /**
+   * Actualiza el select de cuentas origen para el flujo interno (solo cuentas con saldo > 0).
+   * @param {string} targetCurrency - Moneda de destino del flujo
+   */
+  function actualizarOrigenFlujo(targetCurrency) {
+    var sel = el('flujo-origen');
+    if (!sel || !S.ledger) return;
+    var eng = globalThis.CTEngine;
+    var positiveAccounts = S.ledger.accounts.filter(function (a) {
+      if (a.archived) return false;
+      if (a.currency !== targetCurrency) return false;
+      var bal = eng.accountBalance(S.ledger, a.id);
+      return bal && bal.native > 0.01;
+    });
+    sel.disabled = false;
+    sel.innerHTML = '<option value="">— Seleccionar cuenta origen con saldo positivo —</option>' +
+      positiveAccounts.map(function (a) {
+        var bal = eng.accountBalance(S.ledger, a.id);
+        return '<option value="' + esc(a.id) + '">' + esc(a.name) + ' (' + esc(fmtMoney(bal.native, a.currency)) + ')</option>';
+      }).join('');
+  }
+
+  /**
+   * Ejecuta el flujo interno: genera movimiento de tipo transfer/exchange vía createExchange.
+   */
+  function ejecutarFlujoInterno() {
+    var msgEl = el('flujo-msg');
+    var fromId = el('flujo-origen').value;
+    var toId = el('flujo-destino').value;
+    var amount = parseFloat(el('flujo-monto').value);
+    var date = el('flujo-fecha').value;
+
+    if (!fromId || !toId) {
+      if (msgEl) msgEl.textContent = 'Selecciona cuenta origen y destino.';
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      if (msgEl) msgEl.textContent = 'Monto debe ser mayor a 0.';
+      return;
+    }
+    if (fromId === toId) {
+      if (msgEl) msgEl.textContent = 'Origen y destino deben ser cuentas diferentes.';
+      return;
+    }
+    if (!date) {
+      if (msgEl) msgEl.textContent = 'Fecha inválida.';
+      return;
+    }
+
+    var eng = globalThis.CTEngine;
+    var fromAcc = eng.accountById(S.ledger, fromId);
+    var toAcc = eng.accountById(S.ledger, toId);
+    if (!fromAcc || !toAcc) {
+      if (msgEl) msgEl.textContent = 'Cuenta no encontrada.';
+      return;
+    }
+
+    var rate = 1;
+    if (fromAcc.currency !== toAcc.currency) {
+      // Monedas diferentes: la tasa es obligatoria.
+      var rateInput = el('flujo-tasa');
+      rate = parseFloat(rateInput && rateInput.value);
+      if (!Number.isFinite(rate) || rate <= 0) {
+        if (msgEl) msgEl.textContent = 'Monedas diferentes: proporciona tasa de cambio válida.';
+        return;
+      }
+    }
+    if (createExchange(fromId, toId, amount, rate, date)) {
+      hideAllDialogs();
+    } else if (msgEl) {
+      msgEl.textContent = 'Error al registrar. Revisá los datos (posible saldo insuficiente).';
     }
   }
 
@@ -1752,9 +1916,9 @@
   // ==================== Movimientos de capital ====================
 
   function showDialog(id) {
-    ['dialog-contrib', 'dialog-withdraw', 'dialog-convert'].forEach(function (d) {
-      var el = el(d);
-      if (el) el.hidden = (d !== id);
+    ['dialog-contrib', 'dialog-withdraw', 'dialog-convert', 'dialog-flujo-interno'].forEach(function (d) {
+      var dlg = el(d);
+      if (dlg) dlg.hidden = (d !== id);
     });
   }
 
@@ -2226,6 +2390,64 @@
               }
             }
           });
+        }
+      });
+    }
+
+    // ---- Flujo interno ----
+    var btnFlujo = el('btn-flujo');
+    if (btnFlujo && !btnFlujo.dataset.bound) {
+      btnFlujo.dataset.bound = '1';
+      btnFlujo.addEventListener('click', function () {
+        el('flujo-fecha').value = todayISO();
+        el('flujo-monto').value = '';
+        el('flujo-nota').value = '';
+        el('flujo-tasa').value = '';
+        el('flujo-msg').textContent = '';
+        var selOrigenFlujo = el('flujo-origen');
+        if (selOrigenFlujo) {
+          selOrigenFlujo.disabled = true;
+          selOrigenFlujo.innerHTML = '<option value="">— Seleccionar origen —</option>';
+        }
+        fillAccountSelect('flujo-destino');
+        var infoFlujo = el('flujo-currency-info');
+        if (infoFlujo) infoFlujo.textContent = '';
+        showDialog('dialog-flujo-interno');
+      });
+    }
+
+    var flujoCancel = el('flujo-cancel');
+    if (flujoCancel && !flujoCancel.dataset.bound) {
+      flujoCancel.dataset.bound = '1';
+      flujoCancel.addEventListener('click', function () {
+        hideAllDialogs();
+      });
+    }
+
+    var formFlujo = el('form-flujo');
+    if (formFlujo && !formFlujo.dataset.bound) {
+      formFlujo.dataset.bound = '1';
+      formFlujo.addEventListener('submit', function (e) {
+        e.preventDefault();
+        ejecutarFlujoInterno();
+      });
+    }
+
+    // Cuando cambia el destino, actualizar orígenes disponibles
+    var selDestinoFlujo = el('flujo-destino');
+    if (selDestinoFlujo && !selDestinoFlujo.dataset.bound) {
+      selDestinoFlujo.dataset.bound = '1';
+      selDestinoFlujo.addEventListener('change', function () {
+        if (this.value) {
+          var acc = eng.accountById(S.ledger, this.value);
+          if (acc) {
+            actualizarOrigenFlujo(acc.currency);
+            var info = el('flujo-currency-info');
+            if (info) info.textContent = '→ Cuenta destino en ' + acc.currency + '. Selecciona origen con saldo positivo.';
+          }
+        } else {
+          var infoFlujo2 = el('flujo-currency-info');
+          if (infoFlujo2) infoFlujo2.textContent = '';
         }
       });
     }
