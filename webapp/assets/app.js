@@ -604,9 +604,18 @@
       return S.rates;
     }
     try {
-      const url = ratesUrl();
+      let url = ratesUrl();
       const isLocal = url.indexOf('./data/rates.json') >= 0;
-      const res = await fetch(url, { cache: 'no-store' });
+      // Cloudflare CDN en raw.githubusercontent.com puede cachear respuestas
+      // aunque el archivo cambió. Forzar no-cache con header + query param.
+      if (!isLocal) {
+        const sep = url.indexOf('?') >= 0 ? '&' : '?';
+        url = url + sep + '_=' + Math.random() + '&nocc=' + Date.now();
+      }
+      const res = await fetch(url, {
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache' }
+      });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const text = await res.text();
       const rec = { data: JSON.parse(text), fetchedAt: new Date().toISOString(), rawText: text };

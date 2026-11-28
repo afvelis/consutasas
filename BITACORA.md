@@ -1,7 +1,7 @@
 # Bitácora — ConsuTasas (consutasas)
 
-**Última actualización:** 2026-11-28T18:30Z (UTC)  
-**Sesión activa:** 2026-11-28  
+**Última actualización:** 2026-11-28T19:00Z (UTC)
+**Sesión activa:** 2026-11-28
 
 ---
 
@@ -12,7 +12,7 @@
 | **Rama** | `feat/ledger-casos` |
 | **HEAD** | `1153fa7` fix(registrar): congelar botón tras registrar, añadir corrección de operaciones |
 | **Prod URL** | https://afvelis.github.io/consutasas/ |
-| **Avance testing** | 25% (de validación pantalla-pantalla) |
+| **Avance testing** | 40% (Task 3/5 completado, 4/5 en progreso, 6/5 pendiente) |
 | **Último fix aplicado** | Cloudflare CDN cache-bypass (no-cache headers + random query param) |
 
 ---
@@ -37,11 +37,11 @@
 |------|---------------|--------|--------|
 | 1/5 | Carga y entorno | ✅ | Completado |
 | 2/5 | Tasas | ✅ | Completado — botón Actualizar funcionando, badges frescos confirmados en DevTools (200 OK, no 304) |
-| 3/5 | Casos | ⏳ | Pendiente |
-| 4/5 | Cuentas | ⏳ | Pendiente |
+| 3/5 | Casos | ✅ | Completado — 10/10 escenarios validados |
+| 4/5 | Cuentas | 🔲 | En progreso — Task 11/5: explorar UI de cuentas |
 | 5/5 | Balance / Histórico | ⏳ | Pendiente |
 
-**Avance global testing: 25%**
+**Avance global testing: 40%**
 
 ### Fase 3: Deploy final (pendiente)
 
@@ -79,11 +79,15 @@
 
 ## Next steps
 
-1. User confirma que el fix de Cloudflare funciona (✅ ya confirmado con DevTools)
-2. Continuar con Task 3/5: Pestaña Casos
-3. Task 4/5: Cuentas
-4. Task 5/5: Balance y Histórico
-5. Si todo pasa → push to gh-pages y declarar listo para producción
+1. ✅ Cloudflare fix confirmado
+2. ✅ Task 3/5 Casos completado
+3. 🔲 Task 4/5 Cuentas — en progreso: explorar UI, verificar cuentas, saldos, movimientos
+4. **NUEVO: Task 6/5 — Alertas de cuentas + Flujo interno**
+   - Módulo de alertas para cuentas con saldo negativo
+   - Formulario de flujo interno entre cuentas
+   - Botones rápidos: "Registrar aporte" / "Flujo interno" desde alertas
+5. Task 5/5: Balance y Histórico
+6. Si todo pasa → push to gh-pages y declarar listo para producción
 
 ---
 
@@ -93,3 +97,11 @@
 - [2026-11-28 18:25Z] Verificado: workflow del bot funciona (todos runs ✅), pero Cloudflare CDN caché raw.githubusercontent.com.
 - [2026-11-28 18:30Z] Fix aplicado: headers Cache-Control + random query param. Test con DevTools confirma fetch 200 (no 304), badge verde "Reciente".
 - [2026-11-28 18:35Z] Fix confirmado. Usuario pide guardar bitácora antes de continuar.
+- [2026-11-28 18:40Z] Task 3/5 Casos validado: 10/10 escenarios OK. USD/USD (Zelle), VES/CLP directo/inverso, override, errores (0, negativo, vacío), checkbox tercero, Warnings. Todo funcionando.
+- [2026-11-28 18:45Z] NITROACCESO.md y BITACORA.md actualizados. Avance: 40%. Task 4/5 Cuentas iniciando.
+- [2026-11-28 19:00Z] **RELEVO.md creado** — protocolo de relevo entre sesiones implementado. Se documenta:
+  - Problema: cuentas con saldo negativo (Efectivo VES -97.069,30)
+  - Solución: Task 6/5 = Alertas + Flujo Interno (Opción C)
+  - Funciones existentes: createContribution, createWithdrawal, createExchange
+  - Todo el contexto técnico detallado en RELEVO.md §6
+  - Próxima sesión debe leer RELEVO.md primero y continuar desde §6.10

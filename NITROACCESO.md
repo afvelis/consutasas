@@ -24,14 +24,14 @@ Método de desarrollo **guía-paso-a-paso** donde:
 | Campo | Valor actual (2026-11-28) |
 |-------|--------------------------|
 | **Rama activa** | `feat/ledger-casos` |
-| **HEAD commit** | `1153fa7` fix(registrar): congelar botón tras registrar, añadir corrección de operaciones |
+| **HEAD commit** | `5f5afbb` docs: añadir método NITROACCESO + bitácora de sesión (pendiente commit RELEVO.md) |
 | **Prod URL** | https://afvelis.github.io/consutasas/ |
-| **Avance** | 25% (Testing: Task 2/5 completado, 3/5 pendiente) |
-| **Estado testing** | Pestaña Tasas ✅ | Puesta en producción → 🟡 pendiente Task 3/5 Casos |
+| **Avance** | 40% — Task 6/5 (Alertas + Flujo Interno) pendiente de implementación |
+| **Estado testing** | Tasas ✅ / Casos ✅ | En progreso: Cuentas (Task 4/5) |
 | **Cambios sin commit** | `webapp/assets/app.js` (fix Cloudflare cache-bypass) |
 | **Tests** | 43/43 OK (webapp/test/run-tests.js) |
-| **Problemas pendientes** | Ninguno — el fix de Cloudflare fue confirmado |
-| **Bloqueos** | Ninguno |
+| **Problemas pendientes** | Cloudflare ✅ | Task 4/5 (Cuentas) incompleto: faltan alertas + flujo interno (Task 6/5) |
+| **Bloqueos** | Ninguno — pero se requiere relevo al finalizar sesión |
 
 ---
 
@@ -43,13 +43,34 @@ Cada pestaña se valida en orden. **No se avanza hasta que el usuario confirme.*
 
 | Paso | Pestaña | Qué validar | Criterio de éxito |
 |------|---------|-------------|-------------------|
-| 1/5 | Carga y entorno | Badge frescura, bot status, navegación | 🟢 badge verde, navegación funciona |
-| 2/5 | Tasas | Botón "Actualizar", datos BCV, P2P, EUR, banner cambios | 🟢 badge verde tras click, datos coherentes |
-| 3/5 | Casos | Selector pares, modos, botón calcular, resultado | 🟢 cálculos correctos vs manual |
-| 4/5 | Cuentas | Saldo, movimientos, contribución/retiro/conversión, filtro | 🟢 saldos correctos, UI responde |
+| 1/5 | Carga y entorno | Badge frescura, bot status, navegación | 🟢 badge verde, navegación funciona ✅ |
+| 2/5 | Tasas | Botón "Actualizar", datos BCV, P2P, EUR, banner cambios | 🟢 badge verde tras click, datos coherentes ✅ |
+| 3/5 | Casos | Selector pares, modos, cálculo, override, errores | 🟢 cálculos correctos vs manual ✅ |
+| 4/5 | Cuentas | Saldo, movimientos, contribución/retiro/conversión, filtro | 🟢 saldos correctos, UI responde → 🔲 EN PROGRESO |
 | 5/5 | Balance / Histórico | Resumen patrimonio, ledger append-only, "Corregir" | 🟢 totales correctos, reversas funcionan |
 
-**Progreso:** `X/5` donde X es el número del paso completado.
+**Progreso:** `3/5` completados — Task 4/5 (Cuentas) en curso.
+
+---
+
+### Resultados detallados Task 3/5 (Casos) — validado 2026-11-28
+
+| Escenario | Resultado |
+|-----------|----------|
+| USD/USD (Zelle) con margen manual (5%) | ✅ Cálculo automático, números correctos |
+| USD/USD (Zelle) con override (92) | ✅ Override sobrescribe tasa, recálculo perfecto |
+| VES/CLP modo directo (deposita CLP → entrega VES) | ✅ Escenarios correctos, monto final 47.732,86 |
+| VES/CLP modo inverso (deposita VES → entrega CLP) | ✅ Escenarios invertidos, monto final 43.513,85 |
+| Monto 0 | ✅ Bloqueado, warning "Monto a depositar inválido" |
+| Monto negativo (-100) | ✅ Bloqueado, warning |
+| Monto vacío | ✅ Bloqueado, warning |
+| Cambio de par (UI se actualiza) | ✅ Títulos, dropdowns, modos cambian |
+| Tercero checkbox on/off | ✅ Sincronizado con motor, warning desaparece cuando activo |
+| Override NO visible en pares multi-moneda | ⚠️ Solo en Zelle (comportamiento esperado) |
+| Warnings informativos | ✅ Aparecen correctamente |
+| Botón "Registrar operación" | ✅ Presente tras calcular |
+
+**Nota sobre localStorage:** El par seleccionado se persiste en `localStorage.ct_caso`. Al recargar, el sistema vuelve al último par usado, no a un default fijo.
 
 ### Fase B: Corrección de bugs (si se encuentran)
 
@@ -141,12 +162,13 @@ consutasas/
 
 > **SIESTE ESTE CHAT SE CORTA, LA PRÓXIMA SESIÓN EJECUTA ESTO:**
 
-### Paso 0: Leer contexto
+### Paso 0: Leer archivo de relevo (CRÍTICO)
 
 ```bash
-cat /home/avelis/consutasas/NITROACCESO.md   # Protocolo
-cat /home/avelis/consutasas/BITACORA.md      # Estado actual
-cat /home/avelis/consutasas/README.md        # Doc proyecto
+cat /home/avelis/consutasas/RELEVO.md       # ← PRIMERO: contexto amplificado
+cat /home/avelis/consutasas/NITROACCESO.md  # Protocolo
+cat /home/avelis/consutasas/BITACORA.md     # Estado actual
+cat /home/avelis/consutasas/README.md       # Doc proyecto
 ```
 
 ### Paso 1: Verificar estado del repo
@@ -216,5 +238,5 @@ Cuando TODOS estos checks sean ✅ → se declara el proyecto listo.
 
 ---
 
-> **Última actualización de este documento:** 2026-11-28T18:40Z (UTC)  
-> **Próxima tarea:** Task 3/5 — Pestaña Casos (validación pantalla-pantalla)
+> **Última actualización de este documento:** 2026-11-28T18:45Z (UTC)  
+> **Próxima tarea:** Task 4/5 — Pestaña Cuentas (validación pantalla-pantalla: lista de cuentas, saldos, movimientos)
