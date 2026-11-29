@@ -657,12 +657,34 @@
       { id: 'average', label: 'Promedio' },
       { id: 'min', label: 'Mínimo' }
     ];
-    const rows = ['PEN', 'COP', 'CLP', 'MXN'].map(function (code) {
+    // Filas de fiat (PEN, COP, CLP, MXN)
+    var mainRows = ['PEN', 'COP', 'CLP', 'MXN'].map(function (code) {
       return '<tr><td>' + esc(code + '/USD') + '</td>' + modes.map(function (m) {
         const r = matrizRate(code, matrizSide, m.id);
         return '<td>' + (r != null ? num(r, dec(code)) : '<span class="muted">—</span>') + '</td>';
       }).join('') + '</tr>';
     }).join('');
+
+    // Filas VES: BCV (FX) y Binance (P2P por plataforma)
+    var vesRows = '';
+    // VES Binance — porPlataforma.binance (única tasa agregada por la plataforma)
+    var vesBinance = (S.rates && S.rates.pairs && S.rates.pairs.VES && S.rates.pairs.VES.porPlataforma && S.rates.pairs.VES.porPlataforma.binance);
+    if (vesBinance) {
+      var vesBinRate = matrizSide === 'compra' ? vesBinance.compra : vesBinance.venta;
+      vesRows += '<tr><td>VES Binance</td>' + modes.map(function (m) {
+        return '<td>' + (vesBinRate != null ? num(vesBinRate, dec('VES')) : '<span class="muted">—</span>') + '</td>';
+      }).join('') + '</tr>';
+    }
+    // VES BCV — tasa FX oficial (BCV derivada)
+    var vesBcvRate = null;
+    if (S.fx) {
+      vesBcvRate = matrizSide === 'compra' ? S.fx.unitsPerUsdCompra['VES'] : S.fx.unitsPerUsdVenta['VES'];
+    }
+    vesRows += '<tr><td>VES BCV</td>' + modes.map(function (m) {
+      return '<td>' + (vesBcvRate != null ? num(vesBcvRate, dec('VES')) : '<span class="muted">—</span>') + '</td>';
+    }).join('') + '</tr>';
+
+    var rows = mainRows + vesRows;
     const sideBtn = function (id, label) {
       const on = matrizSide === id;
       return '<button type="button" class="btn btn-small matriz-side' + (on ? ' btn-primary' : '') +
