@@ -1,4 +1,9 @@
-/* ConsuTasas — mobile-first. Sin scroll horizontal de página. */
+/* ConsuTasas — web-first responsive: la base visual es WEB (main 1280, nav
+ * superior estática, inputs anchos, sin padding de barra). `body.phone-mode`
+ * reactiva el modo móvil (bottom nav fija, main 760, inputs 220). Sin scroll
+ * horizontal de página en ningún modo (html,body overflow-x:hidden; la matriz
+ * scrollea dentro de su caja .matriz-scroll). El toggle vive en #btn-ui-mode
+ * (assets/app.js) y persiste en `ct_ui_mode`; default web. */
 :root {
   --bg: #0e1116;
   --card: #171c24;
@@ -31,6 +36,9 @@ body {
   font-family: -apple-system, "Segoe UI", Roboto, system-ui, sans-serif;
   font-size: 16px;
   line-height: 1.45;
+}
+/* Modo phone: reserva el espacio de la barra inferior fija. En web no hay barra. */
+body.phone-mode {
   padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
 }
 
@@ -70,17 +78,27 @@ body {
 .badge-bad  { background: rgba(239,68,68,.16);  color: var(--bad); }
 .badge-wait { background: rgba(147,161,180,.15); color: var(--muted); }
 
+/* WEB: escritorio hasta 1280, cards/grids más densos. */
 main {
-  padding: 12px 14px 24px;
+  padding: 14px 24px 32px;
   width: 100%;
-  max-width: 640px;
+  max-width: 1280px;
   margin: 0 auto;
+}
+/* PHONE: layout telefónico histórico. */
+body.phone-mode main {
+  padding: 12px 14px 24px;
+  max-width: 760px;
 }
 
 .card {
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: var(--radius);
+  padding: 12px 16px;
+  margin-bottom: 10px;
+}
+body.phone-mode .card {
   padding: 14px;
   margin-bottom: 12px;
 }
@@ -162,12 +180,55 @@ main {
 }
 .btn:hover { border-color: var(--accent); }
 .btn-primary { background: var(--accent2); border-color: var(--accent2); color: #fff; }
-.btn-big { width: 100%; margin-top: 10px; }
+/* Selección activa en Casos: chip de par (app.js renderChips) y modo (renderModos). */
+.chips .btn.chip-active, .chips .btn.mode-active { background: var(--accent2); border-color: var(--accent2); color: #fff; }
+
+/* Panel de escenarios (3b en Casos): filas Compra (origen) / Venta (destino)
+ * con Máximo / Mejor / Promedio / Mínimo. Phone-first: etiqueta arriba; en ≥480px en línea. */
+.sc-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 12px 0 4px;
+}
+.sc-row .sc-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.sc-row .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (min-width: 480px) {
+  .sc-row { flex-direction: row; align-items: center; gap: 12px; }
+}
+/* WEB: CTA acotada (no a todo el ancho de 1280). PHONE: a todo el ancho. */
+.btn-big { margin-top: 10px; }
+body.phone-mode .btn-big { width: 100%; }
 .btn-small { min-height: 40px; padding: 6px 12px; font-size: 0.85rem; }
 .btn-danger { color: var(--bad); border-color: rgba(239,68,68,.4); }
 .btn[disabled] { opacity: .5; cursor: not-allowed; }
 
-/* Formularios: controles grandes para el pulgar */
+/* Spinner del botón Actualizar (assets/tasas.js: .is-busy durante el refresco) */
+.btn.is-busy::after {
+  content: '';
+  width: 14px;
+  height: 14px;
+  margin-left: 8px;
+  flex: 0 0 auto;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: ct-spin .8s linear infinite;
+}
+@keyframes ct-spin { to { transform: rotate(360deg); } }
+
+/* Formularios: controles compactos (3f), nunca a todo el ancho */
 label, .inlinelab, legend {
   display: block;
   font-size: 0.82rem;
@@ -180,8 +241,10 @@ label:first-child { margin-top: 0; }
 legend { padding: 0 4px; }
 label.inlinelab { margin: 0; }
 
+/* WEB: inputs usables a lo ancho del panel (nunca full-bleed). */
 input, select, textarea {
   width: 100%;
+  max-width: 480px;
   min-height: 48px;
   padding: 10px 12px;
   border-radius: 12px;
@@ -190,6 +253,10 @@ input, select, textarea {
   color: var(--text);
   font-size: 1.05rem;
   font-family: inherit;
+}
+/* PHONE: controles compactos (3f). */
+body.phone-mode input, body.phone-mode select, body.phone-mode textarea {
+  max-width: 220px;
 }
 input:focus, select:focus {
   outline: none;
@@ -206,8 +273,13 @@ fieldset {
 
 .form2col {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 0 12px;
+}
+
+/* 3f: 2 columnas en desktop, 1 en móvil */
+@media (min-width: 640px) {
+  .form2col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .checkline {
@@ -299,35 +371,361 @@ details summary { cursor: pointer; color: var(--accent); font-size: 0.88rem; }
   margin: 2px 0 8px;
 }
 
-/* Barra de navegación inferior (phone-first) */
+/* WEB: navegación superior estática (no bottom), centrada en pestañas tipo pill. */
 .bottomnav {
+  position: static;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  /* WEB: padding lateral igual al de main (24px) para que las pestañas
+   * queden alineadas con el contenido. */
+  max-width: 1280px;
+  margin: 6px auto 12px;
+  background: transparent;
+  border-bottom: 1px solid var(--line);
+  padding: 6px 24px 10px;
+}
+.navbtn {
+  flex: 0 1 auto;
+  min-height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card2);
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  padding: 6px 16px;
+}
+.navbtn.active { color: var(--accent); box-shadow: inset 0 3px 0 var(--accent); }
+
+/* Modo phone: la MISMA nav vuelve a la barra fija inferior de pestañas. */
+body.phone-mode .bottomnav {
   position: fixed;
   left: 0;
   right: 0;
   bottom: 0;
+  top: auto;
   z-index: 20;
-  display: flex;
+  flex-wrap: nowrap;
+  /* P2: justify-content:stretch no existe en flexbox; los .navbtn con
+   * flex:1 1 25% ocupan el ancho por sí mismos. */
+  gap: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0 0 env(safe-area-inset-bottom, 0px);
   background: var(--card);
   border-top: 1px solid var(--line);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-bottom: none;
 }
-.navbtn {
+body.phone-mode .navbtn {
   flex: 1 1 25%;
   min-height: 56px;
   border: none;
+  border-radius: 0;
   background: transparent;
-  color: var(--muted);
   font-size: 0.85rem;
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
   padding: 6px 2px;
 }
-.navbtn.active { color: var(--accent); box-shadow: inset 0 3px 0 var(--accent); }
 
 .chklinks { margin: 12px 0; word-break: break-word; }
 .chklinks a { color: var(--accent); }
 
+/* Indicadores de cambio en tasas */
+.rate-up {
+  color: var(--good, #34d399);
+  font-weight: 600;
+}
+.rate-down {
+  color: var(--bad, #f87171);
+  font-weight: 600;
+}
+.rate-flash {
+  animation: rate-flash 0.6s ease;
+}
+@keyframes rate-flash {
+  0% { opacity: 1; }
+  30% { opacity: 0.4; }
+  100% { opacity: 1; }
+}
+
+#bot-status-container {
+  font-size: 0.8rem;
+}
+#bot-status-container a {
+  color: var(--accent);
+}
+
 @media (min-width: 480px) {
   .kv .v.big { font-size: 1.5rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rate-flash {
+    animation-duration: 0.05s;
+  }
+}
+
+/* Botones de modo del panel de escenarios (3f): compactos, con la tasa lateral
+ * (compra origen / venta destino) dentro del botón; activo legible en fondo azul. */
+.btn-sc { min-height: 36px; padding: 4px 10px; font-size: 0.8rem; }
+.btn-sc .sc-rate {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--muted);
+}
+.btn-sc.mode-active .sc-rate { color: rgba(255, 255, 255, .88); }
+
+.hint-details { margin: 6px 0; }
+.hint-details summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.hint-details summary:hover, .hint-details[open] summary { color: var(--accent); }
+
+/* Matriz de tasas (3g): tasas laterales por US$ (PEN/COP/CLP/MXN ×
+ * Máximo/Mejor/Promedio/Mínimo) con toggle Compra/Venta. */
+.matriz-toggle {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.matriz-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  margin-top: 8px;
+}
+.matriz-table th, .matriz-table td {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 8px;
+  text-align: right;
+}
+.matriz-table th:first-child, .matriz-table td:first-child {
+  text-align: left;
+  font-weight: 600;
+}
+.matriz-table thead th {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+/* P1 móvil: la matriz cabe recortada min-content > viewport; scrollea dentro
+ * de su caja (.matriz-scroll) mientras el documento sigue sin scroll
+ * horizontal (html,body overflow-x:hidden). */
+.matriz-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+@media (max-width: 639px) {
+  .matriz-table { font-size: 0.8rem; }
+  .matriz-table th, .matriz-table td { padding: 4px; }
+}
+
+/* ============ 1b: composición desktop real por pestaña ============
+ * WEB (body:not(.phone-mode), viewport >= 720px): grids reales por pestaña.
+ * PHONE (body.phone-mode) no recibe NINGUNA regla de esta sección: el layout
+ * telefónico (columna única, main 760, inputs 220) queda intacto a cualquier
+ * ancho. [hidden] !important evita que un display:grid de autor (con mayor
+ * especificidad que la hoja de usuario /agentesa) mantenga visible una
+ * pestaña oculta. */
+[hidden] { display: none !important; }
+
+@media (min-width: 720px) {
+  body:not(.phone-mode) #tab-casos,
+  body:not(.phone-mode) #tab-cuentas,
+  body:not(.phone-mode) #tab-historico,
+  body:not(.phone-mode) #tab-tasas,
+  body:not(.phone-mode) #balance-out {
+    display: grid;
+    align-items: start;
+    gap: 12px;
+    min-width: 0;
+  }
+  body:not(.phone-mode) #tab-casos,
+  body:not(.phone-mode) #tab-cuentas,
+  body:not(.phone-mode) #tab-historico,
+  body:not(.phone-mode) #tab-tasas,
+  body:not(.phone-mode) #balance-out {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* El gap maneja el espaciado: sin margen residual de .card (.actions). */
+  body:not(.phone-mode) #tab-casos > *,
+  body:not(.phone-mode) #tab-cuentas > *,
+  body:not(.phone-mode) #tab-historico > *,
+  body:not(.phone-mode) #tab-tasas > *,
+  body:not(.phone-mode) #balance-out > *,
+  body:not(.phone-mode) #tab-comprobador-panel > *,
+  body:not(.phone-mode) #ta-multipares > * {
+    margin-bottom: 0;
+  }
+
+  /* CASOS (1): pares/chips a todo el ancho (fila 1); formulario “Caso”
+   * en la columna izquierda; escenarios + resultado en la derecha. */
+  body:not(.phone-mode) #tab-casos > .card:first-child { grid-column: 1 / -1; min-width: 0; }
+  body:not(.phone-mode) #casos-escenario-card,
+  body:not(.phone-mode) #casos-resultado { grid-column: 2; min-width: 0; }
+
+  /* CUENTAS (2): lista a la izquierda; formularios (editar/añadir) a la
+   * derecha; avisos a todo el ancho. */
+  body:not(.phone-mode) #cuentas-avisos { grid-column: 1 / -1; min-width: 0; }
+  body:not(.phone-mode) #cuentas-lista { grid-column: 1; grid-row: 2; min-width: 0; }
+  body:not(.phone-mode) #tab-cuentas > .card { grid-column: 2; min-width: 0; }
+
+  /* BALANCE (3): resumen / activos / pasivos / distribución fluyen en las
+   * 2 columnas (Resumen queda arriba-izquierda, Distribución a la derecha). */
+  body:not(.phone-mode) #balance-out { min-width: 0; }
+
+  /* HISTÓRICO (4): filtros densos (mitad) junto a estadísticas; lista de
+   * movimientos y “Mes y respaldo” a todo el ancho. */
+  body:not(.phone-mode) #tab-historico > .card:first-child { grid-column: 1; grid-row: 1; min-width: 0; }
+  body:not(.phone-mode) #hist-estadisticas { grid-column: 2; grid-row: 1; min-width: 0; }
+  body:not(.phone-mode) #hist-lista { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
+  body:not(.phone-mode) #tab-historico > .card:last-child { grid-column: 1 / -1; grid-row: 3; min-width: 0; }
+
+  /* TASAS (5): acciones, matriz (scroll interno de .matriz-scroll intacto),
+   * hint, detalle VES y diagnóstico a todo el ancho; el resto de cards fluye
+   * en las columnas; pares multi-fiat con grid interno de 3 columnas. */
+  body:not(.phone-mode) #tab-tasas > .actions,
+  body:not(.phone-mode) #ta-matriz,
+  body:not(.phone-mode) #refresh-label-info,
+  body:not(.phone-mode) #ta-vesdetalle,
+  body:not(.phone-mode) #ta-diagnostico { grid-column: 1 / -1; min-width: 0; }
+  body:not(.phone-mode) #ta-multipares {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    min-width: 0;
+  }
+  /* Comprobador (panel desplegable): origen/fuentes/diagnóstico en 2 columnas. */
+  body:not(.phone-mode) #tab-comprobador-panel {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 12px;
+    min-width: 0;
+  }
+  /* CUENTAS — dialogs de capital y tabla de movimientos */
+  body:not(.phone-mode) .dialog-capital {
+    grid-column: 1 / -1;
+  }
+  body:not(.phone-mode) #capital-movimientos {
+    grid-column: 1 / -1;
+  }
+  body:not(.phone-mode) .mov-table {
+    font-size: 0.85em;
+  }
+}
+
+/* TASAS en escritorio ancho: grid de 3 columnas para las cards de tasas. */
+@media (min-width: 1100px) {
+  body:not(.phone-mode) #tab-tasas { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* ============ MOVIMIENTOS DE CAPITAL ============ */
+
+/* Dialogs de capital */
+.dialog-capital {
+  border-left: 3px solid var(--primary, #4f46e5);
+  animation: dialog-slide 0.2s ease-out;
+}
+@keyframes dialog-slide {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Tabla de movimientos de capital */
+.mov-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85em;
+  margin-top: 8px;
+}
+.mov-table th,
+.mov-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border, #333);
+  vertical-align: top;
+}
+.mov-table th {
+  font-weight: 600;
+  font-size: 0.9em;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted, #999);
+}
+.mov-table td {
+  word-break: break-word;
+}
+.mov-table tbody tr:hover {
+  background: rgba(255,255,255,0.04);
+}
+
+/* Botones de acción rápida en cuentas */
+.btn-add { background: #10b981; color: #fff; }
+.btn-add:hover { background: #059669; }
+.btn-warning { background: #d97706; color: #fff; }
+.btn-warning:hover { background: #b45309; }
+.btn-danger { background: #dc2626; color: #fff; }
+.btn-danger:hover { background: #b91c1c; }
+
+/* Info de saldo live en dialog de retiro */
+#withdraw-saldo-info {
+  font-size: 0.85em;
+  color: var(--muted, #999);
+}
+
+/* Info de moneda en dialog de conversión */
+#convert-currency-info {
+  font-size: 0.85em;
+  color: var(--muted, #999);
+  font-style: italic;
+}
+
+/* Grid de acciones rápidas */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+/* ===== Alertas de cuentas y flujo interno ===== */
+.alerts-panel {
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  margin-bottom: 12px;
+}
+.alerts-panel h2 {
+  color: var(--warn, #d97706);
+  margin: 0 0 10px 0;
+}
+.alert-card {
+  background: rgba(239, 68, 68, 0.06);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-left: 4px solid var(--bad, #ef4444);
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+.alert-card strong {
+  color: var(--bad, #ef4444);
+}
+.alert-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.alert-actions .btn {
+  flex: 1;
+  min-width: 120px;
+  text-align: center;
 }
