@@ -1439,11 +1439,15 @@
 
   function registrarCaso() {
     try {
+      toast('DEBUG: entering registrarCaso');
       const c = currenciesInPlay();
+      toast('DEBUG: currenciesInPlay result: ' + (c ? c.currencyIn + '/' + c.currencyOut : 'null'));
       if (!c) { toast('Error: no se pudo identificar las monedas del caso.'); return; }
       const q = S.pairKey === 'USD/USD' ? quoteCase() : quoteEscenario();
+      toast('DEBUG: quote result: ' + (q && q.ok ? 'OK' : 'FAIL: ' + (q && q.error)));
       if (!q || !q.ok) { toast(q && q.error || 'No se puede cotizar: no se puede registrar.'); return; }
       showConfirmDialog(q, c);
+      toast('DEBUG: showConfirmDialog returned');
     } catch (e) {
       toast('Error al intentar registrar: ' + e.message);
     }
@@ -1524,12 +1528,20 @@
     if (registrarHolder) {
       registrarHolder.addEventListener('click', function (ev) {
         try {
+          toast('DEBUG: click en registrar detectado');
           const t = ev.target && ev.target.closest ? ev.target.closest('[data-action="registrar"]') : null;
-          if (t) registrarCaso();
+          if (t) {
+            toast('DEBUG: button found, calling registrarCaso');
+            registrarCaso();
+          } else {
+            toast('DEBUG: no button found by closest');
+          }
         } catch (e) {
-          toast('Error al registrar: ' + e.message);
+          toast('ERROR click handler: ' + e.message);
         }
       });
+    } else {
+      toast('DEBUG: casos-resultado element not found');
     }
     bindConfirmDialog();
   }
@@ -1599,23 +1611,27 @@
    * y permite modificar deposit o delivered.
    */
   function showConfirmDialog(q, c) {
+    toast('DEBUG: showConfirmDialog entering');
     _lastQuote = q;
     _confirmOrigin = c.currencyIn;
     _confirmDest = c.currencyOut;
     const dialog = el('dialog-confirm-op');
-    if (!dialog) return;
+    toast('DEBUG: dialog found: ' + (dialog ? 'yes' : 'NO'));
+    if (!dialog) { toast('DEBUG: dialog element not found!'); return; }
     const depositInput = el('confirm-deposit');
     const deliveredInput = el('confirm-delivered');
-    if (!depositInput || !deliveredInput) return;
+    if (!depositInput || !deliveredInput) { toast('DEBUG: inputs not found!'); return; }
 
     // Precargar valores
     depositInput.value = fmt(q.deposit, 2);
     deliveredInput.value = fmt(q.delivered, 2);
+    toast('DEBUG: inputs populated');
 
     // Renderizar desglose
     renderConfirmBreakdown(q, c);
 
     dialog.hidden = false;
+    toast('DEBUG: dialog hidden set to false');
   }
 
   function hideConfirmDialog() {
