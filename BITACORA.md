@@ -110,3 +110,23 @@
   - Usa createExchange internamente (ya existente), hideAllDialogs al éxito
   - Integración con renderCuentas(): alertas se refrescan automáticamente tras corrección
   - Tests: 43/43 OK | Reviewer aprobó | Commit: e2c4e5b
+## Sesión 2026-11-30 — Continuación
+
+### VESEUR en matriz de tasas
+- Se agregó fila `VES EUR` a la matriz lateral (junto a VES BCV y VES Binance)
+- Lee directamente de `sources.bcv.samples.eur` (tasa oficial BCV: ~1016,30)
+- NO diferencia compra/venta (BCV publica tasa única para EUR)
+
+### Modal de confirmación con recálculo dinámico (Caso)
+- Al pulsar "Registrar operación" se abre un diálogo de confirmación en lugar de registrar inmediatamente
+- El diálogo muestra:
+  - Dos campos editables: "Cliente deposita" y "Tú entregas"
+  - Desglose completo en modo lectura: tasa pactada, USDT bruto/neto, plusvalía, diezmo, tercero, neto para mí
+- Cuando el usuario modifica el monto de depósito o entrega:
+  - El sistema recalcula automáticamente el otro valor usando `caseQuoteScenario` del motor
+  - Si cambia "Cliente deposita" → modo forward, "Tú entregas" se recalcula
+  - Si cambia "Tú entregas" → modo reverse, "Cliente deposita" se recalcula
+  - El desglose completo se actualiza en tiempo real
+- "Confirmar y registrar" registra la operación con los valores confirmados (pueden ser los originales o los recalculados)
+- Implementación: `showConfirmDialog()`, `recalcQuote()`, `confirmarOperacion()`, `renderConfirmBreakdown()`, `bindConfirmDialog()`
+- Tests: 43/43 OK | Commit gh-pages: e318ebb | Commit feature: ec0ead7
