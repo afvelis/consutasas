@@ -684,6 +684,14 @@
     vesRows += '<tr><td>VES BCV</td>' + modes.map(function (m) {
       return '<td>' + (vesBcvRate != null ? num(vesBcvRate, dec('VES')) : '<span class="muted">—</span>') + '</td>';
     }).join('') + '</tr>';
+    // VES EUR — tasa oficial BCV para EUR (Bs por 1 EUR)
+    var vesEurRate = null;
+    if (bcvSamples && bcvSamples.eur != null && Number.isFinite(bcvSamples.eur) && bcvSamples.eur > 0) {
+      vesEurRate = bcvSamples.eur; // BCV no diferencia compra/venta para EUR, tasa única
+    }
+    vesRows += '<tr><td>VES EUR</td>' + modes.map(function (m) {
+      return '<td>' + (vesEurRate != null ? num(vesEurRate, dec('VES')) : '<span class="muted">—</span>') + '</td>';
+    }).join('') + '</tr>';
 
     var rows = mainRows + vesRows;
     const sideBtn = function (id, label) {
