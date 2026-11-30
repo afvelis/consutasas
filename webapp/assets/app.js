@@ -1322,10 +1322,10 @@
       ['Tasa pactada', rate],
       ['USDT bruto', isZelle ? fmtUsd(q.deposit) : fmtUsd(q.grossUsd)],
       ['USDT neto', isZelle ? fmtUsd(q.delivered) : fmtUsd(usdtNet)],
-      ['Plusvalía', fmtUsd(q.profitUsd)],
+      ['Plusvalía', fmtUsd(q.profitUsd), q.profitUsd >= 0 ? 'pos' : 'neg'],
       ['Diezmo (10 %)', fmtUsd(q.diezmo)],
       ['Tercero (25 %)', fmtUsd(q.tercero)],
-      ['Neto para mí', fmtUsd(q.neto)],
+      ['Neto para mí', fmtUsd(q.neto), q.neto >= 0 ? 'pos' : 'neg'],
       ['Cuenta del depósito', nameOf(el('casos-cuenta-in') && el('casos-cuenta-in').value)],
       ['Cuenta de la entrega', nameOf(el('casos-cuenta-out') && el('casos-cuenta-out').value)]
     ];
@@ -1421,8 +1421,8 @@
 
       html = '<div class="card"><h2>Desglose del caso</h2>' +
         '<div class="grid2">' + casoRows(q, c).map(function (row) {
-          return '<div class="kv"><span class="k">' + esc(row[0]) + '</span><span class="v' +
-            (row[0] === bigKey ? ' big' : ' num') + '">' + row[1] + '</span></div>';
+          var cls = (row[0] === bigKey ? ' big' : ' num') + (row[2] ? ' ' + row[2] : '');
+          return '<div class="kv"><span class="k">' + esc(row[0]) + '</span><span class="v' + cls + '">' + row[1] + '</span></div>';
         }).join('') + '</div>' +
         '<p class="muted hint">' + snapshotLine() + '</p>';
       const avisos = relevantWarnings(q, c);
@@ -1707,14 +1707,15 @@
       ['Tasa pactada', rate],
       ['USDT bruto', fmtUsd(q.grossUsd)],
       ['USDT neto', fmtUsd(usdtNet)],
-      ['Plusvalía', fmtUsd(q.profitUsd)],
+      ['Plusvalía', fmtUsd(q.profitUsd), q.profitUsd >= 0 ? 'pos' : 'neg'],
       ['Diezmo (10 %)', fmtUsd(q.diezmo)],
       ['Tercero (25 %)', fmtUsd(q.tercero)],
-      ['Neto para mí', fmtUsd(q.neto)]
+      ['Neto para mí', fmtUsd(q.neto), q.neto >= 0 ? 'pos' : 'neg']
     ];
 
     bd.innerHTML = rows.map(function (r) {
-      return '<div class="kv"><span class="k">' + esc(r[0]) + '</span><span class="v num">' + r[1] + '</span></div>';
+      var cls = 'num' + (r[2] ? ' ' + r[2] : '');
+      return '<div class="kv"><span class="k">' + esc(r[0]) + '</span><span class="v ' + cls + '">' + r[1] + '</span></div>';
     }).join('');
   }
 
