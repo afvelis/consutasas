@@ -1438,12 +1438,15 @@
   }
 
   function registrarCaso() {
-    const c = currenciesInPlay();
-    if (!c) return;
-    // Mostrar modal de confirmación con la cotización actual
-    const q = S.pairKey === 'USD/USD' ? quoteCase() : quoteEscenario();
-    if (!q || !q.ok) { toast(q && q.error || 'No se puede cotizar: no se puede registrar.'); return; }
-    showConfirmDialog(q, c);
+    try {
+      const c = currenciesInPlay();
+      if (!c) { toast('Error: no se pudo identificar las monedas del caso.'); return; }
+      const q = S.pairKey === 'USD/USD' ? quoteCase() : quoteEscenario();
+      if (!q || !q.ok) { toast(q && q.error || 'No se puede cotizar: no se puede registrar.'); return; }
+      showConfirmDialog(q, c);
+    } catch (e) {
+      toast('Error al intentar registrar: ' + e.message);
+    }
   }
 
   function bindCasos() {
@@ -1571,13 +1574,13 @@
     const isReversed = reverse || confirmField === 'delivered';
     if (isReversed) {
       // Para modo inverso: target se fija, deposit se calcula
-      const targetVal = confirmField === 'delivered' ? num(confirmValue) : _lastQuote ? _lastQuote.delivered : null;
+      const targetVal = confirmField === 'delivered' ? parseFloat(confirmValue) : _lastQuote ? _lastQuote.delivered : null;
       if (targetVal == null || targetVal <= 0) return null;
       req.target = targetVal;
       req.reversed = true;
     } else {
       // Modo forward: deposit se fija, delivered se calcula
-      const depositVal = confirmField === 'deposit' ? num(confirmValue) : _lastQuote ? _lastQuote.deposit : null;
+      const depositVal = confirmField === 'deposit' ? parseFloat(confirmValue) : _lastQuote ? _lastQuote.deposit : null;
       if (depositVal == null || depositVal <= 0) return null;
       req.deposit = depositVal;
     }
