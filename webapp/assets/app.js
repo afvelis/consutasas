@@ -1440,68 +1440,10 @@
   function registrarCaso() {
     const c = currenciesInPlay();
     if (!c) return;
-    const obs = (el('casos-obs') && el('casos-obs').value) || '';
-    const inAcc = (el('casos-cuenta-in') && el('casos-cuenta-in').value) || null;
-    const outRaw = el('casos-cuenta-out') ? el('casos-cuenta-out').value : '';
-    const outAcc = outRaw === '' ? null : outRaw;
-    const execState = Object.assign({}, S.ledger, { settings: Object.assign({}, S.ledger.settings) });
-    let req, fx;
-    if (S.pairKey === 'USD/USD') {
-      // Zelle: cotización legacy (el panel de escenarios no aplica, sin tasas FX).
-      const q = quoteCase();
-      if (!q.ok) { toast(q.error || 'No se puede registrar: caso inválido.'); return; }
-      const reverse = !!(S.modo && !S.modo._fwd);
-      // El margen Zelle se transfiere por copia: en inverso determina el depósito registrado.
-      const marginRaw2 = parseFloat(el('casos-margin') && el('casos-margin').value);
-      if (Number.isFinite(marginRaw2) && marginRaw2 >= 0 && marginRaw2 < 100) execState.settings.zelleMargin = marginRaw2 / 100;
-      req = reverse
-        ? { pair: ['USD', 'USD'], target: q.delivered, date: todayISO(), depositAccount: inAcc, deliverAccount: outAcc, note: (obs || undefined) }
-        : {
-            pair: ['USD', 'USD'], deposit: q.deposit,
-            deliveredOverride: q.overridden ? q.delivered : undefined,
-            date: todayISO(), depositAccount: inAcc, deliverAccount: outAcc, note: (obs || undefined)
-          };
-      fx = S.fx;
-    } else {
-      // P0 — UNA sola cotización: se registra el MISMO quote que muestra el
-      // desglose (caseQuoteScenario con los modos/comisión/monto del panel).
-      // executeCase lo delega al motor de escenarios vía originMode/destMode.
-      const q = quoteEscenario();
-      if (!q.ok) { toast(q.error || 'No se puede registrar: caso inválido.'); return; }
-      req = scenarioReq();
-      req.date = todayISO();
-      req.depositAccount = inAcc;
-      req.deliverAccount = outAcc;
-      req.note = obs || undefined;
-      fx = scenarioFx(c.currencyIn, c.currencyOut);
-    }
-    try {
-      const r = globalThis.CTEngine.executeCase(execState, fx, req);
-      // movements comparte el array con S.ledger: persistimos el ledger real.
-      globalThis.CTEngine.save(S.ledger);
-      toast('Operación registrada (movimiento #' + r.movement.seq + ').');
-      // Congelar botón de registrar y mostrar "Nueva operación"
-      var registrarBtn = holder.querySelector('[data-action="registrar"]');
-      if (registrarBtn) {
-        registrarBtn.disabled = true;
-        registrarBtn.textContent = 'Nueva operación';
-        registrarBtn.onclick = function () {
-          registrarBtn.disabled = false;
-          registrarBtn.textContent = 'Registrar operación';
-          registrarBtn.onclick = null;
-          registrarBtn.addEventListener('click', function(e2) {
-            const t2 = e2.target && e2.target.closest ? e2.target.closest('[data-action="registrar"]') : null;
-            if (t2) registrarCaso();
-          });
-        };
-      }
-      renderCuentas();
-      renderBalance();
-      renderHistorico();
-      renderResultado();
-    } catch (e) {
-      toast('No se pudo registrar: ' + e.message);
-    }
+    // Mostrar modal de confirmación con la cotización actual
+    const q = S.pairKey === 'USD/USD' ? quoteCase() : quoteEscenario();
+    if (!q || !q.ok) { toast(q && q.error || 'No se puede cotizar: no se puede registrar.'); return; }
+    showConfirmDialog(q, c);
   }
 
   function bindCasos() {
@@ -1581,6 +1523,7 @@
         if (t) registrarCaso();
       });
     }
+    bindConfirmDialog();
   }
 
   // P1-fix (revisión 3h): syncManualRates ANTES de repintar — con #casos-monto
@@ -1589,6 +1532,318 @@
   // quedarían repintados con la manual vieja (preset no deseleccionado).
   function renderResultadoSafe() { if (S.pairKey) { syncManualRates(); renderResultado(); renderEscenario(); } }
   CT.renderResultado = renderResultado;
+
+  // ========== Modal de confirmación de operación (recálculo dinámico) ==========
+
+  var _lastQuote = null; // quote actual para recalcular
+  var _confirmOrigin = null; // currencyIn original
+  var _confirmDest = null; // currencyOut original
+
+  /**
+   * Recalcula la cotización desde los valores del panel de escenarios,
+   * modificando solo el monto indicado.
+   * - 'deposit' → campo deposit se actualiza (modo forward)
+   * - 'delivered' → campo target se actualiza (modo reverse, reversed:true)
+   */
+  function recalcQuote(confirmField, confirmValue) {
+    if (!S.pairKey || !S.ledger || !S.fx) return null;
+    if (!globalThis.CTEngine) return null;
+    const pair = pairOfKey(S.pairKey);
+    if (!pair) return null;
+    const c = currenciesInPlay();
+    if (!c) return null;
+    const reverse = !!(S.modo && !S.modo._fwd);
+
+    // Construir request base igual que scenarioReq pero con el campo modificado
+    syncManualRates();
+    const req = {
+      pair: pair.slice(),
+      direction: S.modo && S.modo.dir === 'BA' ? 'BA' : 'AB',
+      originMode: S.scOriginMode,
+      destMode: S.scDestMode,
+      originManualRate: S.scOriginManual || undefined,
+      destManualRate: S.scDestManual || undefined
+    };
+    const comision = parseFloat(el('casos-esc-comision') && el('casos-esc-comision').value);
+    if (Number.isFinite(comision) && comision >= 0 && comision <= 100) req.commissionPct = comision / 100;
+
+    // Si el caso era originalmente inverso, mantener reversed=true
+    const isReversed = reverse || confirmField === 'delivered';
+    if (isReversed) {
+      // Para modo inverso: target se fija, deposit se calcula
+      const targetVal = confirmField === 'delivered' ? num(confirmValue) : _lastQuote ? _lastQuote.delivered : null;
+      if (targetVal == null || targetVal <= 0) return null;
+      req.target = targetVal;
+      req.reversed = true;
+    } else {
+      // Modo forward: deposit se fija, delivered se calcula
+      const depositVal = confirmField === 'deposit' ? num(confirmValue) : _lastQuote ? _lastQuote.deposit : null;
+      if (depositVal == null || depositVal <= 0) return null;
+      req.deposit = depositVal;
+    }
+
+    const fx = scenarioFx(c.currencyIn, c.currencyOut);
+    return globalThis.CTEngine.caseQuoteScenario(S.ledger.settings, fx, req);
+  }
+
+  /**
+   * Muestra el diálogo de confirmación con la cotización actual
+   * y permite modificar deposit o delivered.
+   */
+  function showConfirmDialog(q, c) {
+    _lastQuote = q;
+    _confirmOrigin = c.currencyIn;
+    _confirmDest = c.currencyOut;
+    const dialog = el('dialog-confirm-op');
+    if (!dialog) return;
+    const depositInput = el('confirm-deposit');
+    const deliveredInput = el('confirm-delivered');
+    if (!depositInput || !deliveredInput) return;
+
+    // Precargar valores
+    depositInput.value = fmt(q.deposit, 2);
+    deliveredInput.value = fmt(q.delivered, 2);
+
+    // Renderizar desglose
+    renderConfirmBreakdown(q, c);
+
+    dialog.hidden = false;
+  }
+
+  function hideConfirmDialog() {
+    const dialog = el('dialog-confirm-op');
+    if (dialog) dialog.hidden = true;
+    const msg = el('confirm-msg');
+    if (msg) msg.textContent = '';
+    _lastQuote = null;
+  }
+
+  function renderConfirmBreakdown(q, c) {
+    const bd = el('confirm-breakdown');
+    if (!bd) return;
+    if (!q || !q.ok) { bd.innerHTML = '<p class="warnline">No se pudo calcular.</p>'; return; }
+
+    const isZelle = S.pairKey === 'USD/USD';
+    const usdtNet = q.ok && !isZelle && Number.isFinite(q.grossUsd)
+      ? q.grossUsd * (1 - (q.commission || 0)) : null;
+
+    const rate = q.ok && q.rateInfo && q.rateInfo.rateInPerOut != null
+      ? fmt(q.rateInfo.rateInPerOut, 4) + ' ' + esc(c.currencyOut) + ' por ' + esc(c.currencyIn)
+      : (q.ok && q.rateInfo && q.rateInfo.effectiveRate != null
+        ? fmt(q.rateInfo.effectiveRate, 4) + ' ' + esc(c.currencyOut) + ' / ' + esc(c.currencyIn)
+        : '—');
+
+    const rows = [
+      ['Cliente deposita', fmtMoney(q.deposit, c.currencyIn)],
+      ['Tú entregas', fmtMoney(q.delivered, c.currencyOut)],
+      ['Tasa pactada', rate],
+      ['USDT bruto', fmtUsd(q.grossUsd)],
+      ['USDT neto', fmtUsd(usdtNet)],
+      ['Plusvalía', fmtUsd(q.profitUsd)],
+      ['Diezmo (10 %)', fmtUsd(q.diezmo)],
+      ['Tercero (25 %)', fmtUsd(q.tercero)],
+      ['Neto para mí', fmtUsd(q.neto)]
+    ];
+
+    bd.innerHTML = rows.map(function (r) {
+      return '<div class="kv"><span class="k">' + esc(r[0]) + '</span><span class="v num">' + r[1] + '</span></div>';
+    }).join('');
+  }
+
+  function bindConfirmDialog() {
+    const okBtn = el('confirm-ok');
+    if (okBtn && !okBtn.dataset.bound) {
+      okBtn.dataset.bound = '1';
+      okBtn.addEventListener('click', confirmarOperacion);
+    }
+    const cancelBtn = el('confirm-cancel');
+    if (cancelBtn && !cancelBtn.dataset.bound) {
+      cancelBtn.dataset.bound = '1';
+      cancelBtn.addEventListener('click', function () { hideConfirmDialog(); });
+    }
+    // Detectar qué campo cambió y recalcularel otro
+    var lastDeposit = '';
+    var lastDelivered = '';
+    ['confirm-deposit', 'confirm-delivered'].forEach(function (id) {
+      const inp = el(id);
+      if (!inp || inp.dataset.bound) return;
+      inp.dataset.bound = '1';
+      inp.addEventListener('input', function () {
+        if (!S.pairKey || !S.ledger || !S.fx) return;
+        const q = _lastQuote;
+        if (!q || !q.ok) return;
+        const c = currenciesInPlay();
+        if (!c) return;
+        const msg = el('confirm-msg');
+        if (!msg) return;
+        msg.textContent = '';
+
+        if (id === 'confirm-deposit' && inp.value !== lastDeposit) {
+          lastDeposit = inp.value;
+          lastDelivered = '';
+          // Recalcular delivered: deposit fijo, delivered se calcula
+          const nv = parseFloat(inp.value);
+          if (!Number.isFinite(nv) || nv <= 0) { if (msg) msg.textContent = 'Monto inválido.'; return; }
+          const rq = recalcQuote('deposit', nv);
+          if (!rq || !rq.ok) {
+            if (msg) msg.textContent = rq ? (rq.error || 'Error al recalcular.') : 'No se puede recalcular.';
+            return;
+          }
+          lastDelivered = String(rq.delivered);
+          deliveredInput.value = fmt(rq.delivered, 2);
+          renderConfirmBreakdown(rq, c);
+        } else if (id === 'confirm-delivered' && inp.value !== lastDelivered) {
+          lastDelivered = inp.value;
+          lastDeposit = '';
+          // Recalcular deposit: target fijo, deposit se calcula (reversed)
+          const nv = parseFloat(inp.value);
+          if (!Number.isFinite(nv) || nv <= 0) { if (msg) msg.textContent = 'Monto inválido.'; return; }
+          const rq = recalcQuote('delivered', nv);
+          if (!rq || !rq.ok) {
+            if (msg) msg.textContent = rq ? (rq.error || 'Error al recalcular.') : 'No se puede recalcular.';
+            return;
+          }
+          lastDeposit = String(rq.deposit);
+          depositInput.value = fmt(rq.deposit, 2);
+          renderConfirmBreakdown(rq, c);
+        }
+      });
+    });
+  }
+
+  /**
+   * Confirma y registra la operación actual con los valores mostrados
+   * en el diálogo de confirmación (que pueden haber sido recalculados).
+   */
+  function confirmarOperacion() {
+    const q = _lastQuote;
+    if (!q || !q.ok) { toast('No hay cotización válida para registrar.'); return; }
+    const c = currenciesInPlay();
+    if (!c) return;
+
+    // Leer valores actuales del diálogo (pueden haber sido recalculados)
+    const depositInput = el('confirm-deposit');
+    const deliveredInput = el('confirm-delivered');
+    if (!depositInput || !deliveredInput) return;
+
+    // Verificar que se puedan registrar los valores actuales
+    // El motor de escenarios necesita: si deposit cambió → modo forward;
+    // si delivered cambió → modo reverse. Usar la lógica de recalc para obtener
+    // un quote válido y luego construir el request con esos valores.
+    const finalDeposit = parseFloat(depositInput.value);
+    const finalDelivered = parseFloat(deliveredInput.value);
+
+    // Determinar qué campo es el primario (el que el usuario modificó)
+    // Si ambos son iguales al original, usar la dirección del modo actual
+    const origDeposit = _lastQuote.deposit;
+    const origDelivered = _lastQuote.delivered;
+    const depositChanged = Math.abs(finalDeposit - origDeposit) > 0.01;
+    const deliveredChanged = Math.abs(finalDelivered - origDelivered) > 0.01;
+
+    let recalcResult = null;
+    if (depositChanged && !deliveredChanged) {
+      recalcResult = recalcQuote('deposit', finalDeposit);
+    } else if (deliveredChanged && !depositChanged) {
+      recalcResult = recalcQuote('delivered', finalDelivered);
+    } else if (depositChanged && deliveredChanged) {
+      // Ambos cambieron: recalc con deposit como primario
+      recalcResult = recalcQuote('deposit', finalDeposit);
+    }
+    // Si ninguno cambió, usamos el quote original (ya válido)
+
+    if (recalcResult && recalcResult.ok) {
+      // Actualizar _lastQuote con el resultado recalculado
+      _lastQuote = recalcResult;
+    }
+
+    // Construir request final con los valores confirmados
+    const obs = (el('casos-obs') && el('casos-obs').value) || '';
+    const inAcc = (el('casos-cuenta-in') && el('casos-cuenta-in').value) || null;
+    const outRaw = el('casos-cuenta-out') ? el('casos-cuenta-out').value : '';
+    const outAcc = outRaw === '' ? null : outRaw;
+    const execState = Object.assign({}, S.ledger, { settings: Object.assign({}, S.ledger.settings) });
+
+    let req, fx;
+    if (S.pairKey === 'USD/USD') {
+      // Zelle: cotización legacy
+      const reverse = !!(S.modo && !S.modo._fwd);
+      const marginRaw2 = parseFloat(el('casos-margin') && el('casos-margin').value);
+      if (Number.isFinite(marginRaw2) && marginRaw2 >= 0 && marginRaw2 < 100) execState.settings.zelleMargin = marginRaw2 / 100;
+      if (reverse) {
+        req = {
+          pair: ['USD', 'USD'],
+          target: _lastQuote.delivered,
+          date: todayISO(),
+          depositAccount: inAcc,
+          deliverAccount: outAcc,
+          note: (obs || undefined)
+        };
+      } else {
+        req = {
+          pair: ['USD', 'USD'],
+          deposit: _lastQuote.deposit,
+          deliveredOverride: _lastQuote.overridden ? _lastQuote.delivered : undefined,
+          date: todayISO(),
+          depositAccount: inAcc,
+          deliverAccount: outAcc,
+          note: (obs || undefined)
+        };
+      }
+      fx = S.fx;
+    } else {
+      // Escenario: usar los valores recalculados
+      const reverse = !!(S.modo && !S.modo._fwd);
+      const depositChangedNow = Math.abs(finalDeposit - origDeposit) > 0.01;
+      const deliveredChangedNow = Math.abs(finalDelivered - origDelivered) > 0.01;
+
+      req = scenarioReq(); // modos, manual rates, comisión
+      req.date = todayISO();
+
+      if (depositChangedNow) {
+        req.deposit = finalDeposit;
+        if (reverse) { req.reversed = true; }
+      } else if (deliveredChangedNow) {
+        req.target = finalDelivered;
+        req.reversed = true;
+      }
+      // Si ninguno cambió, req ya tiene el monto original de scenarioReq
+
+      req.depositAccount = inAcc;
+      req.deliverAccount = outAcc;
+      req.note = obs || undefined;
+      fx = scenarioFx(c.currencyIn, c.currencyOut);
+    }
+
+    try {
+      const r = globalThis.CTEngine.executeCase(execState, fx, req);
+      globalThis.CTEngine.save(S.ledger);
+      hideConfirmDialog();
+      toast('Operación registrada (movimiento #' + r.movement.seq + ').');
+      // Congelar botón de registrar
+      var holder = el('casos-resultado');
+      var registrarBtn = holder && holder.querySelector('[data-action="registrar"]');
+      if (registrarBtn) {
+        registrarBtn.disabled = true;
+        registrarBtn.textContent = 'Nueva operación';
+        registrarBtn.onclick = function () {
+          registrarBtn.disabled = false;
+          registrarBtn.textContent = 'Registrar operación';
+          registrarBtn.onclick = null;
+          registrarBtn.addEventListener('click', function(e2) {
+            const t2 = e2.target && e2.target.closest ? e2.target.closest('[data-action="registrar"]') : null;
+            if (t2) registrarCaso();
+          });
+        };
+      }
+      renderCuentas();
+      renderBalance();
+      renderHistorico();
+      renderResultado();
+    } catch (e) {
+      toast('No se pudo registrar: ' + e.message);
+    }
+  }
+  CT.confirmarOperacion = confirmarOperacion;
 
   function renderPairSelects() {
     const a = el('casos-pair-a'), b = el('casos-pair-b');
