@@ -862,6 +862,7 @@
   }
 
   function renderCuentaSelects() {
+    if (S._resettingNewOp) return; // no repoblar selects durante "Iniciar nueva operación"
     const c = currenciesInPlay();
     if (!c) return;
     const inSel = el('casos-cuenta-in'), outSel = el('casos-cuenta-out');
@@ -1544,6 +1545,7 @@
               // También borrar tasa EUR manual si existe
               try { localStorage.removeItem(LS_EUR); } catch (e) {}
               S.pendingNewOp = false;
+              S._resettingNewOp = true; // impedir que renderCuentaSelects repueble selects
               S.pairKey = null;
               S.modo = null;
               S.scOriginMode = null;
@@ -1569,6 +1571,7 @@
               const resultEl = el('casos-resultado'); if (resultEl) resultEl.innerHTML = '';
               // Re-renderizar el panel de casos para mostrar estado limpio
               renderCasos();
+              S._resettingNewOp = false; // reactivar renderCuentaSelects
               // Scroll al inicio
               window.scrollTo({ top: 0, behavior: 'smooth' });
               toast('Operación iniciada. Selecciona una pareja para comenzar.');
