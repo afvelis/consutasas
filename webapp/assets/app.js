@@ -1448,6 +1448,7 @@
       toast('Error al intentar registrar: ' + e.message);
     }
   }
+  CT.registrarCaso = registrarCaso;
 
   function bindCasos() {
     const addBtn = el('casos-addpair');
@@ -1518,12 +1519,16 @@
         s.addEventListener('change', renderResultadoSafe);
       }
     });
-    const holder = el('casos-resultado');
-    if (holder && !holder.dataset.bound) {
-      holder.dataset.bound = '1';
-      holder.addEventListener('click', function (ev) {
-        const t = ev.target && ev.target.closest ? ev.target.closest('[data-action="registrar"]') : null;
-        if (t) registrarCaso();
+    // Bind click delegado en el botón «Registrar operación» (siempre activo)
+    const registrarHolder = el('casos-resultado');
+    if (registrarHolder) {
+      registrarHolder.addEventListener('click', function (ev) {
+        try {
+          const t = ev.target && ev.target.closest ? ev.target.closest('[data-action="registrar"]') : null;
+          if (t) registrarCaso();
+        } catch (e) {
+          toast('Error al registrar: ' + e.message);
+        }
       });
     }
     bindConfirmDialog();
