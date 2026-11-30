@@ -232,27 +232,6 @@
         </form>
       </div>
 
-      <!-- Dialog: Confirmar Operación de Cambio -->
-      <div class="card dialog-capital" id="dialog-confirm-op" hidden>
-        <h2>✔ Confirmar Operación de Cambio</h2>
-        <p class="muted hint">Modifica el monto de depósito o entrega y el sistema recalcula todo automáticamente.</p>
-        <div class="form2col">
-          <div>
-            <label for="confirm-deposit">Cliente deposita</label>
-            <input id="confirm-deposit" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00">
-          </div>
-          <div>
-            <label for="confirm-delivered">Tú entregas</label>
-            <input id="confirm-delivered" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00">
-          </div>
-        </div>
-        <div id="confirm-breakdown" class="grid2" style="margin: 1em 0;"></div>
-        <div id="confirm-warnings"></div>
-        <button type="button" id="confirm-ok" class="btn btn-primary btn-big">Confirmar y registrar</button>
-        <button type="button" id="confirm-cancel" class="btn btn-big">Cancelar</button>
-        <p class="muted hint" id="confirm-msg"></p>
-      </div>
-
       <!-- Lista de movimientos de capital -->
       <div class="card" id="capital-movimientos" hidden>
         <h2>Movimientos de capital</h2>
@@ -483,5 +462,30 @@
       </div>
     </section>
   </main>
+
+  <!-- Overlay global para bloquear fondo cuando modal está abierto -->
+  <div id="modal-overlay"></div>
+
+  <!-- Dialog: Confirmar Operación de Cambio — reubicado FUERA de cualquier tab para evitar dimensiones 0x0 -->
+  <div class="card dialog-capital" id="dialog-confirm-op" hidden>
+    <h2>✔ Confirmar Operación de Cambio</h2>
+    <p class="muted hint">Modifica el monto de depósito o entrega y el sistema recalcula todo automáticamente.</p>
+    <div class="form2col">
+      <div>
+        <label for="confirm-deposit">Cliente deposita</label>
+        <input id="confirm-deposit" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00">
+      </div>
+      <div>
+        <label for="confirm-delivered">Tú entregas</label>
+        <input id="confirm-delivered" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00">
+      </div>
+    </div>
+    <div id="confirm-breakdown" class="grid2" style="margin: 1em 0;"></div>
+    <div id="confirm-warnings"></div>
+    <button type="button" id="confirm-ok" class="btn btn-primary btn-big">Confirmar y registrar</button>
+    <button type="button" id="confirm-cancel" class="btn btn-big">Cancelar</button>
+    <p class="muted hint" id="confirm-msg"></p>
+  </div>
+
 </body>
 </html>

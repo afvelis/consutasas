@@ -65,6 +65,8 @@
 
   const nf = (min, max) => new Intl.NumberFormat('es-VE', { minimumFractionDigits: min, maximumFractionDigits: max });
   const NF0 = nf(0, 0), NF2 = nf(2, 2), NF4 = nf(2, 4);
+  const nfEN = (min, max) => new Intl.NumberFormat('en-US', { minimumFractionDigits: min, maximumFractionDigits: max });
+  const NF0_EN = nfEN(0, 0), NF2_EN = nfEN(2, 2), NF4_EN = nfEN(2, 4);
 
   // fmt(v, dec): es-VE; null/NaN/Infinity → '—'. Nunca inventa datos.
   function fmt(v, dec) {
@@ -72,6 +74,13 @@
     if (dec === 0) return NF0.format(v);
     if (dec === 4) return NF4.format(v);
     return NF2.format(v);
+  }
+  // fmtEN: mismo que fmt pero con separador PUNTO (para inputs type=number)
+  function fmtEN(v, dec) {
+    if (v == null || typeof v !== 'number' || !Number.isFinite(v)) return '—';
+    if (dec === 0) return NF0_EN.format(v);
+    if (dec === 4) return NF4_EN.format(v);
+    return NF2_EN.format(v);
   }
   CT.fmt = fmt;
 
@@ -1418,7 +1427,8 @@
       const avisos = relevantWarnings(q, c);
       if (avisos.length) html += avisos.map(function (a) { return '<p class="warnline">⚠ ' + esc(a) + '</p>'; }).join('');
       if (alertsHtml) html += alertsHtml;
-      html += '<button type="button" class="btn btn-primary btn-big" data-action="registrar">Registrar operación</button>' +
+      const btnText = S.pendingNewOp ? 'Iniciar nueva operación' : 'Registrar operación';
+      html += '<button type="button" class="btn btn-primary btn-big" data-action="registrar"' + (S.pendingNewOp ? ' style="background:#00aa00"' : '') + '>' + btnText + '</button>' +
         '</div>';
     }
     holder.innerHTML = html;
@@ -1525,7 +1535,40 @@
       registrarHolder.addEventListener('click', function (ev) {
         try {
           const t = ev.target && ev.target.closest ? ev.target.closest('[data-action="registrar"]') : null;
-          if (t) registrarCaso();
+          if (t) {
+            if (S.pendingNewOp) {
+              // Botón "Iniciar nueva operación": limpiar TODO y volver al inicio
+              S.pendingNewOp = false;
+              S.pairKey = null;
+              S.modo = null;
+              S.scOriginMode = null;
+              S.scDestMode = null;
+              S.scOriginManual = null;
+              S.scDestManual = null;
+              _lastQuote = null;
+              hideConfirmDialog();
+              // Limpiar todos los campos del formulario de casos
+              const pairA = el('casos-pair-a'), pairB = el('casos-pair-b');
+              if (pairA) pairA.selectedIndex = 0;
+              if (pairB) pairB.selectedIndex = 0;
+              const obs = el('casos-obs'); if (obs) obs.value = '';
+              const margin = el('casos-margin'); if (margin) margin.value = '';
+              const accIn = el('casos-cuenta-in'); if (accIn) accIn.selectedIndex = 0;
+              const accOut = el('casos-cuenta-out'); if (accOut) accOut.selectedIndex = 0;
+              const escOrigin = el('casos-esc-origin-manual'); if (escOrigin) escOrigin.value = '';
+              const escDest = el('casos-esc-dest-manual'); if (escDest) escDest.value = '';
+              const escComm = el('casos-esc-comision'); if (escComm) escComm.value = '';
+              // Ocultar panel de escenarios
+              const escCard = el('casos-escenario-card'); if (escCard) escCard.hidden = true;
+              // Limpiar resultado
+              const resultEl = el('casos-resultado'); if (resultEl) resultEl.innerHTML = '';
+              // Scroll al inicio
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              toast('Operación iniciada. Selecciona una pareja para comenzar.');
+            } else {
+              registrarCaso();
+            }
+          }
         } catch (e) {
           toast('Error al registrar: ' + e.message);
         }
@@ -1608,12 +1651,17 @@
     const deliveredInput = el('confirm-delivered');
     if (!depositInput || !deliveredInput) { toast('ERROR: inputs not found!'); return; }
 
-    depositInput.value = fmt(q.deposit, 2);
-    deliveredInput.value = fmt(q.delivered, 2);
+    depositInput.value = fmtEN(q.deposit, 2);
+    deliveredInput.value = fmtEN(q.delivered, 2);
 
     renderConfirmBreakdown(q, c);
 
     dialog.hidden = false;
+    dialog.scrollIntoView({ behavior: 'smooth' });
+    // Activar overlay y bloquear fondo
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.add('active');
+    document.body.classList.add('modal-open');
   }
 
   function hideConfirmDialog() {
@@ -1622,6 +1670,10 @@
     const msg = el('confirm-msg');
     if (msg) msg.textContent = '';
     _lastQuote = null;
+    // Desactivar overlay y desbloquear fondo
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+    document.body.classList.remove('modal-open');
   }
 
   function renderConfirmBreakdown(q, c) {
@@ -1657,6 +1709,8 @@
   }
 
   function bindConfirmDialog() {
+    const depositInput = el('confirm-deposit');
+    const deliveredInput = el('confirm-delivered');
     const okBtn = el('confirm-ok');
     if (okBtn && !okBtn.dataset.bound) {
       okBtn.dataset.bound = '1';
@@ -1688,7 +1742,7 @@
           lastDeposit = inp.value;
           lastDelivered = '';
           // Recalcular delivered: deposit fijo, delivered se calcula
-          const nv = parseFloat(inp.value);
+          const nv = parseFloat(inp.value.replace(',', '.'));
           if (!Number.isFinite(nv) || nv <= 0) { if (msg) msg.textContent = 'Monto inválido.'; return; }
           const rq = recalcQuote('deposit', nv);
           if (!rq || !rq.ok) {
@@ -1696,13 +1750,13 @@
             return;
           }
           lastDelivered = String(rq.delivered);
-          deliveredInput.value = fmt(rq.delivered, 2);
+          deliveredInput.value = fmtEN(rq.delivered, 2);
           renderConfirmBreakdown(rq, c);
         } else if (id === 'confirm-delivered' && inp.value !== lastDelivered) {
           lastDelivered = inp.value;
           lastDeposit = '';
           // Recalcular deposit: target fijo, deposit se calcula (reversed)
-          const nv = parseFloat(inp.value);
+          const nv = parseFloat(inp.value.replace(',', '.'));
           if (!Number.isFinite(nv) || nv <= 0) { if (msg) msg.textContent = 'Monto inválido.'; return; }
           const rq = recalcQuote('delivered', nv);
           if (!rq || !rq.ok) {
@@ -1710,7 +1764,7 @@
             return;
           }
           lastDeposit = String(rq.deposit);
-          depositInput.value = fmt(rq.deposit, 2);
+          depositInput.value = fmtEN(rq.deposit, 2);
           renderConfirmBreakdown(rq, c);
         }
       });
@@ -1736,8 +1790,8 @@
     // El motor de escenarios necesita: si deposit cambió → modo forward;
     // si delivered cambió → modo reverse. Usar la lógica de recalc para obtener
     // un quote válido y luego construir el request con esos valores.
-    const finalDeposit = parseFloat(depositInput.value);
-    const finalDelivered = parseFloat(deliveredInput.value);
+    const finalDeposit = parseFloat(String(depositInput.value).replace(',', '.'));
+    const finalDelivered = parseFloat(String(deliveredInput.value).replace(',', '.'));
 
     // Determinar qué campo es el primario (el que el usuario modificó)
     // Si ambos son iguales al original, usar la dirección del modo actual
@@ -1747,19 +1801,24 @@
     const deliveredChanged = Math.abs(finalDelivered - origDelivered) > 0.01;
 
     let recalcResult = null;
+    let bothChanged = false;
     if (depositChanged && !deliveredChanged) {
       recalcResult = recalcQuote('deposit', finalDeposit);
     } else if (deliveredChanged && !depositChanged) {
       recalcResult = recalcQuote('delivered', finalDelivered);
     } else if (depositChanged && deliveredChanged) {
-      // Ambos cambieron: recalc con deposit como primario
-      recalcResult = recalcQuote('deposit', finalDeposit);
+      // Ambos cambieron: usar los valores del usuario directamente
+      bothChanged = true;
     }
     // Si ninguno cambió, usamos el quote original (ya válido)
 
     if (recalcResult && recalcResult.ok) {
       // Actualizar _lastQuote con el resultado recalculado
       _lastQuote = recalcResult;
+    } else if (bothChanged) {
+      // El usuario modificó ambos campos: usar sus valores directamente
+      _lastQuote.deposit = finalDeposit;
+      _lastQuote.delivered = finalDelivered;
     }
 
     // Construir request final con los valores confirmados
@@ -1797,7 +1856,7 @@
       }
       fx = S.fx;
     } else {
-      // Escenario: usar los valores recalculados
+      // Escenario: usar los valores confirmados (pueden ser recalc o user-entered)
       const reverse = !!(S.modo && !S.modo._fwd);
       const depositChangedNow = Math.abs(finalDeposit - origDeposit) > 0.01;
       const deliveredChangedNow = Math.abs(finalDelivered - origDelivered) > 0.01;
@@ -1805,7 +1864,12 @@
       req = scenarioReq(); // modos, manual rates, comisión
       req.date = todayISO();
 
-      if (depositChangedNow) {
+      if (depositChangedNow && deliveredChangedNow) {
+        // Ambos cambió el usuario: usar sus valores directos
+        req.deposit = finalDeposit;
+        req.target = finalDelivered;
+        if (reverse) { req.reversed = true; }
+      } else if (depositChangedNow) {
         req.deposit = finalDeposit;
         if (reverse) { req.reversed = true; }
       } else if (deliveredChangedNow) {
@@ -1825,22 +1889,8 @@
       globalThis.CTEngine.save(S.ledger);
       hideConfirmDialog();
       toast('Operación registrada (movimiento #' + r.movement.seq + ').');
-      // Congelar botón de registrar
-      var holder = el('casos-resultado');
-      var registrarBtn = holder && holder.querySelector('[data-action="registrar"]');
-      if (registrarBtn) {
-        registrarBtn.disabled = true;
-        registrarBtn.textContent = 'Nueva operación';
-        registrarBtn.onclick = function () {
-          registrarBtn.disabled = false;
-          registrarBtn.textContent = 'Registrar operación';
-          registrarBtn.onclick = null;
-          registrarBtn.addEventListener('click', function(e2) {
-            const t2 = e2.target && e2.target.closest ? e2.target.closest('[data-action="registrar"]') : null;
-            if (t2) registrarCaso();
-          });
-        };
-      }
+      // Resetear estado para permitir nueva operación
+      S.pendingNewOp = true;
       renderCuentas();
       renderBalance();
       renderHistorico();
@@ -3320,3 +3370,4 @@
     init();
   }
 })();
+// force cache bust 1796057247

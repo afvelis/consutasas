@@ -638,6 +638,39 @@ body.phone-mode .navbtn {
   to { opacity: 1; transform: translateY(0); }
 }
 
+/* Overlay global: bloquea interacción y atenúa el fondo cuando hay modal abierto */
+#modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  z-index: 9998;
+  pointer-events: auto;
+  display: none;
+}
+#modal-overlay.active {
+  display: block;
+}
+/* Cuando hay modal abierto, todo el main queda atenuado */
+body.modal-open main {
+  filter: blur(3px) brightness(0.85);
+  pointer-events: none;
+  user-select: none;
+}
+body.modal-open {
+  overflow: hidden;
+}
+/* El modal mismo es interactivo */
+body.modal-open main #dialog-confirm-op,
+body.modal-open main #dialog-confirm-op * {
+  pointer-events: auto;
+}
+/* Asegurar que el overlay y el modal estén por encima de cualquier cosa */
+body.modal-open #modal-overlay,
+body.modal-open #dialog-confirm-op {
+  z-index: 9999;
+  position: relative;
+}
+
 /* Tabla de movimientos de capital */
 .mov-table {
   width: 100%;
