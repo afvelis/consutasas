@@ -613,8 +613,7 @@
         url = url + sep + '_=' + Math.random() + '&nocc=' + Date.now();
       }
       const res = await fetch(url, {
-        cache: 'no-store',
-        headers: { 'Cache-Control': 'no-cache' }
+        cache: 'no-store'
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const text = await res.text();
@@ -1775,10 +1774,24 @@
           '<strong>' + esc(a.accountName) + '</strong>: ' + esc(fmtMoney(a.balance, a.currency)) +
           '<br>¿De dónde salió este ' + esc(a.currency) + '?' +
           '<div class="alert-actions">' +
-          '<button type="button" class="btn btn-small btn-add" onclick="abrirAporte(\'' + esc(a.accountId) + '\', ' + a.deficit + ', \'' + esc(a.currency) + '\')">Registrar aporte</button>' +
-          '<button type="button" class="btn btn-small" onclick="abrirFlujoInterno(\'' + esc(a.accountId) + '\', \'' + esc(a.currency) + '\')">Flujo interno</button>' +
+          '<button type="button" class="btn btn-small btn-add alert-action-aporte" data-aid="' + esc(a.accountId) + '" data-amt="' + a.deficit + '" data-cur="' + esc(a.currency) + '">Registrar aporte</button>' +
+          '<button type="button" class="btn btn-small alert-action-flujo" data-aid="' + esc(a.accountId) + '" data-cur="' + esc(a.currency) + '">Flujo interno</button>' +
           '</div></div>';
       }).join('');
+    // Bind alert action buttons (CSP-safe: addEventListener, no inline onclick)
+    if (!panel.dataset.listenersBound) {
+      panel.dataset.listenersBound = '1';
+      panel.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest('[data-aid]');
+        if (!btn) return;
+        var aid = btn.dataset.aid;
+        if (btn.classList.contains('alert-action-aporte')) {
+          abrirAporte(aid, parseFloat(btn.dataset.amt || 0), btn.dataset.cur);
+        } else if (btn.classList.contains('alert-action-flujo')) {
+          abrirFlujoInterno(aid, btn.dataset.cur);
+        }
+      });
+    }
   }
 
   /**
