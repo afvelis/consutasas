@@ -675,10 +675,11 @@
         return '<td>' + (vesBinRate != null ? num(vesBinRate, dec('VES')) : '<span class="muted">—</span>') + '</td>';
       }).join('') + '</tr>';
     }
-    // VES BCV — tasa FX oficial (BCV derivada)
+    // VES BCV — tasa oficial del BCV (samples.usd), NO del fx bag P2P
+    var bcvSamples = (S.rates && S.rates.sources && S.rates.sources.bcv && S.rates.sources.bcv.samples) || null;
     var vesBcvRate = null;
-    if (S.fx) {
-      vesBcvRate = matrizSide === 'compra' ? S.fx.unitsPerUsdCompra['VES'] : S.fx.unitsPerUsdVenta['VES'];
+    if (bcvSamples && bcvSamples.usd != null && Number.isFinite(bcvSamples.usd) && bcvSamples.usd > 0) {
+      vesBcvRate = bcvSamples.usd; // BCV no diferencia compra/venta, tasa única
     }
     vesRows += '<tr><td>VES BCV</td>' + modes.map(function (m) {
       return '<td>' + (vesBcvRate != null ? num(vesBcvRate, dec('VES')) : '<span class="muted">—</span>') + '</td>';
