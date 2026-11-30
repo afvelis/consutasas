@@ -1562,6 +1562,8 @@
               const escCard = el('casos-escenario-card'); if (escCard) escCard.hidden = true;
               // Limpiar resultado
               const resultEl = el('casos-resultado'); if (resultEl) resultEl.innerHTML = '';
+              // Re-renderizar el panel de casos para mostrar estado limpio
+              renderCasos();
               // Scroll al inicio
               window.scrollTo({ top: 0, behavior: 'smooth' });
               toast('Operación iniciada. Selecciona una pareja para comenzar.');
