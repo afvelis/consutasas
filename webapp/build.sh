@@ -8,8 +8,11 @@ cd "$(dirname "$0")"
 rm -rf dist
 mkdir -p dist/assets dist/data
 
-# JS del núcleo: minificar + ofuscar nombres internos
+# JS del núcleo: minificar + ofuscar nombres internos, con cache-busting
 npx --yes terser assets/app.js -c -m -o dist/assets/app.min.js
+JS_HASH=$(md5sum dist/assets/app.min.js | awk '{print $1}')
+cp dist/assets/app.min.js "dist/assets/app.min.${JS_HASH}.js"
+rm -f dist/assets/app.min.js
 
 # Motor y módulo Tasas: se copian tal cual (assets/engine.js define CTEngine;
 # assets/tasas.js se engancha por CT.renderTasas) para mantenerlos auditables.
@@ -32,4 +35,4 @@ fs.writeFileSync('dist/assets/styles.min.css', css);
 "
 
 # HTML: mismo markup, apuntando a los *.min.* (engine.js / tasas.js conservan su nombre)
-sed -e 's|assets/styles.css|assets/styles.min.css|' -e 's|assets/app.js|assets/app.min.js|' index.html > dist/index.html
+sed -e 's|assets/styles.css|assets/styles.min.css|' -e 's|assets/app.js|assets/app.min.'"${JS_HASH}"'.js|' index.html > dist/index.html
