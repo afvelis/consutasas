@@ -1538,6 +1538,11 @@
           if (t) {
             if (S.pendingNewOp) {
               // Botón "Iniciar nueva operación": limpiar TODO y volver al inicio
+              // Borrar localStorage de selección de caso para que no se restauren
+              // los valores guardados (pairKey, modo, escenarios manuales, etc.)
+              try { localStorage.removeItem(LS_CASO); sessionStorage.removeItem(LS_CASO); } catch (e) {}
+              // También borrar tasa EUR manual si existe
+              try { localStorage.removeItem(LS_EUR); } catch (e) {}
               S.pendingNewOp = false;
               S.pairKey = null;
               S.modo = null;
