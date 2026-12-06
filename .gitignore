@@ -1,0 +1,12 @@
+# ── Artefactos de build ──────────────────────────────────────────────────────
+# webapp/dist/ y dist/ los regenera `webapp/build.sh` (y el CI en cada deploy).
+# No se versionan: evita diffs de minificados y snapshots empaquetados.
+webapp/dist/
+/dist/
+
+# Snapshots de tasas empaquetados: el de respaldo offline SÍ se versiona
+# (webapp/data/rates.json), pero cualquier copia dentro de dist/ no.
+webapp/webapp/
+
+# Tests locales que escriben fixtures
+webapp/test/test-casos-playwright.py

@@ -86,6 +86,8 @@ python3 -m http.server 8080 --directory dist   # http://localhost:8080
 
 `./build.sh` descarga `rates.json` fresco de la rama `data` y lo empaqueta en `dist/data/` (si no hay red, usa `webapp/data/rates.json`). `CONSUTASAS_OFFLINE=1 ./build.sh` fuerza ese snapshot local versionado.
 
+- `webapp/dist/` y `dist/` están en `.gitignore`: los regenera `build.sh` (y el CI en cada deploy). No los commitees.
+
 ## 7. Despliegue
 
 - **GitHub Pages** con **Source = GitHub Actions** (Settings → Pages). La app vive en `https://afvelis.github.io/consutasas/`.
