@@ -4,7 +4,8 @@ name: rates
 # publicado en la rama `data` (un solo commit, force-push).
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    # GitHub estrangula */5 en repos de baja actividad (~2-4 runs/día). */15 es más realista.
+    - cron: '*/15 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -20,10 +21,10 @@ jobs:
     timeout-minutes: 12
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -45,3 +46,10 @@ jobs:
           git add rates.json
           git commit -q -m "rates: update $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
           git push --force origin data
+
+      - name: Expose published snapshot id
+        id: stamp
+        run: |
+          GA=$(python -c "import json;print(json.load(open('rates.json')).get('generatedAt',''))")
+          echo "generated_at=$GA" >> "$GITHUB_OUTPUT"
+          echo "Publicado: $GA"

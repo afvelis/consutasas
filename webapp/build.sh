@@ -18,6 +18,12 @@ rm -f dist/assets/app.min.js
 # assets/tasas.js se engancha por CT.renderTasas) para mantenerlos auditables.
 cp assets/engine.js assets/tasas.js dist/assets/
 
+# Guard: nunca empaquetar un fixture de test como datos reales
+if grep -q '"fixture"[[:space:]]*:[[:space:]]*true' data/rates.json 2>/dev/null; then
+  echo "ERROR: data/rates.json es un FIXTURE (fixture:true). Restaura el snapshot real antes de buildear." >&2
+  exit 1
+fi
+
 # Snapshot del bot: local igual que en webapp (./data/rates.json).
 cp data/rates.json dist/data/
 

@@ -3,6 +3,9 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main, feat/ledger-casos]
+  workflow_run:
+    workflows: ["rates"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -10,17 +13,28 @@ permissions:
   pages: write
   id-token: write
 
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: '22'
+
+      - name: Guard fixture
+        run: |
+          if grep -q '"fixture"[[:space:]]*:[[:space:]]*true' webapp/data/rates.json; then
+            echo "::error::webapp/data/rates.json es un FIXTURE de test (fixture:true). Abortando deploy."
+            exit 1
+          fi
 
       - name: Build webapp
         run: |
@@ -28,13 +42,21 @@ jobs:
           bash build.sh
 
       - name: Setup Pages
-        uses: actions/configure-pages@v4
+        uses: actions/configure-pages@v5
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v4
         with:
           path: webapp/dist
 
+  deploy:
+    needs: build
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
