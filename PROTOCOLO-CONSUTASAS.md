@@ -1,10 +1,10 @@
-# 🔥 MÉTODO NITROACCESO — Protocolo de Desarrollo ConsuTasas
+# 🔥 PROTOCOLO CONSUTASAS — Guía de desarrollo
 
 > **Regla de oro:** Si este chat se corta, cualquier sesión lee este archivo, lee `BITACORA.md`, y arranca exactamente donde nos quedamos. **NUNCA SE PIERDE CONTEXT.**
 
 ---
 
-## 0. ¿Qué es NITROACCESO?
+## 0. ¿Qué es este protocolo?
 
 Método de desarrollo **guía-paso-a-paso** donde:
 1. El **orquestador** planea y delega
@@ -21,16 +21,16 @@ Método de desarrollo **guía-paso-a-paso** donde:
 
 > ⚠️ **ESTO SE ACTUALIZA CON CADA SESIÓN NUEVA.**
 
-| Campo | Valor actual (2026-11-28) |
+| Campo | Valor actual (2026-12-06) |
 |-------|--------------------------|
 | **Rama activa** | `feat/ledger-casos` |
-| **HEAD commit** | `5f5afbb` docs: añadir método NITROACCESO + bitácora de sesión (pendiente commit RELEVO.md) |
+| **HEAD commit** | `b549fba ci: Pages vía GitHub Actions + cron */15 + guard anti-fixture` |
 | **Prod URL** | https://afvelis.github.io/consutasas/ |
-| **Avance** | 40% — Task 6/5 (Alertas + Flujo Interno) pendiente de implementación |
-| **Estado testing** | Tasas ✅ / Casos ✅ | En progreso: Cuentas (Task 4/5) |
-| **Cambios sin commit** | `webapp/assets/app.js` (fix Cloudflare cache-bypass) |
-| **Tests** | 43/43 OK (webapp/test/run-tests.js) |
-| **Problemas pendientes** | Cloudflare ✅ | Task 4/5 (Cuentas) incompleto: faltan alertas + flujo interno (Task 6/5) |
+| **Avance** | — (Task 5/5 Balance/Histórico pendiente; Tasks 3/5, 4/5 y 6/5 completados) |
+| **Estado testing** | Tasas ✅ / Casos ✅ / Cuentas ✅ (Task 4/5) — en progreso: Balance / Histórico (Task 5/5) |
+| **Cambios sin commit** | docs (PROTOCOLO/README) + webapp/build.sh + workflows |
+| **Tests** | 43/43 OK (webapp/test/run-tests.js) + 41/41 OK (webapp/test/test-casos-calculos.js) |
+| **Problemas pendientes** | Cloudflare ✅ · Task 5/5 (Balance / Histórico) sin validar pantalla-pantalla |
 | **Bloqueos** | Ninguno — pero se requiere relevo al finalizar sesión |
 
 ---
@@ -85,13 +85,15 @@ Cada pestaña se valida en orden. **No se avanza hasta que el usuario confirme.*
 
 ### Fase C: Deploy a producción
 
-1. Tests pasan: `cd webapp && node test/run-tests.js` → **X/X OK**
-2. Build: `cd webapp && ./build.sh`
-3. Commit: `git commit -am "feat: description"`
-4. Push: `git push origin feat/ledger-casos`
-5. **No force-push a main ni gh-pages**
-6. Deploy gh-pages: subir `dist/` a rama `gh-pages` (instrucciones en README.md §7)
-7. User abre `https://afvelis.github.io/consutasas/` → valida que funciona
+1. Tests: `cd webapp && node test/run-tests.js` → **X/X OK**
+2. Build: `cd webapp && ./build.sh` (descarga el snapshot de la rama `data` y minifica)
+3. Commit siguiendo la convención: `git commit -am "feat(módulo): descripción"`
+4. Push de la rama: `git push origin feat/ledger-casos`
+5. Merge a `main` (fast-forward): `git push origin feat/ledger-casos:main`
+6. El push a `main` dispara `.github/workflows/deploy-pages.yml` → verificar el run **`Deploy to GitHub Pages`** en **success** en la pestaña Actions
+7. Validar `https://afvelis.github.io/consutasas/`
+
+> **Nota:** la rama `gh-pages` es **legacy**: Pages ya no la usa. Se conserva solo como rollback.
 
 ---
 
@@ -103,7 +105,7 @@ Cada pestaña se valida en orden. **No se avanza hasta que el usuario confirme.*
 | **Ramal de feature** | `feat/nombre-de-feature` — siempre separar changes |
 | **Commit messages** | `tipo(módulo): descripción corta` (feat/fix/docs/chore) |
 | **BITACORA se actualiza** | Cada commit que cambie algo, se actualiza BITACORA.md |
-| **NITROACCESO se actualiza** | Cada fase completada, se actualiza §0 y §2 de este archivo |
+| **Este archivo se actualiza** | Cada fase completada, se actualiza §0 y §2 de este archivo |
 
 ---
 
@@ -135,25 +137,30 @@ cd webapp && node test/run-tests.js
 
 ```
 consutasas/
-├── NITROACCESO.md       ← ESTE ARCHIVO (protocolo)
+├── PROTOCOLO-CONSUTASAS.md  ← ESTE ARCHIVO (protocolo)
 ├── BITACORA.md          ← Log de sesión actual
 ├── README.md            ← Doc del proyecto
-├── .gitignore
 ├── webapp/
 │   ├── index.html       ← UI maquetada
 │   ├── assets/
 │   │   ├── app.js       ← Lógica completa (IIFE)
 │   │   ├── styles.css   ← Estilos
 │   │   └── engine.js    ← Motor de cálculos CTEngine
-│   ├── dist/            ← Producción minificada (gh-pages)
-│   ├── build.sh         ← Script de build
+│   ├── data/
+│   │   └── rates.json   ← Snapshot local de respaldo (el bot publica en la rama `data`)
+│   ├── dist/            ← Producción minificada (artifact de GitHub Pages)
+│   ├── build.sh         ← Script de build (descarga rates.json de la rama `data`)
 │   └── test/
 │       └── run-tests.js ← Suite de tests
 ├── scripts/
-│   └── build_rates.py   ← Bot script (NO tocar)
-├── data/                ← rates.json (generado por bot)
+│   ├── build_rates.py   ← Bot script (NO tocar)
+│   └── verificar-arranque.py ← Healthcheck del arranque
+├── docs/
+│   ├── AUDITORIA.md
+│   └── PLAN_PRUEBAS.md
 └── .github/workflows/
-    └── rates.yml        ← Schedule bot (NO tocar)
+    ├── rates.yml        ← Schedule bot */15 (NO tocar)
+    └── deploy-pages.yml ← Publica webapp/dist en GitHub Pages vía Actions
 ```
 
 ---
@@ -166,7 +173,7 @@ consutasas/
 
 ```bash
 cat /home/avelis/consutasas/RELEVO.md       # ← PRIMERO: contexto amplificado
-cat /home/avelis/consutasas/NITROACCESO.md  # Protocolo
+cat /home/avelis/consutasas/PROTOCOLO-CONSUTASAS.md  # Protocolo
 cat /home/avelis/consutasas/BITACORA.md     # Estado actual
 cat /home/avelis/consutasas/README.md       # Doc proyecto
 ```
@@ -213,10 +220,12 @@ node test/run-tests.js      # ¿Pasaron todos?
 | **Histórico** | Ledger append-only de todas las operaciones |
 | **Bot** | Workflow GitHub Actions que genera rates.json |
 | **rates.json** | Snapshot de tasas publicado en rama `data` |
+| **rama `data`** | Rama donde el bot publica `rates.json` (force-push); la UI lo lee de `raw.githubusercontent.com` |
+| **deploy-pages.yml** | Workflow que publica `webapp/dist` en GitHub Pages vía Actions |
 | **Badge** | Indicador de frescura: 🟢 Reciente / 🟡 Envejecido / 🔴 Desactualizado |
 | **Ghost** | Datos cacheados en localStorage cuando no hay red |
 | **Dist** | Versión minificada para producción (`webapp/dist/`) |
-| **gh-pages** | Rama donde se despliega la app (raíz del repo) |
+| **gh-pages** | Rama **legacy**: Pages ya no la usa. Se conserva solo como rollback manual |
 
 ---
 
@@ -233,10 +242,10 @@ Cuando TODOS estos checks sean ✅ → se declara el proyecto listo.
 - [ ] Pestaña Cuentas: saldos, movimientos, capital funcionan
 - [ ] Pestaña Balance: totales coinciden con ledger
 - [ ] Pestaña Histórico: append-only, "Corregir" genera reversas
-- [ ] Deploy gh-pages actualizado con `dist/`
+- [ ] Run `Deploy to GitHub Pages` en **success** (branch `main`)
 - [ ] Prod URL (`https://afvelis.github.io/consutasas/`) funciona sin errores
 
 ---
 
-> **Última actualización de este documento:** 2026-11-28T18:45Z (UTC)  
+> **Última actualización de este documento:** 2026-12-06T13:01Z (UTC)  
 > **Próxima tarea:** Task 4/5 — Pestaña Cuentas (validación pantalla-pantalla: lista de cuentas, saldos, movimientos)

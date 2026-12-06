@@ -1,7 +1,7 @@
 # Bitácora — ConsuTasas (consutasas)
 
-**Última actualización:** 2026-11-28T19:00Z (UTC)
-**Sesión activa:** 2026-11-28
+**Última actualización:** 2026-12-06 (UTC)
+**Sesión activa:** 2026-12-06
 
 ---
 
@@ -46,7 +46,7 @@
 ### Fase 3: Deploy final (pendiente)
 
 - [ ] Todos los tests pasan (575/575 en branch)
-- [ ] Push to `gh-pages`
+- [ ] Push to `gh-pages` — ⚠️ SUPERSEDED: el deploy ahora es automático vía `.github/workflows/deploy-pages.yml` al mergear a `main`.
 - [ ] Confirmar en prod que funciona
 
 ---
@@ -84,7 +84,7 @@
 3. ✅ Task 4/5 Cuentas — UI validada + alertas implementadas
 4. ✅ Task 6/5 — Alertas de cuentas + Flujo interno COMPLETADO
 5. Task 5/5: Balance y Histórico (pendiente)
-6. Si todo pasa → push to gh-pages y declarar listo para producción
+6. Si todo pasa → push to gh-pages y declarar listo para producción — ⚠️ SUPERSEDED: el deploy ahora es automático vía `.github/workflows/deploy-pages.yml` al mergear a `main`.
 
 ---
 
@@ -130,3 +130,4 @@
 - "Confirmar y registrar" registra la operación con los valores confirmados (pueden ser los originales o los recalculados)
 - Implementación: `showConfirmDialog()`, `recalcQuote()`, `confirmarOperacion()`, `renderConfirmBreakdown()`, `bindConfirmDialog()`
 - Tests: 43/43 OK | Commit gh-pages: e318ebb | Commit feature: ec0ead7
+- [2026-12-06] NITROACCESO.md renombrado a PROTOCOLO-CONSUTASAS.md (el nombre venía de otro proyecto). Deploy migrado a GitHub Pages vía Actions; cron del bot */15.

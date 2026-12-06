@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # ConsuTasas: genera dist/ (producción minificada) desde webapp/.
 # Standalone: sirve todo con `python3 -m http.server --directory dist` (CSP
-# script-src 'self', sin inline) → copia data/rates.json y el motor/módulo Tasas.
+# script-src 'self', sin inline) → copia rates.json (rama `data`, con respaldo
+# local) y el motor/módulo Tasas.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -18,14 +19,53 @@ rm -f dist/assets/app.min.js
 # assets/tasas.js se engancha por CT.renderTasas) para mantenerlos auditables.
 cp assets/engine.js assets/tasas.js dist/assets/
 
+# ── Snapshot de tasas ────────────────────────────────────────────────────────
+# Preferir SIEMPRE el rates.json publicado por el bot en la rama `data`.
+# Si no hay red (o el CDN falla), se usa la copia local versionada como respaldo.
+# Para forzar el respaldo local: CONSUTASAS_OFFLINE=1 ./build.sh
+RATES_URL="https://raw.githubusercontent.com/afvelis/consutasas/data/rates.json"
+RATES_FALLBACK="data/rates.json"
+RATES_SRC="$RATES_FALLBACK"
+RATES_TMP=""
+
+# Limpieza del temporal ante salida abrupta (`exit 1` del guard de fixture);
+# se vuelve no-op al consumirlo. No aborta el script: devuelve 0 si no hay temporal.
+cleanup_rates_tmp() { [ -z "${RATES_TMP:-}" ] || rm -f "$RATES_TMP"; }
+trap cleanup_rates_tmp EXIT
+
+if [ "${CONSUTASAS_OFFLINE:-0}" != "1" ]; then
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "AVISO: curl no disponible; usando la copia local de rates.json." >&2
+  else
+    RATES_TMP="$(mktemp)"
+    # La asignación va dentro de la condición: si node falla (fixture/sin
+    # generatedAt) el `if` cae al else sin abortar por `set -e`.
+    if curl -fsSL --max-time 20 "$RATES_URL" -o "$RATES_TMP" 2>/dev/null && \
+       RATES_GA=$(node -e '
+         const fs = require("fs");
+         const j = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+         if (j.fixture === true) process.exit(2);
+         if (!j.generatedAt) process.exit(3);
+         process.stdout.write(j.generatedAt);
+       ' "$RATES_TMP" 2>/dev/null); then
+      RATES_SRC="$RATES_TMP"
+      echo "rates.json: rama data (generatedAt=$RATES_GA)"
+    else
+      echo "AVISO: no se pudo descargar el snapshot de la rama data; usando copia local." >&2
+      rm -f "$RATES_TMP"
+      RATES_TMP=""
+    fi
+  fi
+fi
+
 # Guard: nunca empaquetar un fixture de test como datos reales
-if grep -q '"fixture"[[:space:]]*:[[:space:]]*true' data/rates.json 2>/dev/null; then
-  echo "ERROR: data/rates.json es un FIXTURE (fixture:true). Restaura el snapshot real antes de buildear." >&2
+if grep -q '"fixture"[[:space:]]*:[[:space:]]*true' "$RATES_SRC" 2>/dev/null; then
+  echo "ERROR: $RATES_SRC es un FIXTURE (fixture:true). Restaura el snapshot real antes de buildear." >&2
   exit 1
 fi
 
-# Snapshot del bot: local igual que en webapp (./data/rates.json).
-cp data/rates.json dist/data/
+cp "$RATES_SRC" dist/data/rates.json
+if [ -n "$RATES_TMP" ]; then rm -f "$RATES_TMP"; fi
 
 # CSS: quitar comentarios, espacios, saltos finales (gzip online no lo cambia)
 node -e "

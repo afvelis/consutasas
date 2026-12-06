@@ -10,7 +10,7 @@
 
 ```bash
 # 1. Protocolo de desarrollo
-cat /home/avelis/consutasas/NITROACCESO.md
+cat /home/avelis/consutasas/PROTOCOLO-CONSUTASAS.md
 
 # 2. Bitácora de la sesión actual
 cat /home/avelis/consutasas/BITACORA.md
@@ -54,7 +54,7 @@ Relevo.md contiene:
 
 | Archivo | Propósito | Cuándo actualizar |
 |---------|-----------|-------------------|
-| `NITROACCESO.md` | Protocolo general, testing fase A/B/C | Al completar una fase |
+| `PROTOCOLO-CONSUTASAS.md` | Protocolo general, testing fase A/B/C | Al completar una fase |
 | `BITACORA.md` | Log cronológico de la sesión actual | Cada evento significativo |
 | `RELEVO.md` | **Contexto técnico amplificado** para relevo | Al terminar sesión / antes de delegar |
 | `README.md` | Doc del proyecto | Cambios estructurales |
@@ -65,7 +65,7 @@ Relevo.md contiene:
 ## 3. REGLAS DE RELEVO
 
 ### Regla 1: RELEVO.md es la fuente de verdad
-- Si NITROACCESO y BITACORA no tienen suficiente contexto → RELEVO sí lo tiene.
+- Si PROTOCOLO-CONSUTASAS y BITACORA no tienen suficiente contexto → RELEVO sí lo tiene.
 - RELEVO se lee PRIMERO al iniciar sesión tras un corte.
 
 ### Regla 2: Referencias al código
@@ -113,7 +113,7 @@ Cuando el orquestador delega a un worker:
 Si por alguna razón RELEVO.md no existe:
 
 ```bash
-cat /home/avelis/consutasas/NITROACCESO.md
+cat /home/avelis/consutasas/PROTOCOLO-CONSUTASAS.md
 cat /home/avelis/consutasas/BITACORA.md
 cd /home/avelis/consutasas
 git log --oneline -10
@@ -357,5 +357,5 @@ Las alertas y el flujo interno son la **UI que falta** para que el usuario pueda
 1. Tests pasan: `cd webapp && node test/run-tests.js` → 43/43 OK ✅
 2. Build: `cd webapp && ./build.sh`
 3. Push: `git push origin feat/ledger-casos`
-4. Deploy gh-pages con `dist/`
+4. Merge a `main` (`git push origin feat/ledger-casos:main`) → esperar el run **Deploy to GitHub Pages** en success (Actions). La rama `gh-pages` es legacy/rollback.
 5. Validar en `https://afvelis.github.io/consutasas/`

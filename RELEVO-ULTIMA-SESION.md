@@ -118,10 +118,10 @@ python3 VERIFICAR-ARRANQUE.py                     # verificador protocolo
 2. Investigar el problema de caché/500 en producción:
    - Verificar que `build.sh` produce nombres consistentes en `dist/` y `dist/index.html`.
    - Forzar un nuevo commit mínimo para invalidar caché CDN.
-   - Hacer `git push origin gh-pages` forzado.
+   - Hacer `git push origin gh-pages` forzado.  ⚠️ DESACTUALIZADO (pre-migración): ver Fase C de PROTOCOLO-CONSUTASAS.md; ya no se pushea a gh-pages.
 3. Una vez resuelto el 500: probar en navegador incógnito.
 4. Validar Task 5/5: Balance y Histórico (pendiente).
-5. Tests manuales per NITROACCESO §4.
+5. Tests manuales per PROTOCOLO-CONSUTASAS §4.
 
 ---
 

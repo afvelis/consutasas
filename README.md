@@ -4,7 +4,7 @@ Herramienta web (uso familiar) **phone-first** que consume el snapshot `rates.js
 
 - `webapp/index.html` = **solo maquetado** (sin `<script>`/`<style>` inline ni `onclick`).
 - Lógica en `webapp/assets/app.js` y estilos en `webapp/assets/styles.css` (vanilla, `defer`).
-- Producción minificada en `webapp/dist/` → se publica en la rama `gh-pages` (raíz).
+- Producción minificada en `webapp/dist/` → se publica en **GitHub Pages** por `.github/workflows/deploy-pages.yml` (Actions).
 
 **🌐 En vivo:** https://afvelis.github.io/consutasas/
 **📦 Datos:** `https://raw.githubusercontent.com/afvelis/consutasas/data/rates.json` (CORS `*`)
@@ -19,14 +19,14 @@ webapp/
 ├── assets/
 │   ├── styles.css          # estilos mobile-first
 │   └── app.js              # lógica completa (IIFE, sin dependencias)
-├── dist/                   # PRODUCCIÓN (publicada en gh-pages)
+├── dist/                   # PRODUCCIÓN (publicada en GitHub Pages vía Actions)
 │   ├── index.html          # apunta a *.min.*
 │   └── assets/{app.min.js, styles.min.css}
 ├── build.sh                # regenera dist/ (npx terser + minificador CSS propio)
 └── test/run-tests.js       # pruebas unitarias + smoke render con DOM simulado
 ```
 
-- **Bot de tasas** (NO tocar): `.github/workflows/rates.yml` + `scripts/build_rates.py` — cada ~5 min consultan BCV/Binance/Bybit y publican `rates.json` en la rama `data`.
+- **Bot de tasas** (NO tocar): `.github/workflows/rates.yml` + `scripts/build_rates.py` — cada 15 min (`cron: '*/15'`; GitHub puede retrasarlo) consultan BCV/Binance/Bybit y publican `rates.json` en la rama `data`.
 - **UI** (esto): 4 pestañas con navegación inferior; fondo oscuro; entradas grandes con `inputmode="decimal"`.
 
 ## 2. Seguridad y privacidad
@@ -54,7 +54,7 @@ Campos que consume la UI: `generatedAt`, `generatedAtCaracas`, `sources.{bcv,bin
 1. **Tasas**: BCV USD/EUR, P2P Binance/Bybit USD→VES con variación vs BCV (`cross`), `variations` y `purchasingPower`, tarjetas multi-par en rejilla de 2 columnas (VE/PE/CL/COP/MXN), detalle VES (totales, mejores precios, promedios P1/P2, muestras), diagnóstico y avisos del bot; botones **Actualizar** y **Forzar bot** (workflow).
 2. **Cálculo**: modos **Integrado** (hacia VES), **Combinado** (desde VES), **Cruzada** (sin VES); monedas VES/PEN/COP/CLP/MXN/USD (sin pares iguales); comisión 5 % (8 % si origen COP); tasa origen = `pairs[from].compra`, destino = `pairs[to].venta`; **USD se asume 1:1 con USDT** (aviso visible). `USDT_bruto = monto/compra`, `USDT_neto = bruto×(1−comisión)`, `resultado = neto×venta`; botón **Registrar en Operaciones** precarga esa pestaña.
 3. **Operaciones** (reemplaza TotalizadorRemesasV5): fecha, origen/destino, “lo que sale” + tasa, “lo que entra” + tasa, observación, casilla **Tercero (25 %)**. Cálculo exacto en USD: `costoUSD = sale/saleRate`, `netoUSD = entry/entryRate`, `plusvalia = netoUSD − costoUSD`; si es positiva: base = plusvalía, **diezmo 10 %**, tercero 25 % opcional, neto para mí = plusvalía − diezmo − tercero; si es negativa: base/diezmo/tercero = 0 y el neto para mí es la pérdida en negativo. Filtro por mes, totales separados (ganancias/pérdidas/base/diezmo/tercero/neto), eliminar, exportar CSV/JSON e importar JSON validado sin duplicar. Corrige los bugs del V5: totales desde valores crudos, tasa 0/∞ (divisiones por cero), fechas reales y persistencia por dispositivo.
-4. **Comprobador**: `generatedAt` (UTC + Caracas), antigüedad, próximo run estimado (~5 min; Pages añade su propia demora), **SHA-256** del texto crudo (Web Crypto, local), enlaces (JSON crudo, commits de `data`, workflow), estado por fuente (HTTP + muestras), `diagnostics`, `meta`/`warnings` y **Ver insumos** (cross/variations/purchasingPower/promedios prettificados).
+4. **Comprobador**: `generatedAt` (UTC + Caracas), antigüedad, próximo run estimado (~15 min; GitHub puede retrasarlo y Pages añade su propia demora), **SHA-256** del texto crudo (Web Crypto, local), enlaces (JSON crudo, commits de `data`, workflow), estado por fuente (HTTP + muestras), `diagnostics`, `meta`/`warnings` y **Ver insumos** (cross/variations/purchasingPower/promedios prettificados).
 
 La app consulta **únicamente** `raw.githubusercontent.com`; ni Binance, ni Bybit, ni el BCV son llamados desde el navegador.
 
@@ -79,18 +79,24 @@ Importación: monedas en lista blanca (`VES/PEN/COP/CLP/MXN/USD`), números fini
 ## 6. Regenerar producción / probar
 
 ```bash
-cd webapp && ./build.sh          # genera dist/ (terser + CSS min)
+cd webapp && ./build.sh          # descarga el snapshot de la rama `data` + terser + CSS min
 node test/run-tests.js           # pruebas: fórmula exacta, import, render 4 pestañas
 python3 -m http.server 8080 --directory dist   # http://localhost:8080
 ```
 
+`./build.sh` descarga `rates.json` fresco de la rama `data` y lo empaqueta en `dist/data/` (si no hay red, usa `webapp/data/rates.json`). `CONSUTASAS_OFFLINE=1 ./build.sh` fuerza ese snapshot local versionado.
+
 ## 7. Despliegue
 
-- **gh-pages** = contenido raíz de `webapp/dist/` (Source: gh-pages / (root)).
-- **main** = código fuente (`webapp/`, `README.md`) + bot (`scripts/`, `.github/`) + `rates.yml` corre contra `data`/`gh-pages` según su configuración.
+- **GitHub Pages** con **Source = GitHub Actions** (Settings → Pages). La app vive en `https://afvelis.github.io/consutasas/`.
+- `.github/workflows/deploy-pages.yml`: jobs `build` (guarda anti-fixture + `build.sh` + `upload-pages-artifact`) y `deploy` (`deploy-pages`). Se dispara con push a `main`/`feat/ledger-casos`, con `workflow_run` del bot `rates` y con `workflow_dispatch`.
+- El environment `github-pages` **solo permite desplegar desde `main`**: un push a `feat/ledger-casos` construye pero no publica.
+- **main** = código fuente (`webapp/`, `README.md`) + bot (`scripts/`, `.github/`).
+- La rama **`gh-pages`** es **legacy**: Pages ya no la usa. Se conserva solo como rollback manual.
+- El bot publica `rates.json` en la rama **`data`**; la UI lo lee de `raw.githubusercontent.com`. `build.sh` también lo descarga para empaquetarlo en `dist/data/`, con `CONSUTASAS_OFFLINE=1` para forzar el snapshot local.
 
 ## 8. Limitaciones
 
 - Tasas indicativas (P2P); no garantizan ejecución ni disponibilidad de anuncios.
-- El workflow corre ~cada 5 min, pero las Pages de GitHub pueden tardar unos minutos en refrescar.
+- El workflow corre ~cada 15 min, pero las Pages de GitHub pueden tardar unos minutos en refrescar.
 - Historial local, sin autenticación (URL pública por diseño — ver §2).
