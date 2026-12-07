@@ -492,36 +492,40 @@ function makeSandbox(payload) {
     Math.abs(CT.S.ledger.settings.commissionDefault - 0.075) < 1e-9);
   check('cfg-guardar persiste EUR manual (readManualEur)', CT.readManualEur().eurUsd === 0.95);
 
-  /* ---- botón Actualizar: hook + feedback + 8 s ---- */
+  /* ---- botones Actualizar / Forzar bot: hook + spinner + feedback ---- */
   const refreshBtn = documentStub.getElementById('btn-refresh');
+  const forceBtn = documentStub.getElementById('btn-force-bot');
   check('bindRefresh delega el click en CT.onRefreshClick (hook)',
     (refreshBtn.__listeners['click'] || []).length === 1 && typeof CT.onRefreshClick === 'function');
+  check('bindForceBot conecta el click de «Forzar bot» en btn-force-bot',
+    (forceBtn.__listeners['click'] || []).length === 1 && forceBtn.dataset.bound === '1');
   const prevGen = CT.S.rates.generatedAt;
   documentStub.getElementById('btn-refresh-label').textContent = '';
-  await CT.onRefreshClick();
-  check('onRefreshClick: spinner activo y botón deshabilitado mientras dura', refreshBtn.disabled === true && /is-busy/.test(refreshBtn.className) && documentStub.getElementById('btn-refresh-label').textContent === 'Actualizando…');
-  await new Promise(r => setTimeout(r, 8100));
-  check('onRefreshClick: tras 8 s el botón se reactiva sin clase busy',
-    refreshBtn.disabled === false && !/is-busy/.test(refreshBtn.className) && documentStub.getElementById('btn-refresh-label').textContent === 'Actualizar');
-  // feedback "nuevo snapshot HH:MM": mock fetch retorna generatedAt más reciente
+  const running = CT.onRefreshClick(); // sin await: se inspecciona el estado ocupado
+  check('onRefreshClick: spinner activo y AMBOS botones deshabilitados mientras dura',
+    refreshBtn.disabled === true && forceBtn.disabled === true && /is-busy/.test(refreshBtn.className) &&
+    documentStub.getElementById('btn-refresh-label').textContent === 'Actualizando…');
+  await running;
+  check('onRefreshClick: al terminar se rehabilitan los dos botones sin clase busy',
+    refreshBtn.disabled === false && forceBtn.disabled === false && !/is-busy/.test(refreshBtn.className) &&
+    documentStub.getElementById('btn-refresh-label').textContent === 'Actualizar' && forceBtn.textContent === 'Forzar bot');
+  // feedback «tasas actualizadas HH:MM»: mock fetch retorna generatedAt más reciente
   CT.S.rates = Object.assign({}, FIXTURE, { generatedAt: new Date(Date.now() - 60000).toISOString() });
   const futureGen = new Date(Date.now() - 10000).toISOString();
   sandbox.fetch = async () => ({ ok: true, text: async () => JSON.stringify(Object.assign({}, FIXTURE, { generatedAt: futureGen })) });
   const getToast = () => dynEls.filter(e => e.id === 'toast')[0] || { textContent: '' };
   await CT.onRefreshClick();
-  await new Promise(r => setTimeout(r, 8100));
-  check('feedback: «nuevo snapshot HH:MM» cuando generado es más reciente', /Nuevo snapshot \d{2}:\d{2} UTC/.test(getToast().textContent || ''), getToast().textContent);
+  check('feedback: «tasas actualizadas (HH:MM UTC)» cuando el snapshot es más reciente',
+    /Tasas actualizadas \(\d{2}:\d{2} UTC\)/.test(getToast().textContent || ''), getToast().textContent);
   // Restaurar mock original
   sandbox.fetch = async () => ({ ok: true, text: async () => JSON.stringify(FIXTURE) });
   // feedback "sin cambios": mismo generatedAt
   await CT.onRefreshClick();
-  await new Promise(r => setTimeout(r, 8100));
   check('feedback: «sin cambios (último HH:MM)» cuando no cambia', /Sin cambios \(último \d{2}:\d{2} UTC\)/.test(getToast().textContent || ''), getToast().textContent);
   // feedback "error, usando guardado": red caída con copia en caché disponible
   sandbox.fetch = async () => { throw new Error('red caída'); };
   await CT.onRefreshClick();
   check('onRefreshClick: caché usada al fallar la red', CT.S.fromCache === true);
-  await new Promise(r => setTimeout(r, 8100));
   check('feedback: «error, usando guardado» al fallar la red con caché', /usando copia guardada/.test(getToast().textContent || ''), getToast().textContent);
   sandbox.fetch = async () => ({ ok: true, text: async () => JSON.stringify(FIXTURE) });
 

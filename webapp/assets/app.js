@@ -26,6 +26,15 @@
   const BOT_STATUS_URL = 'https://api.github.com/repos/afvelis/consutasas/actions/workflows/rates.yml/runs?per_page=1';
   const BOT_STATUS_TTL_MS = 5 * 60 * 1000; // ≥ 5 min para no saturar el rate limit de GitHub (60/h sin token)
   const LS_BOT_STATUS = 'ct_bot_status'; // { data, fetchedAt }
+  // Disparo del bot desde la app: el Worker hace workflow_dispatch de rates.yml
+  // con el secret GH_TOKEN, así el navegador nunca ve credenciales.
+  const WORKER_URL = 'https://consutasas-rates-test.secrfinanzas.workers.dev';
+  // Solo se dispara con el snapshot mostrado a 15 min o más: un run por minuto
+  // saturaría las fuentes (y el mismo umbral de RATES_MAX_AGE_MS).
+  const BOT_TRIGGER_MIN_AGE_MS = 15 * 60 * 1000;
+  const BOT_POLL_INTERVAL_MS = 5000;
+  const BOT_POLL_TIMEOUT_MS = 90000; // un ciclo completo del workflow tarda 32-45 s
+  const BOT_TRIGGER_TIMEOUT_MS = 12000; // POST /refresh: un Worker colgado no retiene el sondeo
 
   const CURRENCY_LABEL = {
     USD: { name: 'Dólar', symbol: 'US$' },
@@ -53,7 +62,9 @@
     scOriginManual: null,         // tasa manual origen (3e); si está, manda sobre la del sistema
     scDestManual: null,           // tasa manual destino (3e)
     updateSource: null, // 'manual'|'auto'|'bot'|'cache'|'local'
-    botStatus: null     // { status, conclusion, updated_at, html_url } del último run
+    botStatus: null,    // { status, conclusion, updated_at, html_url } del último run
+    botPolling: false,  // hay un polling del bot en curso (ver refreshWithBot)
+    botAutoTriggered: false // el auto-disparo de arranque ya corrió en esta carga (ver autoRefreshIfStale)
   };
   CT.S = S;
 
@@ -676,8 +687,10 @@
       if (prevGenUsable && !isNewerThan(prevGen, rec.data.generatedAt)) {
         // Snapshot atrasado (CDN): no se adopta ni se persiste — re-sellar fetchedAt
         // dejaría el caché envenenado con datos viejos.
-        // Solo banner "Sin cambios" con force; auto-refresh no spam
-        if (force) banner('warn', 'Sin cambios (último ' + hhmmFromIso(rec.data.generatedAt) + ' UTC).');
+        // Solo banner "Sin cambios" con force y fuera del sondeo del bot: durante
+        // el polling el snapshot que aún no cambió es lo normal y esperado, y
+        // avisar en cada iteración (5 s, hasta 90 s) tapa el aviso del disparo.
+        if (force && !S.botPolling) banner('warn', 'Sin cambios (último ' + hhmmFromIso(rec.data.generatedAt) + ' UTC).');
         S.fromCache = false;
         S.updateSource = source || (isLocal ? 'local' : 'bot');
         updateBadge();
@@ -712,6 +725,133 @@
     renderTab(S.tab);
   }
   CT.refreshRates = refreshRates;
+
+  /**
+   * Dispara el workflow rates.yml a través del Worker. Solo acepta `res.ok` y
+   * `body.ok === true`; cualquier otro caso se resume en un mensaje legible
+   * (los detalles internos del Worker nunca se propagan).
+   * @returns {Promise<boolean>} true si el dispatch fue aceptado
+   */
+  async function triggerBot() {
+    // Sin este corte un Worker colgado retendría `botPollRun`/`S.botPolling` más
+    // allá del presupuesto de sondeo, y los clics siguientes reutilizarían la
+    // promesa colgada. El abort se traduce a un mensaje propio: un timeout no es
+    // «sin red» y nunca se propagan internals ni el token.
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(function () { controller.abort(); }, BOT_TRIGGER_TIMEOUT_MS) : null;
+    let res;
+    try {
+      res = await fetch(WORKER_URL + '/refresh', Object.assign({
+        method: 'POST', cache: 'no-store'
+      }, controller ? { signal: controller.signal } : {}));
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw new Error('Worker sin respuesta');
+      throw new Error('sin red');
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (!res || !res.ok) throw new Error('Worker ' + (res ? res.status : '—'));
+    let body = null;
+    try { body = await res.json(); } catch (e) { body = null; }
+    if (!body || body.ok !== true) throw new Error('dispatch rechazado');
+    return true;
+  }
+  CT.triggerBot = triggerBot;
+
+  // Un solo polling en vuelo: si el usuario vuelve a pulsar mientras corre, la
+  // segunda llamada reutiliza esta promesa (no se abren dos pollings en paralelo).
+  let botPollRun = null;
+
+  function botWait(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  /**
+   * Refresco con disparo del bot: si el snapshot mostrado tiene
+   * `BOT_TRIGGER_MIN_AGE_MS` o más (o se fuerza), dispara el Worker y sondea
+   * rates.json hasta ver un `generatedAt` distinto o agotar el timeout. Todo lo
+   * que se muestra sale de getRates(): aquí no se inventa ningún dato.
+   * @param {{forceTrigger?: boolean, source?: string, pollIntervalMs?: number,
+   *          pollTimeoutMs?: number}} [opts] los dos últimos existen para los tests
+   * @returns {Promise<object|null>} el snapshot vigente al terminar
+   */
+  async function refreshWithBot(opts) {
+    opts = opts || {};
+    if (botPollRun) return botPollRun;
+    const source = opts.source || 'manual';
+    const pollMs = Number.isFinite(opts.pollIntervalMs) ? opts.pollIntervalMs : BOT_POLL_INTERVAL_MS;
+    const timeoutMs = Number.isFinite(opts.pollTimeoutMs) ? opts.pollTimeoutMs : BOT_POLL_TIMEOUT_MS;
+    const genAntes = S.rates && S.rates.generatedAt;
+    // `generatedAt` ilegible → NaN → se trata como snapshot viejo (dispara el bot).
+    const edad = genAntes ? Date.now() - Date.parse(genAntes) : Infinity;
+
+    // Ruta rápida: el snapshot está fresco, se relee sin gastar un run del bot.
+    if (!opts.forceTrigger && edad < BOT_TRIGGER_MIN_AGE_MS) {
+      await getRates({ force: true, source: source });
+      renderTab(S.tab);
+      return S.rates;
+    }
+
+    botPollRun = (async function () {
+      S.botPolling = true;
+      try {
+        try {
+          await triggerBot();
+        } catch (err) {
+          banner('warn', 'No se pudo disparar el bot (' + (err && err.message ? err.message : 'error') +
+            '). Reintentando solo la lectura…');
+          await getRates({ force: true, source: source });
+          renderTab(S.tab);
+          return S.rates;
+        }
+        const limite = Date.now() + timeoutMs;
+        while (Date.now() < limite) {
+          await botWait(pollMs);
+          await getRates({ force: true, source: source });
+          renderTab(S.tab);
+          const gen = S.rates && S.rates.generatedAt;
+          if (gen && gen !== genAntes) return S.rates; // el bot ya publicó
+        }
+        banner('warn', 'El bot no publicó en ' + (timeoutMs >= 1000 ? Math.round(timeoutMs / 1000) + ' s' : timeoutMs + ' ms') +
+          '. Se muestra lo último disponible…');
+        return S.rates;
+      } finally {
+        S.botPolling = false;
+      }
+    })();
+
+    try { return await botPollRun; }
+    finally { botPollRun = null; }
+  }
+  CT.refreshWithBot = refreshWithBot;
+
+  /**
+   * Auto-disparo on-demand: si al abrir la app el snapshot ya tiene >= 15 min
+   * (`BOT_TRIGGER_MIN_AGE_MS`), se lanza el bot en segundo plano (una sola vez
+   * por carga) para que el usuario vea tasas frescas sin pulsar nada. No bloquea
+   * el primer render.
+   *
+   * Solo se dispara con el dato a 15 min o más: si el snapshot ya está fresco no
+   * se gasta un run del bot. Sin snapshot no hace nada (lo resuelve el flujo
+   * normal de getRates). Si ya hay un polling en curso no se abre otro:
+   * refreshWithBot reutiliza la promesa en vuelo.
+   * @returns {void}
+   */
+  function autoRefreshIfStale() {
+    if (S.botAutoTriggered) return;
+    const gen = S.rates && S.rates.generatedAt;
+    if (!gen) return;                       // sin snapshot: que lo resuelva el flujo normal
+    const edadMs = Date.now() - Date.parse(gen);
+    if (!Number.isFinite(edadMs) || edadMs < BOT_TRIGGER_MIN_AGE_MS) return; // aún fresco
+    S.botAutoTriggered = true;
+    // Sin spinner de botones (no hay clic): feedback discreto por banner.
+    banner('info', 'Tasas de hace ' + Math.round(edadMs / 60000) + ' min. Actualizando en segundo plano…');
+    Promise.resolve()
+      .then(function () { return refreshWithBot({ forceTrigger: true, source: 'auto' }); })
+      .then(function () { if (typeof renderTab === 'function' && S.tab) renderTab(S.tab); })
+      .catch(function () { /* ya se avisó por banner/toast dentro de refreshWithBot */ });
+  }
+  CT.autoRefreshIfStale = autoRefreshIfStale;
 
   // Hook del botón Actualizar: si el módulo Tasas (assets/tasas.js) define
   // CT.onRefreshClick, el click se le delega (spinner + feedback); mientras
@@ -3395,6 +3535,11 @@
     if (cached) { S.fromCache = false; S.updateSource = 'cache'; applyRates(cached, 'cache'); }
     await refreshRates(false);
     afterLedgerMutation();
+    // Auto-disparo al arrancar (sin await, no retrasa el pintado): si el snapshot
+    // llegó con 15 min o más, se pide un run del bot en segundo plano para mostrar
+    // tasas frescas sin que el usuario pulse nada. Va después del primer render y
+    // del primer getRates, y convive con el auto-refresh de 60 s (que solo relee).
+    autoRefreshIfStale();
     // Auto-refresh: 60 s con pestaña visible
     let autoTimer = null;
     function startAutoRefresh() {
@@ -3430,4 +3575,3 @@
   }
 })();
 // force cache bust 1796057247
-1796057408

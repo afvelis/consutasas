@@ -503,43 +503,90 @@
     renderDiagnosticsShared(data, 'chk-diagnostico');
   }
 
-  // ==================== Botón Actualizar (spinner + feedback) ====================
+  // ==================== Botones Actualizar / Forzar bot (spinner + feedback) ====================
 
-  // Conectado desde app.js vía el hook CT.onRefreshClick (bindRefresh delega aquí).
-  // Deshabilita el botón 8 s, muestra spinner y un feedback honesto del resultado.
-  CT.onRefreshClick = async function () {
-    const btn = el('btn-refresh');
-    const label = el('btn-refresh-label');
-    if (!btn || btn.disabled) return;
+  // Cota superior del bloqueo visual: el polling del bot puede durar hasta 90 s
+  // (BOT_POLL_TIMEOUT_MS en app.js), así que el antiguo debounce de 8 s sube a
+  // 100 s. El bloqueo se libera al terminar (éxito, error o timeout) y el
+  // watchdog garantiza que una promesa colgada no deje los botones muertos.
+  const BOT_UI_DEBOUNCE_MS = 100 * 1000;
+  let botUiBusy = false; // hay un refresco en curso: las pulsaciones se ignoran
+
+  function botButtons() {
+    return [el('btn-refresh'), el('btn-force-bot')].filter(function (b) { return !!b; });
+  }
+
+  // Etiqueta con contador de progreso: «Actualizando… 12 s» / «Forzando bot… 12 s».
+  function botLabel(base, segundos) {
+    return segundos > 0 ? base + ' ' + segundos + ' s' : base;
+  }
+
+  // Refresco con disparo del bot (CT.refreshWithBot) y el mismo tratamiento visual
+  // en los dos botones: deshabilitados + spinner mientras dura, liberados al final.
+  async function botRefresh(kind) {
+    const isForce = kind === 'force';
+    const btn = el(isForce ? 'btn-force-bot' : 'btn-refresh');
+    if (!btn || btn.disabled || botUiBusy) return;
+    botUiBusy = true;
+    const base = isForce ? 'Forzando bot…' : 'Actualizando…';
+    const labelRefresh = el('btn-refresh-label');
+    const btnForce = el('btn-force-bot');
+    const btns = botButtons();
+    btns.forEach(function (b) { b.disabled = true; if (b.classList.add) b.classList.add('is-busy'); });
     const prevGen = S && S.rates && S.rates.generatedAt;
-    btn.disabled = true;
-    if (btn.classList.add) btn.classList.add('is-busy');
-    if (label) label.textContent = 'Actualizando…';
+    const t0 = Date.now();
+    let ticker = 0, watchdog = null, released = false;
+
+    function paint() {
+      const segundos = Math.floor((Date.now() - t0) / 1000);
+      const txt = botLabel(base, segundos);
+      if (isForce) { if (btnForce) btnForce.textContent = txt; }
+      else if (labelRefresh) labelRefresh.textContent = txt;
+    }
+    function release() {
+      if (released) return;
+      released = true;
+      if (ticker && typeof clearInterval === 'function') clearInterval(ticker);
+      if (watchdog) clearTimeout(watchdog);
+      btns.forEach(function (b) { b.disabled = false; if (b.classList.remove) b.classList.remove('is-busy'); });
+      if (labelRefresh) labelRefresh.textContent = 'Actualizar';
+      if (btnForce) btnForce.textContent = 'Forzar bot';
+      botUiBusy = false;
+    }
+
+    paint();
+    ticker = setInterval(paint, 1000);
+    watchdog = setTimeout(release, BOT_UI_DEBOUNCE_MS);
     try {
-      await CT.refreshRates(true, 'manual');
+      await CT.refreshWithBot({ forceTrigger: isForce, source: 'manual' });
       const gen = S && S.rates && S.rates.generatedAt;
-      const source = S && S.updateSource;
       if (S && S.fromCache) {
         CT.toast('Error al actualizar: usando copia guardada (último ' + hhmm(prevGen) + ').');
       } else if (gen && gen !== prevGen) {
-        CT.toast('Nuevo snapshot ' + hhmm(gen) + ' UTC' + (source ? ' [' + esc(source) + ']' : '') + '.');
-        updateRefreshLabel('Actualizado ' + (source || 'automáticamente') + ' a las ' + hhmm(gen) + ' UTC');
+        CT.toast('Tasas actualizadas (' + hhmm(gen) + ' UTC)');
+        updateRefreshLabel('Actualizado a las ' + hhmm(gen) + ' UTC');
       } else {
         CT.toast('Sin cambios (último ' + hhmm(gen || prevGen) + ' UTC).');
         updateRefreshLabel('Sin cambios desde ' + hhmm(gen || prevGen) + ' UTC');
       }
     } catch (e) {
-      CT.toast('Error al actualizar: usando copia guardada.');
+      CT.toast('Error al actualizar: ' + (e && e.message ? e.message : 'fallo desconocido') + '.');
       updateRefreshLabel('Error: no se pudo actualizar');
     } finally {
-      // El botón queda deshabilitado 8 s aunque la red responda antes (anti-spam).
-      setTimeout(function () {
-        btn.disabled = false;
-        if (btn.classList.remove) btn.classList.remove('is-busy');
-        if (label) label.textContent = 'Actualizar';
-      }, 8000);
+      release();
     }
-  };
+  }
+
+  // Conectado desde app.js vía el hook CT.onRefreshClick (bindRefresh delega aquí).
+  CT.onRefreshClick = function () { return botRefresh('refresh'); };
+
+  // «Forzar bot»: dispara el workflow aunque el snapshot sea reciente.
+  function bindForceBot() {
+    const btn = el('btn-force-bot');
+    if (!btn || btn.dataset.bound) return;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', function () { botRefresh('force'); });
+  }
 
   let refreshLabelTimer = null;
   function updateRefreshLabel(msg) {
@@ -754,6 +801,7 @@
     bindChkToggle();
     bindConfig();
     bindMatriz();
+    bindForceBot();
     const matrizHolder = el('ta-matriz');
     if (matrizHolder && !matrizHolder.hidden) renderMatriz(data); // re-render al refrescar tasas
     if (typeof CT.renderBotStatus === 'function') CT.renderBotStatus();
