@@ -1,6 +1,7 @@
 /**
  * Cloudflare Worker para consutasas-rates (v0.1.0).
- * Sin secretos y sin KV/cron; revisa /debug/sources para el estado de las fuentes externas.
+ * Sin KV/cron; revisa /debug/sources para el estado de las fuentes externas.
+ * /refresh es el único endpoint con secreto (GH_TOKEN) y nunca lo devuelve.
  */
 
 /**
@@ -108,6 +109,37 @@ const P2P_PROBES = [
   },
 ];
 
+/** Repo y workflow de GitHub que el Worker usa como interruptor (URLs fijas, sin parámetros de usuario). */
+const GH_REPO = 'afvelis/consutasas';
+const GH_WORKFLOW_FILE = 'rates.yml';
+const GH_REPO_URL = `https://api.github.com/repos/${GH_REPO}`;
+const GH_DISPATCH_URL = `${GH_REPO_URL}/actions/workflows/${GH_WORKFLOW_FILE}/dispatches`;
+/** UA propio del Worker para api.github.com (GitHub rechaza peticiones sin User-Agent). */
+const GH_HEADERS = {
+  'User-Agent': 'consutasas-rates-worker',
+  'Accept': 'application/vnd.github+json',
+};
+
+/**
+ * Las 2 pruebas fijas de /debug/gh: repo público (200 esperado) y dispatch sin token
+ * (401 esperado, prueba de que el endpoint existe y es alcanzable).
+ */
+const GH_PROBES = [
+  {
+    name: 'gh-repo',
+    url: GH_REPO_URL,
+    method: 'GET',
+    headers: GH_HEADERS,
+  },
+  {
+    name: 'gh-dispatch-probe',
+    url: GH_DISPATCH_URL,
+    method: 'POST',
+    headers: { ...GH_HEADERS, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ref: 'main' }),
+  },
+];
+
 const DEBUG_TIMEOUT_MS = 8000;
 const DEBUG_PREVIEW_CHARS = 300;
 
@@ -175,6 +207,44 @@ async function probeSource(name, url, { headers, method = 'GET', body } = {}) {
   }
 }
 
+/**
+ * Dispara workflow_dispatch de rates.yml con el secret GH_TOKEN.
+ * Solo devuelve estado y mensaje de GitHub: el token no sale de esta función.
+ * @returns {Promise<{ok: boolean, status: number|null, error: string|null}>}
+ */
+async function dispatchRatesWorkflow(token) {
+  const { signal, cancelTimeout } = createTimeoutSignal();
+  try {
+    const response = await fetch(GH_DISPATCH_URL, {
+      method: 'POST',
+      signal,
+      redirect: 'follow',
+      headers: {
+        ...GH_HEADERS,
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ref: 'main' }),
+    });
+    if (response.status === 204) {
+      return { ok: true, status: 204, error: null };
+    }
+    let bodyText = '';
+    try {
+      bodyText = await response.text();
+    } catch (err) {
+      bodyText = `preview_no_disponible: ${shortError(err)}`;
+    }
+    // GitHub no refleja el token, pero se recorta por si acaso antes de salir al cliente.
+    const error = bodyText.split(token).join('[redacted]').slice(0, DEBUG_PREVIEW_CHARS);
+    return { ok: false, status: response.status, error: error || `HTTP ${response.status}` };
+  } catch (err) {
+    return { ok: false, status: null, error: shortError(err) };
+  } finally {
+    cancelTimeout();
+  }
+}
+
 /** Mensaje corto y sin secretos a partir de un error desconocido. */
 function shortError(err) {
   const base = (err && err.message) || String(err);
@@ -208,7 +278,7 @@ export default {
         status: 204,
         headers: {
           'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, OPTIONS',
+          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
           'Access-Control-Allow-Headers': 'Content-Type',
           'Access-Control-Max-Age': '86400',
           'Cache-Control': 'no-store',
@@ -261,6 +331,35 @@ export default {
         generatedAt: new Date().toISOString(),
         results,
       });
+    }
+
+    if (request.method === 'GET' && (pathname === '/debug/gh' || pathname === '/debug/gh/')) {
+      // Alcanzabilidad de api.github.com desde el Worker: 2 pruebas fijas, en paralelo, 8s c/u.
+      // gh-repo espera 200; gh-dispatch-probe espera 401 (sin token). No usa secretos.
+      const results = /** @type {SourceResult[]} */ (
+        await Promise.all(GH_PROBES.map((probe) => probeSource(probe.name, probe.url, probe)))
+      );
+      return jsonResponse({
+        generatedAt: new Date().toISOString(),
+        results,
+      });
+    }
+
+    if (request.method === 'POST' && (pathname === '/refresh' || pathname === '/refresh/')) {
+      const token = env && env.GH_TOKEN;
+      if (!token) {
+        return jsonResponse(
+          { ok: false, error: 'missing_secret', message: 'Falta el secret GH_TOKEN en el Worker.' },
+          { status: 500 }
+        );
+      }
+      const result = await dispatchRatesWorkflow(token);
+      if (result.ok) {
+        return jsonResponse({ ok: true, dispatched: true, status: result.status });
+      }
+      // Sin status de GitHub (red/timeout) se responde 502; si lo hay, se refleja para no ocultarlo.
+      const status = typeof result.status === 'number' && result.status >= 400 ? result.status : 502;
+      return jsonResponse({ ok: false, status: result.status, error: result.error }, { status });
     }
 
     return jsonResponse(

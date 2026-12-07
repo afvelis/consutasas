@@ -18,6 +18,11 @@
   const LS_RATES = 'ct_rates';      // { data, fetchedAt }
   const LS_RATES_PREV = 'ct_rates_prev'; // { data, fetchedAt }
   const RATES_TTL_MS = 5 * 60 * 1000;
+  // Cota intencional: aunque el caché local se acabe de escribir, un snapshot con
+  // más de 15 min de antigüedad se vuelve a pedir. Sin ella, un `fetchedAt` reciente
+  // sobre datos viejos (CDN atrasado, caché envenenado) bloquearía la red y la
+  // webapp se quedaría clavada en el snapshot viejo.
+  const RATES_MAX_AGE_MS = 15 * 60 * 1000;
   const BOT_STATUS_URL = 'https://api.github.com/repos/afvelis/consutasas/actions/workflows/rates.yml/runs?per_page=1';
   const BOT_STATUS_TTL_MS = 5 * 60 * 1000; // ≥ 5 min para no saturar el rate limit de GitHub (60/h sin token)
   const LS_BOT_STATUS = 'ct_bot_status'; // { data, fetchedAt }
@@ -596,21 +601,55 @@
     return globalThis.CTEngine.buildFx(rates);
   }
 
+  /**
+   * Persiste el snapshot solo si aporta algo: nunca sobrescribe el caché con un
+   * `generatedAt` más viejo (el CDN de raw puede servir bytes atrasados).
+   * @returns {boolean} true si se escribió
+   */
+  function persistRates(rec) {
+    try {
+      const actual = readCachedRates();
+      const genNuevo = rec && rec.data && rec.data.generatedAt;
+      const genActual = actual && actual.data && actual.data.generatedAt;
+      // Un `generatedAt` guardado que no se puede parsear o que está en el futuro
+      // (reloj adelantado) se trata como ausente: si se comparara, `isNewerThan`
+      // daría false para siempre y el caché quedaría congelado sin reescribirse.
+      const genActualMs = genActual ? Date.parse(genActual) : NaN;
+      const genActualUsable = Number.isFinite(genActualMs) && genActualMs <= Date.now() + 60 * 1000;
+      if (genActualUsable && (!genNuevo || !isNewerThan(genActual, genNuevo))) return false;
+      localStorage.setItem(LS_RATES, JSON.stringify(rec));
+      return true;
+    } catch (e) { return false; }
+  }
+
   // getRates(opts): TTL 5 min en `ct_rates`. Con red caída usa la copia guardada y
   // lo dice en el banner y en el badge (nunca caché presentada como en vivo).
   async function getRates(opts) {
     const force = !!(opts && opts.force);
     const source = opts && opts.source ? opts.source : null;
     const cached = readCachedRates();
-    if (!force && cached && (Date.now() - new Date(cached.fetchedAt).getTime()) < RATES_TTL_MS) {
-      // No re-aplicar si ya tenemos este mismo snapshot (evita ciclos de 60 s)
-      if (S.rates && S.rates.generatedAt === cached.data.generatedAt) {
+    // Cortocircuito de caché: exige TTL local Y datos recientes. Si el `generatedAt`
+    // tiene más de RATES_MAX_AGE_MS se refetchea aunque el caché local sea reciente;
+    // como el auto-refresh es de 60 s, una publicación nueva del bot se detecta en
+    // menos de un minuto. Con `fetchedAt` en el futuro (reloj adelantado) nada es
+    // fresco: antes ese caso quedaba servido desde caché para siempre.
+    if (!force && cached && cached.data) {
+      const edadFetch = Date.now() - new Date(cached.fetchedAt).getTime();
+      const gen = cached.data.generatedAt ? new Date(cached.data.generatedAt).getTime() : NaN;
+      const edadDato = Number.isFinite(gen) ? Date.now() - gen : Infinity;
+      // edadFetch < 0 ⇒ reloj adelantado: no se considera fresco (antes quedaba clavado para siempre)
+      const ttlOk = edadFetch >= 0 && edadFetch < RATES_TTL_MS;
+      const datoOk = edadDato >= 0 && edadDato < RATES_MAX_AGE_MS;
+      if (ttlOk && datoOk) {
+        // No re-aplicar si ya tenemos este mismo snapshot (evita ciclos de 60 s)
+        if (S.rates && S.rates.generatedAt === cached.data.generatedAt) {
+          return S.rates;
+        }
+        S.updateSource = source || 'cache';
+        S.fromCache = false;
+        applyRates(cached, source || 'cache');
         return S.rates;
       }
-      S.updateSource = source || 'cache';
-      S.fromCache = false;
-      applyRates(cached, source || 'cache');
-      return S.rates;
     }
     try {
       let url = ratesUrl();
@@ -627,17 +666,26 @@
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const text = await res.text();
       const rec = { data: JSON.parse(text), fetchedAt: new Date().toISOString(), rawText: text };
-      try { localStorage.setItem(LS_RATES, JSON.stringify(rec)); } catch (e) { /* almacenamiento lleno */ }
       const prevGen = S.rates && S.rates.generatedAt;
-      if (prevGen && !isNewerThan(prevGen, rec.data.generatedAt)) {
+      // Mismo criterio que persistRates: un `generatedAt` en memoria ilegible o en el
+      // futuro (reloj adelantado) se trata como ausente. Si se comparara, `isNewerThan`
+      // daría false siempre, este return cortaría antes de `persistRates` y el snapshot
+      // nuevo nunca se adoptaría: el caché quedaría congelado para siempre.
+      const prevGenMs = prevGen ? Date.parse(prevGen) : NaN;
+      const prevGenUsable = Number.isFinite(prevGenMs) && prevGenMs <= Date.now() + 60 * 1000;
+      if (prevGenUsable && !isNewerThan(prevGen, rec.data.generatedAt)) {
+        // Snapshot atrasado (CDN): no se adopta ni se persiste — re-sellar fetchedAt
+        // dejaría el caché envenenado con datos viejos.
         // Solo banner "Sin cambios" con force; auto-refresh no spam
         if (force) banner('warn', 'Sin cambios (último ' + hhmmFromIso(rec.data.generatedAt) + ' UTC).');
         S.fromCache = false;
         S.updateSource = source || (isLocal ? 'local' : 'bot');
+        updateBadge();
         return S.rates;
       }
       S.fromCache = false;
       const src = source || (isLocal ? 'local' : 'bot');
+      persistRates(rec);
       applyRates(rec, src);
       banner();
     } catch (err) {

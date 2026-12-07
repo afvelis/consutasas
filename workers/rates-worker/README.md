@@ -9,7 +9,9 @@ Scaffold de Cloudflare Worker para `consutasas-rates` (v0.1.0).
 - `GET /rates.json` → scaffold `{schema:'consutasas/rates.v1', meta:{schemaVersion:2, source:'worker-scaffold'}, ...}`
 - `GET /debug/sources` → diagnóstico de las 4 fuentes fijas (`bcv`, `dolarapi-dolares`, `dolarapi-euros`, `frankfurter-eur-usd`), con `ok`, `status`, `ms`, `preview` (primeros 300 chars) y error por cada una. Timeout de 8s por fuente (incluye la lectura del body). No expone secretos ni URLs controladas por el usuario.
 - `GET /debug/p2p` → diagnóstico de 4 pruebas fijas P2P en VES (`binance-buy`, `binance-sell`, `bybit-buy`, `bybit-sell`), mismas métricas y timeout de 8s que `/debug/sources`. Payloads cablados desde `scripts/build_rates.py` (Binance: POST JSON `tradeType` BUY/SELL; Bybit: POST form-urlencoded `side` "1"/"0", page 1, rows/size 20). Sin parámetros de usuario.
-- `OPTIONS *` → 204 (CORS preflight)
+- `GET /debug/gh` → diagnóstico de alcanzabilidad de `api.github.com` desde el Worker, con 2 pruebas fijas: `gh-repo` (`GET https://api.github.com/repos/afvelis/consutasas`, esperado 200) y `gh-dispatch-probe` (`POST .../actions/workflows/rates.yml/dispatches` **sin token**, esperado 401). Mismas métricas y timeout de 8s que `/debug/sources`. No usa secretos.
+- `POST /refresh` → dispara `workflow_dispatch` del workflow `rates.yml` (ref `main`) en `afvelis/consutasas` y responde `{ok:true, dispatched:true, status:204}` si GitHub acepta el dispatch, o `{ok:false, status:<n>, error:<texto>}` si falla (sin status de GitHub — red/timeout — responde 502). **Requiere el secret `GH_TOKEN`** en el Worker: un fine-grained PAT con permiso `Actions: write` sobre el repo `afvelis/consutasas`. Sin el secret responde 500 `{ok:false, error:'missing_secret', ...}`.
+- `OPTIONS *` → 204 (CORS preflight, permite `GET, POST`)
 - Cualquier otra ruta → 404 JSON
 
 Todos los responses incluyen `Access-Control-Allow-Origin: *`, `Cache-Control: no-store` y content-type JSON.
@@ -45,4 +47,8 @@ curl -s https://consutasas-rates-test.<tu-subdominio>.workers.dev/rates.json
 
 ⚠️ **Nunca pegues API tokens ni secretos en chats, issues o PRs.** Si usas `CLOUDFLARE_API_TOKEN` localmente, mantenlo en tu entorno y revoca cualquier token expuesto de inmediato.
 
-Este worker **no debe considerarse producción**: no sirve datos reales de tasas y su única conexión externa es diagnóstica vía `/debug/sources` y `/debug/p2p` (URLs fijas calcadas de `scripts/build_rates.py`), sin integrar esas respuestas como datos productivos, y sin estar conectado a KV ni cron.
+`/refresh` necesita el secret `GH_TOKEN` (fine-grained PAT con permiso `Actions: write` sobre `afvelis/consutasas`), configurado con `wrangler secret put GH_TOKEN` o en el dashboard del Worker (**Settings → Variables and Secrets**). Ese token **nunca** se commitea, ni se pega en el código, ni se sirve al navegador: el Worker lo lee de `env.GH_TOKEN`, lo usa solo en la cabecera `Authorization` hacia GitHub y no lo incluye en ninguna respuesta ni en logs.
+
+Motivo del interruptor: Cloudflare Workers no alcanza Binance (403 WAF) ni BCV (526 SSL), pero sí `dolarapi`/`frankfurter`/`api.github.com`; el build real de tasas corre en GitHub Actions, que sí alcanza las fuentes.
+
+Este worker **no debe considerarse producción**: no sirve datos reales de tasas y sus únicas conexiones externas son diagnósticas vía `/debug/sources`, `/debug/p2p` y `/debug/gh` (URLs fijas calcadas de `scripts/build_rates.py` y de `api.github.com`), sin integrar esas respuestas como datos productivos, y sin estar conectado a KV ni cron.
