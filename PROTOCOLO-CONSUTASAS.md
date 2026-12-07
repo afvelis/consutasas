@@ -21,17 +21,18 @@ Método de desarrollo **guía-paso-a-paso** donde:
 
 > ⚠️ **ESTO SE ACTUALIZA CON CADA SESIÓN NUEVA.**
 
-| Campo | Valor actual (2026-12-06) |
+| Campo | Valor actual (2026-12-07) |
 |-------|--------------------------|
-| **Rama activa** | `feat/ledger-casos` |
-| **HEAD commit** | `b549fba ci: Pages vía GitHub Actions + cron */15 + guard anti-fixture` |
-| **Prod URL** | https://afvelis.github.io/consutasas/ |
-| **Avance** | — (Task 5/5 Balance/Histórico pendiente; Tasks 3/5, 4/5 y 6/5 completados) |
+| **Rama activa** | `feat/ledger-casos` (local; `HEAD == origin/main`) |
+| **HEAD commit** | `eab4e90 feat(tasas): actualizacion bajo demanda desde la app` |
+| **Prod URL** | https://afvelis.github.io/consutasas/ (repo `afvelis/consutasas`; `deploy-pages.yml` solo despliega desde `main`) |
+| **Avance** | — (Task 5/5 Balance/Histórico pendiente; Tasks 3/5, 4/5 y 6/5 completados. Sin porcentaje medido) |
 | **Estado testing** | Tasas ✅ / Casos ✅ / Cuentas ✅ (Task 4/5) — en progreso: Balance / Histórico (Task 5/5) |
-| **Cambios sin commit** | docs (PROTOCOLO/README) + webapp/build.sh + workflows |
-| **Tests** | 43/43 OK (webapp/test/run-tests.js) + 41/41 OK (webapp/test/test-casos-calculos.js) |
-| **Problemas pendientes** | Cloudflare ✅ · Task 5/5 (Balance / Histórico) sin validar pantalla-pantalla |
-| **Bloqueos** | Ninguno — pero se requiere relevo al finalizar sesión |
+| **Cambios sin commit** | Ninguno al abrir la sesión (árbol limpio). El cierre deja `BITACORA.md` y `PROTOCOLO-CONSUTASAS.md` modificados para commit del supervisor |
+| **Tests (medidos 2026-12-07)** | 43/43 OK (`webapp/test/run-tests.js`) · 41/41 OK (`test-casos-calculos.js`) · 23/23 OK (`test-confirm-recalc.js`) · 21/21 OK (`test-ingesta-cache.js`) · 18/18 OK (`test-refresh-bot.js`) |
+| **Tests con fallos pre-existentes** | `ui-tests.js`: 115 OK, 2 fallos (`P0: registrarCaso…`, `operación registrada en el libro`) + TypeError al final · `tasas-tests.js`: 98/99 (falla `3g matriz` por contar `<tr>` anidados) |
+| **Problemas pendientes** | Cloudflare ✅ · Task 5/5 (Balance / Histórico) sin validar pantalla-pantalla · umbral de frescura del badge (10 min) agresivo para uso on-demand |
+| **Bloqueos** | Ninguno |
 
 ---
 
@@ -106,6 +107,7 @@ Cada pestaña se valida en orden. **No se avanza hasta que el usuario confirme.*
 | **Commit messages** | `tipo(módulo): descripción corta` (feat/fix/docs/chore) |
 | **BITACORA se actualiza** | Cada commit que cambie algo, se actualiza BITACORA.md |
 | **Este archivo se actualiza** | Cada fase completada, se actualiza §0 y §2 de este archivo |
+| **No commitear artefactos** | `webapp/dist/` y `dist/` están en `.gitignore`: los regenera `build.sh`. No commitear artefactos. |
 
 ---
 
@@ -158,6 +160,8 @@ consutasas/
 ├── docs/
 │   ├── AUDITORIA.md
 │   └── PLAN_PRUEBAS.md
+├── workers/
+│   └── rates-worker/    ← Cloudflare Worker: `POST /refresh` dispara `rates.yml` (secret `GH_TOKEN`); NO fetchea tasas porque Binance/BCV bloquean sus IPs
 └── .github/workflows/
     ├── rates.yml        ← Schedule bot */15 (NO tocar)
     └── deploy-pages.yml ← Publica webapp/dist en GitHub Pages vía Actions
@@ -247,5 +251,5 @@ Cuando TODOS estos checks sean ✅ → se declara el proyecto listo.
 
 ---
 
-> **Última actualización de este documento:** 2026-12-06T13:01Z (UTC)  
-> **Próxima tarea:** Task 4/5 — Pestaña Cuentas (validación pantalla-pantalla: lista de cuentas, saldos, movimientos)
+> **Última actualización de este documento:** 2026-12-07  
+> **Próxima tarea:** Task 5/5 — Pestaña Balance / Histórico (validación pantalla-pantalla: totales del patrimonio, ledger append-only, reversas)

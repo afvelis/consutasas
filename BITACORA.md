@@ -131,3 +131,36 @@
 - Implementación: `showConfirmDialog()`, `recalcQuote()`, `confirmarOperacion()`, `renderConfirmBreakdown()`, `bindConfirmDialog()`
 - Tests: 43/43 OK | Commit gh-pages: e318ebb | Commit feature: ec0ead7
 - [2026-12-06] NITROACCESO.md renombrado a PROTOCOLO-CONSUTASAS.md (el nombre venía de otro proyecto). Deploy migrado a GitHub Pages vía Actions; cron del bot */15.
+- [2026-12-07] Sesión de diagnóstico y rediseño de la fuente de tasas.
+  · Causa raíz del síntoma "la página no toma los valores del bot":
+    (a) GitHub estrangula el `schedule` (media 6,9 h pese a cron */5, y luego */15):
+        el snapshot envejecía sin que el bot fallara.
+    (b) BUG REAL de ingesta: `localStorage.setItem(LS_RATES)` se ejecutaba ANTES de
+        validar si el snapshot era más nuevo. Con el CDN de raw sirviendo bytes
+        atrasados (300 s; el `?t=` NO lo bustea) el caché quedaba envenenado
+        `{data: viejo, fetchedAt: ahora}` y la recarga siguiente servía viejo SIN
+        hacer fetch, re-sellándose en cada reintento.
+  · Fixes desplegados: `persistRates()` (solo escribe si el generatedAt es más
+    nuevo), guard en memoria que trata generatedAt ilegible/futuro como ausente,
+    `RATES_MAX_AGE_MS=15 min` en el cortocircuito de caché, `updateBadge()` en el
+    return temprano. Tests: `test-ingesta-cache.js` (21 assertions, con prueba de
+    mutación: revertir cada guard hace fallar 4 y 8 assertions).
+  · Deploy: GitHub Pages migrado de rama `gh-pages` a **GitHub Actions**
+    (`deploy-pages.yml`: jobs build+deploy, environment `github-pages` solo desde
+    `main`, guard anti-fixture, node 22). `webapp/dist` y `dist` salen del repo
+    (.gitignore). `build.sh` descarga el snapshot de la rama `data` en tiempo de
+    build (CONSUTASAS_OFFLINE=1 fuerza el local).
+  · Actualización on-demand: Cloudflare Worker `consutasas-rates-test` expone
+    `POST /refresh` (dispara `rates.yml` con el secret GH_TOKEN; el token NUNCA
+    llega al navegador) y `GET /debug/gh`. La app gana `triggerBot()`,
+    `refreshWithBot()` y `autoRefreshIfStale()` (al abrir con dato >= 15 min,
+    dispara sola en segundo plano). "Forzar bot" pasa de enlace a `<button>`.
+    Medido: de pulsar a tasas frescas ≈ 44 s.
+  · Límite arquitectónico verificado: Cloudflare NO puede alcanzar Binance
+    (403 WAF) ni BCV (526 SSL). Por eso el fetch lo hace GitHub Actions y el
+    Worker solo es el interruptor. Bybit sí responde, pero su liquidez es baja
+    y sus precios no son referenciables → no se usa como fuente única.
+  · Deudas abiertas (no bloquean): umbral de frescura del badge (10 min) es
+    agresivo para uso on-demand; 2 fallos pre-existentes en `ui-tests.js`
+    (`P0 registrarCaso…`, `operación registrada en el libro`) y 1 en
+    `tasas-tests.js` (`3g matriz` cuenta `<tr>` anidados).
