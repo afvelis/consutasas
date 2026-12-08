@@ -194,3 +194,23 @@
     127.0.0.1:8080 (allowlist); en otro puerto da 403 y la app cae a solo-lectura.
   · Deuda restante (opcional, no bloquea desarrollo): test E2E de navegador
     (Playwright) que cubriría el modal y el sondeo de tasas de punta a punta.
+- [2026-12-08] BLOQUE B1 (acuerdos A1/A2/A3) — diezmo sobre el remanente y tasa efectiva
+  a 8 decimales.
+  · A1+A2: el tercero se calcula PRIMERO y el diezmo sale de `(base − tercero) × 0,10`,
+    no de la base entera. Aplica a las cuatro ramas del motor: escenario inverso y
+    forward (`caseQuoteScenario`), Zelle USD/USD y par fiat de `caseQuote`; el `raw`
+    de cada rama se calcula una sola vez con la misma cascada. El neto sigue siendo
+    `round2(plusvalía − diezmo − tercero)` y los montos siguen a 2 dec (A4). La
+    retención sobre la plusvalía pasa de 35,0 % a 32,5 % (neto 0,675·P).
+    Medido: PEN→VES 3.700 → diezmo 5,55 / neto 49,95 (antes 7,40 / 48,10); Zelle
+    320→305 → tercero 3,75, diezmo 1,13 (crudo 1,125), neto 10,12 (antes 1,50 /
+    9,75); VES/COP 100.000 COP con compra 3.500 / venta 1.070 → diezmo 0,17 / neto
+    1,55 (antes 0,23 / 1,49).
+  · A3: `effectiveRate` deja de pasar por `round2` (y `quotedRate` también, para no
+    truncar la tasa pactada) y la pantalla la pinta con 8 decimales (`NF8`,
+    `fmt(v, 8)`) en el panel de escenarios, en la fila «Tasa pactada» del caso y en
+    el desglose del modal de confirmación. Antes todo el rango 0,275–0,28499
+    colapsaba en «0,28» y mover la tasa manual no se reflejaba.
+  · Gate: `webapp/test/run-all.js` → 10 suites · 864 ✓ · 0 ✗ (antes 855 ✓). Los
+    asserts tocados solo cambian de valor esperado (diezmo, neto, pasivos, tasa
+    efectiva); se añaden checks nuevos que fijan la cascada y el no-redondeo.

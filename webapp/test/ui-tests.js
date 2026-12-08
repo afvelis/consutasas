@@ -354,9 +354,17 @@ try {
   check('3e: muestra tasas compra usada (origen) y venta usada (destino) con media FX (sin ads): 1.100,00',
     /Tasa compra usada \(origen\)/.test(escOut1) && /Tasa venta usada \(destino\)/.test(escOut1) &&
     /1\.100,00/.test(escOut1) && /media FX \(sin anuncios\)/.test(escOut1), escOut1.slice(0, 500));
-  check('3e: tasa pactada es la efectiva (292,29), no la bruta (314,29)',
-    /Tasa pactada \(efectiva\)/.test(escOut1) && escOut1.indexOf('292,29') >= 0 &&
-    escOut1.indexOf('314,29') < 0, escOut1.slice(0, 500));
+  check('3e: tasa pactada es la efectiva SIN redondear a 2 dec (292,28570000, no 292,29)',
+    /Tasa pactada \(efectiva\)/.test(escOut1) && escOut1.indexOf('292,28570000') >= 0 &&
+    escOut1.indexOf('292,29') < 0 && escOut1.indexOf('314,29') < 0, escOut1.slice(0, 500));
+  // A3: con un monto donde la efectiva no cae en 4 dec, el panel pinta los 8 dec.
+  sandbox.document.getElementById('casos-monto').value = '3700';
+  CT.renderTab('casos');
+  const escOutA3 = sandbox.document.getElementById('casos-escenario').innerHTML;
+  check('3e A3: la tasa pactada se muestra con 8 dec (292,28571351), no truncada a 2 (292,29)',
+    escOutA3.indexOf('292,28571351') >= 0 && escOutA3.indexOf('292,29') < 0, escOutA3.slice(0, 800));
+  sandbox.document.getElementById('casos-monto').value = '100';
+  CT.renderTab('casos');
   check('3e: sin 2% en ningún lado (eliminado) + USDT + moneda destino + comisión 7,00%',
     escOut1.indexOf('2% aplicado') < 0 && escOut1.indexOf('Sin 2%') < 0 && escOut1.indexOf('2%') < 0 &&
     /USDT bruto/.test(escOut1) &&
@@ -896,11 +904,20 @@ try {
   check('movimiento: type operation, in PEN 3700 en cuenta, out VES entregado en cuenta',
     mv.type === 'operation' && mv.in.currency === 'PEN' && mv.in.amount === 3700 &&
     mv.out.currency === 'VES' && mv.in.account === 'peru' && mv.out.account === 'efectivo-ves');
-  check('movimiento: diezmo/tercero/neto del caso en meta', Math.abs(mv.meta.case.diezmo - 7.4) < 1e-9 && Math.abs(mv.meta.case.neto - 48.1) < 1e-9);
+  check('movimiento: diezmo/tercero/neto del caso en meta (A1: diezmo sobre el remanente)',
+    mv.meta.case.tercero === 18.5 && Math.abs(mv.meta.case.diezmo - 5.55) < 1e-9 && Math.abs(mv.meta.case.neto - 49.95) < 1e-9,
+    JSON.stringify({ base: mv.meta.case.base, tercero: mv.meta.case.tercero, diezmo: mv.meta.case.diezmo, neto: mv.meta.case.neto }));
+  // A1: el diezmo sale del remanente (base − tercero), no de la base entera.
+  check('movimiento A1: diezmo = round2((base − tercero) × 0,10) = 5,55 y neto = 74 − 5,55 − 18,5 = 49,95',
+    mv.meta.case.diezmo === Math.round((mv.meta.case.base - mv.meta.case.tercero) * 0.1 * 100) / 100 &&
+    mv.meta.case.diezmo !== Math.round(mv.meta.case.base * 0.1 * 100) / 100 &&
+    Math.abs(mv.meta.case.neto - (mv.meta.case.base - mv.meta.case.diezmo - mv.meta.case.tercero)) < 1e-9,
+    JSON.stringify(mv.meta.case));
   // P0: el registro usa el mismo quote del panel (caseQuoteScenario), no caseQuote.
-  check('3e movimiento: guarda el quote del escenario (comisión 7, modos best/best, efectiva 292,29, out 1.081.457,14)',
+  check('3e movimiento: guarda el quote del escenario (comisión 7, modos best/best, efectiva cruda 292,2857135135135, out 1.081.457,14)',
     mv.meta.case.commissionPct === 7 && mv.meta.case.originMode === 'best' &&
-    mv.meta.case.destMode === 'best' && mv.meta.case.effectiveRate === 292.29 &&
+    mv.meta.case.destMode === 'best' &&
+    Math.abs(mv.meta.case.effectiveRate - 292.2857135135135) < 1e-9 &&
     Math.abs(mv.out.amount - 1081457.14) < 0.01, JSON.stringify(mv.meta.case));
   check('3e movimiento: rateInfo del escenario (compra 3,5 / venta 1.100 Mejor — sin 2%, sin manual, sistema preservado)',
     mv.meta.case.rateInfo && mv.meta.case.rateInfo.originRate === 3.5 &&
@@ -972,8 +989,8 @@ try {
   check('balance: patrimonio y pasivos visibles', /Patrimonio/.test(balHtml) && /Pasivos/.test(balHtml));
   check('balance: revalorización FX + nota', /Revalorización FX/.test(balHtml));
   check('balance engine: cuadre nativo = true', balBefore.cuadre === true);
-  check('pasivos acumulados: diezmo 7.4 + tercero 18.5',
-    Math.abs(balBefore.liabilities.diezmo - 7.4) < 1e-6 && Math.abs(balBefore.liabilities.tercero - 18.5) < 1e-6);
+  check('pasivos acumulados: diezmo 5.55 + tercero 18.5',
+    Math.abs(balBefore.liabilities.diezmo - 5.55) < 1e-6 && Math.abs(balBefore.liabilities.tercero - 18.5) < 1e-6);
 
   /* ---- modo inverso: cotización + registro (después del balance para no alterar sus pasivos) ---- */
   CT.selectPair('VES/PEN');

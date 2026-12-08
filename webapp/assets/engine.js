@@ -805,9 +805,9 @@
       var netUsd2 = target / rateDest;
       var profit = round2(grossUsd - netUsd2);
       var base = Math.max(profit, 0);
-      var diezmo = round2(base * settings.diezmo);
       var tercero = terceroOn ? round2(base * settings.tercero) : 0;
-      var quotedRateRev = round2(rateDest / rateOrigin);
+      var diezmo = round2((base - tercero) * settings.diezmo);
+      var quotedRateRev = rateDest / rateOrigin;
 
       return {
         ok: true, kind: 'scenario', pair: pair.slice(), direction: dir,
@@ -823,7 +823,7 @@
         },
         rateInfo: rateInfo({
           quotedRate: quotedRateRev,
-          effectiveRate: round2(delivered / deposit),
+          effectiveRate: delivered / deposit,
           marketRate: marketRate,
           profit: profit,
           profitSafety: round2(deposit * (marketRate - quotedRateRev))
@@ -847,9 +847,9 @@
     if (!(deliveredF > 0)) return { ok: false, error: 'Monto demasiado bajo.' };
     var profitF = round2(grossUsdF - netUsdF);
     var baseF = Math.max(profitF, 0);
-    var diezmoF = round2(baseF * settings.diezmo);
     var terceroF = terceroOn ? round2(baseF * settings.tercero) : 0;
-    var quotedRateF = round2(rateDest / rateOrigin);
+    var diezmoF = round2((baseF - terceroF) * settings.diezmo);
+    var quotedRateF = rateDest / rateOrigin;
 
     return {
       ok: true, kind: 'scenario', pair: pair.slice(), direction: dir,
@@ -866,7 +866,7 @@
       },
       rateInfo: rateInfo({
         quotedRate: quotedRateF,
-        effectiveRate: round2(deliveredF / depositVal),
+        effectiveRate: deliveredF / depositVal,
         marketRate: marketRate,
         profit: profitF,
         profitSafety: round2(depositVal * (marketRate - quotedRateF))
@@ -943,8 +943,11 @@
       }
       var profit = round2(deposit - delivered);
       var base = Math.max(profit, 0);
-      var diezmo = round2(base * settings.diezmo);
       var tercero = round2(base * settings.tercero);
+      var diezmo = round2((base - tercero) * settings.diezmo);
+      var rawProfit = deposit - delivered;
+      var rawBase = Math.max(rawProfit, 0);
+      var rawTercero = rawBase * settings.tercero;
       return {
         ok: true, kind: 'usd-usd', pair: ['USD', 'USD'], direction: 'AB',
         currencyIn: 'USD', currencyOut: 'USD',
@@ -953,7 +956,7 @@
         overridden: overridden, reversed: reverse, referencial: false,
         grossProfit: profit, profitUsd: profit, base: base, diezmo: diezmo, tercero: tercero,
         neto: round2(profit - diezmo - tercero),
-        raw: { profit: deposit - delivered, diezmo: Math.max(deposit - delivered, 0) * settings.diezmo, tercero: Math.max(deposit - delivered, 0) * settings.tercero },
+        raw: { profit: rawProfit, tercero: rawTercero, diezmo: (rawBase - rawTercero) * settings.diezmo },
         rateInfo: { source: 'override/margen Zelle' }
       };
     }
@@ -996,8 +999,9 @@
     baseRaw = Math.max(profitUnrounded, 0);
     var profit = round2(profitUnrounded);
     var base = Math.max(profit, 0);
-    var diezmo = round2(base * settings.diezmo);
     var tercero = round2(base * settings.tercero);
+    var diezmo = round2((base - tercero) * settings.diezmo);
+    var rawTerceroPair = baseRaw * settings.tercero;
     return {
       ok: true, kind: 'pair', pair: pair.slice(), direction: dir,
       currencyIn: currencyIn, currencyOut: currencyOut,
@@ -1006,7 +1010,7 @@
       overridden: false, reversed: reverse, referencial: referencial,
       grossProfit: profit, profitUsd: profit, base: base, diezmo: diezmo, tercero: tercero,
       neto: round2(profit - diezmo - tercero),
-      raw: { profit: profitUnrounded, diezmo: baseRaw * settings.diezmo, tercero: baseRaw * settings.tercero },
+      raw: { profit: profitUnrounded, tercero: rawTerceroPair, diezmo: (baseRaw - rawTerceroPair) * settings.diezmo },
       rateInfo: {
         unitsPerUsdIn: usd1, unitsPerUsdOut: usd2,
         rateInPerOut: usd2 / usd1

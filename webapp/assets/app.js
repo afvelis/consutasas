@@ -87,7 +87,7 @@
   CT.esc = esc;
 
   const nf = (min, max) => new Intl.NumberFormat('es-VE', { minimumFractionDigits: min, maximumFractionDigits: max });
-  const NF0 = nf(0, 0), NF2 = nf(2, 2), NF4 = nf(2, 4);
+  const NF0 = nf(0, 0), NF2 = nf(2, 2), NF4 = nf(2, 4), NF8 = nf(8, 8);
   const nfEN = (min, max) => new Intl.NumberFormat('en-US', { minimumFractionDigits: min, maximumFractionDigits: max });
   const NF0_EN = nfEN(0, 0), NF2_EN = nfEN(2, 2), NF4_EN = nfEN(2, 4);
 
@@ -96,6 +96,7 @@
     if (v == null || typeof v !== 'number' || !Number.isFinite(v)) return '—';
     if (dec === 0) return NF0.format(v);
     if (dec === 4) return NF4.format(v);
+    if (dec === 8) return NF8.format(v);
     return NF2.format(v);
   }
   // fmtEN: mismo que fmt pero con separador de MILES en-US ("26,784.00"). NO sirve
@@ -1497,7 +1498,7 @@
       ['USDT bruto', fmtUsd(q.grossUsd)],
       ['USDT neto', fmtUsd(usdtNeto)],
       ['Moneda destino', esc(q.currencyOut)],
-      ['Tasa pactada (efectiva)', fmt(q.rateInfo.effectiveRate, 4) + ' ' + esc(q.currencyOut) + ' / ' + esc(q.currencyIn)],
+      ['Tasa pactada (efectiva)', fmt(q.rateInfo.effectiveRate, 8) + ' ' + esc(q.currencyOut) + ' / ' + esc(q.currencyIn)],
       ['Monto final', fmtMoney(q.delivered, q.currencyOut)]
     ];
     let html = '<div class="grid2">' + rows.map(function (row) {
@@ -1613,7 +1614,7 @@
     const rate = q.ok && q.rateInfo && q.rateInfo.rateInPerOut != null
       ? fmt(q.rateInfo.rateInPerOut, 4) + ' ' + esc(c.currencyOut) + ' por ' + esc(c.currencyIn) + (q.referencial ? ' (referencial)' : '')
       : (q.ok && q.kind === 'scenario' && q.rateInfo && q.rateInfo.effectiveRate != null
-        ? fmt(q.rateInfo.effectiveRate, 4) + ' ' + esc(c.currencyOut) + ' / ' + esc(c.currencyIn) + (q.referencial ? ' (referencial)' : '')
+        ? fmt(q.rateInfo.effectiveRate, 8) + ' ' + esc(c.currencyOut) + ' / ' + esc(c.currencyIn) + (q.referencial ? ' (referencial)' : '')
         : (q.ok && q.rateInfo && q.rateInfo.source ? esc(q.rateInfo.source) : '—'));
     return [
       // El desglose nombra la moneda explícitamente: nunca se presta a confusión
@@ -2000,7 +2001,7 @@
     const rate = q.ok && q.rateInfo && q.rateInfo.rateInPerOut != null
       ? fmt(q.rateInfo.rateInPerOut, 4) + ' ' + esc(c.currencyOut) + ' por ' + esc(c.currencyIn)
       : (q.ok && q.rateInfo && q.rateInfo.effectiveRate != null
-        ? fmt(q.rateInfo.effectiveRate, 4) + ' ' + esc(c.currencyOut) + ' / ' + esc(c.currencyIn)
+        ? fmt(q.rateInfo.effectiveRate, 8) + ' ' + esc(c.currencyOut) + ' / ' + esc(c.currencyIn)
         : '—');
 
     const rows = [

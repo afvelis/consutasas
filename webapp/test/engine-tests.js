@@ -1,7 +1,8 @@
 /* Pruebas del motor ConsuTasas v2 — Node puro, sin DOM ni red: `node test/engine-tests.js`.
  * Cubre la especificación: fórmulas (7% / 8% COP, USD/USD 320→305, EUR referencial),
  * casos PEN→VES / VES→COP con fixture explícito (fixture:true), ledger Zelle
- * 320→305 (plusvalía 15, diezmo 1.5, tercero 3.75, neto 9.75), transferencia,
+ * 320→305 (plusvalía 15, tercero 3.75, diezmo 1.13, neto 10.12 —cascada A2:
+ * diezmo sobre base − tercero—), transferencia,
  * retiro, aporte, exchange, cadena de hashes con detección de alteración,
  * balance, import/export y cierre de periodo. Las aserciones de números EXACTOS
  * corren contra webapp/test/fixtures/rates-frozen.json (snapshot congelado);
@@ -88,9 +89,12 @@ check('direction BA: entra PEN, sale VES', qA.currencyIn === 'PEN' && qA.currenc
 near('grossUsd = 3700/compra(PEN)=3.5 ≈ 1057.1429 (NO venta)', qA.grossUsd, 3700 / 3.5, 1e-9);
 near('delivered VES = 1.081.457,14', qA.delivered, 1081457.14, 1e-9);
 near('plusvalía = 7% de grossUsd = 74', qA.profitUsd, 74, 1e-9);
-near('diezmo 10% = 7.4', qA.diezmo, 7.4, 1e-9);
+near('diezmo 10% del remanente tras tercero = 5.55', qA.diezmo, 5.55, 1e-9);
 near('tercero 25% = 18.5', qA.tercero, 18.5, 1e-9);
-near('neto = 74 − 7.4 − 18.5 = 48.1', qA.neto, 48.1, 1e-9);
+check('diezmo = round2((base − tercero) × 0,10), NO 10 % de la base (A1)',
+  qA.diezmo === Math.round((qA.base - qA.tercero) * 0.1 * 100) / 100 &&
+  qA.diezmo !== Math.round(qA.base * 0.1 * 100) / 100);
+near('neto = 74 − 5.55 − 18.5 = 49.95', qA.neto, 49.95, 1e-9);
 check('rateInfo.rateInPerOut con compra(A): venta(B)/compra(A) = 1100/3.5', Math.abs(qA.rateInfo.rateInPerOut - 1100 / 3.5) < 1e-12);
 check('rateInfo.unitsPerUsdIn = compra(PEN)', qA.rateInfo.unitsPerUsdIn === 3.5 && qA.rateInfo.unitsPerUsdOut === 1100);
 // VES → COP (AB) con depósito COP: comisión 8%. (AB de [COP,CLP] = cliente deposita COP)
@@ -104,7 +108,13 @@ check('CLP→COP (sale COP): comisión 7%, no 8%', qCOPout.commission === 0.07);
 const qZ = engine.caseQuote(S, FX, { pair: ['USD', 'USD'], deposit: 320, deliveredOverride: 305 });
 check('Zelle override 320→305', qZ.ok && qZ.delivered === 305 && qZ.overridden === true);
 check('Zelle: plusvalía 15', qZ.profitUsd === 15 && qZ.base === 15);
-check('Zelle: diezmo 1.5, tercero 3.75, neto 9.75', qZ.diezmo === 1.5 && qZ.tercero === 3.75 && qZ.neto === 9.75);
+check('Zelle: tercero 3.75, diezmo 1.13 (round2 de 10 % de 11,25) y neto 10.12', qZ.tercero === 3.75 && qZ.diezmo === 1.13 && qZ.neto === 10.12);
+// A2: la cascada de A1 también manda en Zelle. El crudo de la cascada es
+// 15 → T 3,75 → D 1,125 → 10,125; los montos del libro van a 2 dec (A4): D 1,13 / neto 10,12.
+check('Zelle A2: diezmo = round2((base − tercero) × 0,10) y raw crudo 1,125',
+  qZ.diezmo === Math.round((qZ.base - qZ.tercero) * 0.1 * 100) / 100 &&
+  Math.abs(qZ.raw.tercero - 3.75) < 1e-9 && Math.abs(qZ.raw.diezmo - 1.125) < 1e-9,
+  JSON.stringify(qZ.raw));
 const qZd = engine.caseQuote(S, FX, { pair: ['USD', 'USD'], deposit: 1000 });
 check('Zelle margen 7% por defecto: 1000→930', qZd.delivered === 930 && qZd.profitUsd === 70);
 check('Zelle override > depósito rechazado', engine.caseQuote(S, FX, { pair: ['USD', 'USD'], deposit: 100, deliveredOverride: 101 }).ok === false);
@@ -140,9 +150,9 @@ check('COP→VES 100.000 COP @8% → 28411.48 VES', spec2.ok && spec2.delivered 
 // VES→COP, 25.000 Bs @7% → 71.538,49 COP (compra VES 1098.2057, venta COP 3379.0956)
 const spec3 = engine.caseQuote(S, FXreal, { pair: ['VES', 'COP'], direction: 'AB', deposit: 25000 });
 check('VES→COP 25.000 Bs @7% → 71538.49 COP', spec3.ok && spec3.delivered === 71538.49 && spec3.commission === 0.07, String(spec3.delivered));
-check('USD/USD 320→305 se mantiene con 15/1.5/3.75/9.75', (() => {
+check('USD/USD 320→305 se mantiene con 15/3.75/1.13/10.12 (cascada A2)', (() => {
   const q = engine.caseQuote(S, FXreal, { pair: ['USD', 'USD'], deposit: 320, deliveredOverride: 305 });
-  return q.delivered === 305 && q.profitUsd === 15 && q.diezmo === 1.5 && q.tercero === 3.75 && q.neto === 9.75;
+  return q.delivered === 305 && q.profitUsd === 15 && q.tercero === 3.75 && q.diezmo === 1.13 && q.neto === 10.12;
 })());
 
 console.log('\n[3c] Modo INVERSO: target fijado, depósito deducido (fixture congelado)');
@@ -166,9 +176,9 @@ const revZ = engine.caseQuote(S, FXreal, { pair: ['USD', 'USD'], target: 305 });
 check('Zelle inverso: ok, usd-usd, reversed', revZ.ok && revZ.kind === 'usd-usd' && revZ.reversed === true);
 near('Zelle inverso: depósito 327,96 USD (±0,01)', revZ.deposit, 327.96, 0.01);
 near('Zelle inverso: plusvalía ≈ 22,96', revZ.profitUsd, 22.96, 0.01);
-near('Zelle inverso: diezmo 10% de 22,96', revZ.diezmo, 2.3, 0.01);
+near('Zelle inverso: diezmo = 10 % del remanente (22,96 − 5,74)', revZ.diezmo, 1.72, 0.01);
 near('Zelle inverso: tercero 25% de 22,96', revZ.tercero, 5.74, 0.01);
-near('Zelle inverso: neto', revZ.neto, 22.96 - 2.3 - 5.74, 0.01);
+near('Zelle inverso: neto', revZ.neto, 22.96 - 1.72 - 5.74, 0.01);
 // Validaciones del modo inverso.
 check('inverso: target 0 rechazado', engine.caseQuote(S, FXreal, { pair: ['VES', 'PEN'], target: 0 }).ok === false);
 check('inverso: target negativo rechazado', engine.caseQuote(S, FXreal, { pair: ['VES', 'PEN'], target: -5 }).ok === false);
@@ -274,7 +284,7 @@ check('cuadre nativo por agregación independiente', bal.cuadre === true && bal.
 check('USD: activos totales = zelle −84 + panamá 100 + binance −40 = −24 usd', Math.abs(bal.currencies.USD.usdNow - (-24)) < 1e-9);
 near('VES nativo 3900 → 3900/1100 usd', bal.currencies.VES.usdNow, 3900 / 1100, 1e-9);
 // Pasivos EN USD: se suman crudos (raw), nunca divididos por la tasa del movimiento.
-near('pasivo diezmo acumulado = 1.5 (USD crudo)', bal.liabilities.diezmo, 1.5, 1e-9);
+near('pasivo diezmo acumulado = 1.125 (USD crudo de la cascada A2)', bal.liabilities.diezmo, 1.125, 1e-9);
 near('pasivo tercero acumulado = 3.75 (USD crudo)', bal.liabilities.tercero, 3.75, 1e-9);
 check('byCurrency de pasivos bajo USD (no bajo la moneda del movimiento)', bal.liabilities.byCurrency.USD != null && bal.liabilities.byCurrency.USD.usd === bal.liabilities.total);
 near('capital = activos − pasivos', bal.equityUsd, bal.assetsUsd - bal.liabilities.total, 1e-9);
@@ -283,7 +293,7 @@ const stPen = engine.createInitialState();
 engine.executeCase(stPen, FXreal, { pair: ['VES', 'PEN'], direction: 'BA', deposit: 100, date: '2026-02-05', depositAccount: 'peru', deliverAccount: 'efectivo-ves' });
 const balPen = engine.balance(stPen, FXreal);
 const liabPen = balPen.liabilities.diezmo + balPen.liabilities.tercero;
-near('pasivos PEN→VES ≈ 0.6835 USD (crudos, no divididos por 1087)', liabPen, 0.6835, 0.01);
+near('pasivos PEN→VES ≈ 0.6347 USD (32,5 % crudo de la plusvalía, no divididos por 1087)', liabPen, 0.6347, 0.01);
 check('pasivos PEN→VES no colapsados por la tasa del movimiento', liabPen > 0.1 && liabPen < 1);
 // fxDiff: SOLO monedas con todos sus flujos valorados (rateAt).
 const FXmoved = JSON.parse(JSON.stringify(FX)); FXmoved.unitsPerUsd.VES = 1000; FXmoved.unitsPerUsdVenta.VES = 1000; FXmoved.unitsPerUsdCompra.VES = 1000;
@@ -673,13 +683,35 @@ check('caseQuoteScenario PEN→COP Máximo: sin 2% y sin safetyPct (3e lo elimin
   qMaxCop.rateInfo.safetyPct === undefined && qMaxCop.scenario.vesSafetyPct === undefined);
 check('caseQuoteScenario PEN→COP Máximo: adUsed = ad del mayor price (3.75)',
   qMaxCop.rateInfo.adUsed != null && qMaxCop.rateInfo.adUsed.ad.price === 3.75 && qMaxCop.rateInfo.adUsed.mode === 'max');
-check('caseQuoteScenario PEN→COP Máximo: rateInfo coherente (efectiva = delivered/deposit, pactada bruta, mercado, profitSafety)',
-  qMaxCop.rateInfo.effectiveRate != null && Math.abs(qMaxCop.rateInfo.effectiveRate - Math.round(qMaxCop.delivered / qMaxCop.deposit * 100) / 100) < 1e-9 &&
-  Math.abs(qMaxCop.rateInfo.quotedRate - Math.round(4250 / 3.75 * 100) / 100) < 1e-9 &&
+check('caseQuoteScenario PEN→COP Máximo: rateInfo coherente (efectiva = delivered/deposit sin redondear, pactada cruda, mercado, profitSafety)',
+  qMaxCop.rateInfo.effectiveRate != null && Math.abs(qMaxCop.rateInfo.effectiveRate - qMaxCop.delivered / qMaxCop.deposit) < 1e-9 &&
+  Math.abs(qMaxCop.rateInfo.quotedRate - 4250 / 3.75) < 1e-9 &&
   typeof qMaxCop.rateInfo.marketRate === 'number' && typeof qMaxCop.rateInfo.profitSafety === 'number');
 var destMax = qMaxCop.rateInfo.destScenarios.max;
 check('caseQuoteScenario PEN→COP Máximo: destScenarios.max.destRate = 4250 y destAd.price = 4250',
   destMax && Math.abs(destMax.destRate - 4250) < 1e-9 && destMax.destAd && destMax.destAd.rate === 4250);
+
+// A3: la tasa efectiva se entrega CRUDA (sin round2) para poder mostrarla con
+// 8 decimales; con round2 todo el rango 0,275–0,28499 colapsaba en «0,28».
+var qEffPen = engine.caseQuoteScenario(S, FX, {
+  pair: ['VES', 'PEN'], direction: 'BA', deposit: 3700, originMode: 'best', destMode: 'best'
+});
+near('A3: effectiveRate PEN→VES 3700 = 1.081.457,14 / 3.700 = 292,2857135135135 (sin round2)',
+  qEffPen.rateInfo.effectiveRate, 292.2857135135135, 1e-9);
+check('A3: effectiveRate PEN→VES NO está redondeada a 2 dec (292,29)',
+  Math.abs(qEffPen.rateInfo.effectiveRate - Math.round(qEffPen.rateInfo.effectiveRate * 100) / 100) > 1e-6,
+  String(qEffPen.rateInfo.effectiveRate));
+var qEffCop = engine.caseQuoteScenario(S, FX, {
+  pair: ['VES', 'COP'], direction: 'BA', deposit: 3500,
+  originMode: 'best', destMode: 'best', originManualRate: 3500, destManualRate: 1070, commissionPct: 0.08
+});
+near('A3: effectiveRate COP 3.500 @manual 3.500/1.070 = 984,40 / 3.500 = 0,28125714285714287 (sin round2)',
+  qEffCop.rateInfo.effectiveRate, 0.28125714285714287, 1e-9);
+check('A3: effectiveRate COP NO está redondeada a 2 dec (0,28)',
+  Math.abs(qEffCop.rateInfo.effectiveRate - 0.28) > 1e-6, String(qEffCop.rateInfo.effectiveRate));
+check('A3: la tasa mostrada se distingue dentro del rango que antes colapsaba (0,275–0,28499)',
+  qEffCop.rateInfo.effectiveRate > 0.275 && qEffCop.rateInfo.effectiveRate < 0.28499 &&
+  Math.round(qEffCop.rateInfo.effectiveRate * 100) / 100 === 0.28);
 check('caseQuoteScenario PEN→COP Máximo: delivered = 107.666,67 (5%, máximo/máximo con venta 4250)',
   qMaxCop.delivered === 107666.67, String(qMaxCop.delivered));
 
@@ -977,7 +1009,7 @@ check('executeCase escenario: meta guarda rateInfo (originRate 3.5 / destRate 11
   Math.abs(scMeta.rateInfo.destRate - 1100) < 1e-9 &&
   scMeta.rateInfo.quotedRate != null && scMeta.rateInfo.marketRate != null &&
   scMeta.rateInfo.destSource === 'media(VES/venta)');
-check('executeCase escenario: desglose fiscal en meta', scMeta.base > 0 && scMeta.diezmo === Math.round(scMeta.base * 0.1 * 100) / 100);
+check('executeCase escenario: desglose fiscal en meta', scMeta.base > 0 && scMeta.diezmo === Math.round((scMeta.base - scMeta.tercero) * 0.1 * 100) / 100);
 near('saldo Perú tras escenario: +100 PEN', engine.accountBalance(stSc, 'peru').native, 100, 0.01);
 check('cadena válida tras executeCase escenario', engine.verifyChain(stSc.movements));
 check('executeCase sin originMode/destMode sigue con caseQuote legacy (kind pair)',
