@@ -31,7 +31,7 @@ Método de desarrollo **guía-paso-a-paso** donde:
 | **Cambios sin commit** | Ninguno al abrir la sesión (árbol limpio). El cierre deja `BITACORA.md` y `PROTOCOLO-CONSUTASAS.md` modificados para commit del supervisor |
 | **Tests (medidos 2026-12-07)** | 43/43 OK (`webapp/test/run-tests.js`) · 41/41 OK (`test-casos-calculos.js`) · 23/23 OK (`test-confirm-recalc.js`) · 21/21 OK (`test-ingesta-cache.js`) · 18/18 OK (`test-refresh-bot.js`) |
 | **Tests con fallos pre-existentes** | Ninguno: `ui-tests.js` 222/222 (el registro pasó a modal de 2 pasos y el DOM simulado no implementaba `scrollIntoView`, el `try/catch` se tragaba el error y el `TypeError` posterior cortaba la suite) · `tasas-tests.js` 101/101. La nota anterior («`3g matriz` por contar `<tr>` anidados») era falsa: **no hay `<tr>` anidados**; el render añade 3 filas VES (`<tr><td>VES BCV/Binance/EUR</td>`) y el check contaba todas las `<tr><td>` |
-| **Problemas pendientes** | Cloudflare ✅ · Task 5/5 (Balance / Histórico) sin validar pantalla-pantalla · umbral de frescura del badge (10 min) agresivo para uso on-demand |
+| **Problemas pendientes** | Task 5/5 (Balance / Histórico) sin validar pantalla-pantalla · `webapp/test/test-casos-playwright.py` sigue fuera del runner y del CI (los `.py` no son Node: `run-all.js` solo descubre `*.js`). Ya resueltos: Cloudflare ✅ · runner `run-all.js` + `.github/workflows/ci.yml` ✅ · Worker con proxy de lectura, dedupe del disparo, allowlist de Origin y throttle por IP ✅ |
 | **Bloqueos** | Ninguno |
 
 ---
@@ -139,6 +139,8 @@ ejecuta el CI (`.github/workflows/ci.yml`) en cada push y pull request.
 | 6 | Pestaña Cuentas → contribución | Saldo se actualiza correctamente |
 | 7 | Pestaña Histórico → corregir | Reversa aparece, saldo se ajusta |
 
+> **Dev local:** el disparo del bot desde local solo funciona en `http://localhost:8080` / `http://127.0.0.1:8080` (allowlist de Origin del Worker); en otro puerto el POST da 403 y la app cae a solo-lectura.
+
 ---
 
 ## 5. Estructura del repositorio
@@ -168,12 +170,15 @@ consutasas/
 │   ├── AUDITORIA.md
 │   └── PLAN_PRUEBAS.md
 ├── workers/
-│   └── rates-worker/    ← Cloudflare Worker: `POST /refresh` dispara `rates.yml` (secret `GH_TOKEN`); NO fetchea tasas porque Binance/BCV bloquean sus IPs
+│   └── rates-worker/    ← Cloudflare Worker: `POST /refresh` dispara `rates.yml` (secret `GH_TOKEN`; Origin permitido + throttle 30 s por IP); NO fetchea tasas porque Binance/BCV bloquean sus IPs
 └── .github/workflows/
     ├── ci.yml           ← CI: `node --check` + `node webapp/test/run-all.js` + `build.sh`
+    ├── worker-deploy.yml ← Despliega el Worker con wrangler (secrets `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`)
     ├── rates.yml        ← Schedule bot */15 (NO tocar)
     └── deploy-pages.yml ← Publica webapp/dist en GitHub Pages vía Actions
 ```
+
+**El Worker se despliega por CI** (`worker-deploy.yml`, en push a `main` que toque `workers/rates-worker/**` o a mano con `workflow_dispatch`); requiere los secrets `CLOUDFLARE_API_TOKEN` y `CLOUDFLARE_ACCOUNT_ID`. Sin ellos, el workflow avisa y no despliega.
 
 ---
 
@@ -234,7 +239,7 @@ node test/run-tests.js      # ¿Pasaron todos?
 | **rates.json** | Snapshot de tasas publicado en rama `data` |
 | **rama `data`** | Rama donde el bot publica `rates.json` (force-push); la UI lo lee de `raw.githubusercontent.com` |
 | **deploy-pages.yml** | Workflow que publica `webapp/dist` en GitHub Pages vía Actions |
-| **Badge** | Indicador de frescura: 🟢 Reciente / 🟡 Envejecido / 🔴 Desactualizado |
+| **Badge** | Indicador de frescura: 🟢 Reciente < 20 min / 🟡 Aceptable 20–59 min / 🔴 Desactualizado ≥ 60 min |
 | **Ghost** | Datos cacheados en localStorage cuando no hay red |
 | **Dist** | Versión minificada para producción (`webapp/dist/`) |
 | **gh-pages** | Rama **legacy**: Pages ya no la usa. Se conserva solo como rollback manual |

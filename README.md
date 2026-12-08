@@ -45,7 +45,7 @@ La minificación no es cifrado; toda la lógica es inspeccionable por diseño y 
 
 Campos que consume la UI: `generatedAt`, `generatedAtCaracas`, `sources.{bcv,binance,bybit}` (estado/HTTP/`samples`), `pairs.{VES,PEN,CLP,COP,MXN}` (`compra`, `venta`, `spreadPct`, `mejorCompra/Venta`, `mejorSpreadPct`, `muestras`, `promediosPorPagina`, `porPlataforma`), `vesDetail`, `cross` (rutas con % de variación), `variations[]`, `purchasingPower[]`, `diagnostics`, `meta` (pages/rows/fiats), `warnings`.
 
-- **Frescura**: verde **Reciente** < 10 min · amarillo ≥ 10 · rojo > 20 (**Desactualizado**), calculada con `generatedAt`.
+- **Frescura**: verde **Reciente** < 20 min · amarillo **Aceptable** 20–59 min · rojo ≥ 60 min (**Desactualizado**), calculada con `generatedAt`.
 - **Auto-refresh** cada 60 s solo si la pestaña está visible (no interrumpe el scroll), `?t=Date.now()` anti-caché.
 - **Sin conexión**: usa la copia guardada (`consumo_rates`) e indica honestamente “datos guardados hace X”; nunca inventa tasas (`null` → `—`).
 
@@ -93,6 +93,7 @@ python3 -m http.server 8080 --directory dist   # http://localhost:8080
 - **GitHub Pages** con **Source = GitHub Actions** (Settings → Pages). La app vive en `https://afvelis.github.io/consutasas/`.
 - `.github/workflows/deploy-pages.yml`: jobs `build` (guarda anti-fixture + `build.sh` + `upload-pages-artifact`) y `deploy` (`deploy-pages`). Se dispara con push a `main`/`feat/ledger-casos`, con `workflow_run` del bot `rates` y con `workflow_dispatch`.
 - El environment `github-pages` **solo permite desplegar desde `main`**: un push a `feat/ledger-casos` construye pero no publica.
+- `.github/workflows/worker-deploy.yml`: despliega el Cloudflare Worker (`workers/rates-worker`) con `wrangler` en push a `main` que toque el worker (o `workflow_dispatch`). Requiere los secrets `CLOUDFLARE_API_TOKEN` y `CLOUDFLARE_ACCOUNT_ID`; sin ellos avisa y no despliega (así repo y producción no se separan por copiar/pegar en el dashboard).
 - **main** = código fuente (`webapp/`, `README.md`) + bot (`scripts/`, `.github/`).
 - La rama **`gh-pages`** es **legacy**: Pages ya no la usa. Se conserva solo como rollback manual.
 - El bot publica `rates.json` en la rama **`data`**; la UI lo lee de `raw.githubusercontent.com`. `build.sh` también lo descarga para empaquetarlo en `dist/data/`, con `CONSUTASAS_OFFLINE=1` para forzar el snapshot local.

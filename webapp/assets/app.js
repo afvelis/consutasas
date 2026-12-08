@@ -314,15 +314,22 @@
   CT.renderBotStatus = renderBotStatus;
   CT.botStatusContainer = 'bot-status-container';
 
-  // freshness(): verde <10 min, amarillo 10–20, rojo >20 (sobre generatedAt del bot).
+  // freshness(): verde <20 min, amarillo 20–59, rojo >=60 (sobre generatedAt del bot).
+  // El uso es on-demand: el snapshot envejece entre visitas aunque el bot funcione,
+  // así que «Desactualizado» se reserva para un dato que ya no sirve para operar.
   function freshness(generatedAt) {
     const a = ageMin(generatedAt);
     if (a == null) return { cls: 'badge-wait', label: 'Sin datos', min: null };
-    if (a < 10) return { cls: 'badge-ok', label: 'Reciente', min: a };
-    if (a <= 20) return { cls: 'badge-warn', label: 'Desactualizado', min: a };
+    if (a < 20) return { cls: 'badge-ok', label: 'Reciente', min: a };
+    if (a < 60) return { cls: 'badge-warn', label: 'Aceptable', min: a };
     return { cls: 'badge-bad', label: 'Desactualizado', min: a };
   }
   CT.freshness = freshness;
+
+  // Criterio del badge en el tooltip: el label solo no dice dónde está el corte.
+  const FRESHNESS_TITLE = 'Frescura del snapshot (generatedAt): Reciente < 20 min · ' +
+    'Aceptable 20–59 min · Desactualizado >= 60 min';
+  CT.freshnessTitle = FRESHNESS_TITLE;
 
   function banner(kind, msg) {
     const b = el('banner');
@@ -471,11 +478,14 @@
       const mins = Math.floor(ageMin(S.fetchedAt) || 0);
       badge.className = 'badge badge-warn';
       badge.textContent = 'Caché · ' + (mins < 60 ? mins + ' min' : Math.floor(mins / 60) + ' h ' + mins % 60 + ' min');
+      badge.title = 'Sin red: snapshot guardado en este dispositivo hace ' +
+        (mins < 60 ? mins + ' min' : Math.floor(mins / 60) + ' h ' + mins % 60 + ' min');
     } else {
       const fr = freshness(S.rates && S.rates.generatedAt);
       badge.className = 'badge ' + fr.cls;
       const srcLabel = S.updateSource ? ' · ' + esc(S.updateSource) : '';
       badge.textContent = fr.label + (fr.min != null ? ' · ' + Math.round(fr.min) + ' min' : '') + srcLabel;
+      badge.title = FRESHNESS_TITLE;
     }
     const hora = el('hora-caracas');
     if (hora) {

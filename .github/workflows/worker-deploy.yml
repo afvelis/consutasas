@@ -1,0 +1,49 @@
+name: Worker deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'workers/rates-worker/**'
+      - '.github/workflows/worker-deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # El `env` va a nivel de job (no repetido en cada step) para que los `if:`
+    # lean `env.CLOUDFLARE_API_TOKEN` de forma legible, en vez de repetir
+    # `secrets.CLOUDFLARE_API_TOKEN` en cada step. Si el secret no existe, la
+    # variable llega vacía y el step de deploy se salta (no falla).
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Tests del worker
+        run: node workers/rates-worker/test/worker-tests.js
+
+      - name: Deploy con wrangler
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        working-directory: workers/rates-worker
+        run: npx --yes wrangler@3 deploy
+
+      - name: Aviso si falta el token
+        if: env.CLOUDFLARE_API_TOKEN == ''
+        run: |
+          echo "::warning::Falta el secret CLOUDFLARE_API_TOKEN. El Worker NO se ha desplegado; usa el dashboard o añade el secret."

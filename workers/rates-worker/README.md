@@ -12,13 +12,34 @@ Motivo del proxy: el navegador no puede saltarse el CDN de `raw.githubuserconten
 - `GET /debug/sources` → diagnóstico de las 4 fuentes fijas (`bcv`, `dolarapi-dolares`, `dolarapi-euros`, `frankfurter-eur-usd`), con `ok`, `status`, `ms`, `preview` (primeros 300 chars) y error por cada una. Timeout de 8s por fuente (incluye la lectura del body). No expone secretos ni URLs controladas por el usuario.
 - `GET /debug/p2p` → diagnóstico de 4 pruebas fijas P2P en VES (`binance-buy`, `binance-sell`, `bybit-buy`, `bybit-sell`), mismas métricas y timeout de 8s que `/debug/sources`. Payloads cablados desde `scripts/build_rates.py` (Binance: POST JSON `tradeType` BUY/SELL; Bybit: POST form-urlencoded `side` "1"/"0", page 1, rows/size 20). Sin parámetros de usuario.
 - `GET /debug/gh` → diagnóstico de alcanzabilidad de `api.github.com` desde el Worker, con 2 pruebas fijas: `gh-repo` (`GET https://api.github.com/repos/afvelis/consutasas`, esperado 200) y `gh-dispatch-probe` (`POST .../actions/workflows/rates.yml/dispatches` **sin token**, esperado 401). Mismas métricas y timeout de 8s que `/debug/sources`. No usa secretos.
-- `POST /refresh` → dispara `workflow_dispatch` del workflow `rates.yml` (ref `main`) en `afvelis/consutasas` y responde `{ok:true, dispatched:true, status:204}` si GitHub acepta el dispatch, o `{ok:false, status:<n>, error:<texto>}` si falla (sin status de GitHub — red/timeout — responde 502). **Dedupe**: antes consulta `runs?per_page=1`; si el último run está en `queued`, `in_progress`, `requested`, `waiting` o `pending` no dispara y responde `{ok:true, skipped:'en curso', run_status:<status>, run_id:<id>}` (200), porque ese run ya publica el ciclo que se espera. **Requiere el secret `GH_TOKEN`** en el Worker: un fine-grained PAT con permiso `Actions: write` sobre el repo `afvelis/consutasas`. Sin el secret responde 500 `{ok:false, error:'missing_secret', ...}`.
+- `POST /refresh` → dispara `workflow_dispatch` del workflow `rates.yml` (ref `main`) en `afvelis/consutasas` y responde `{ok:true, dispatched:true, status:204}` si GitHub acepta el dispatch, o `{ok:false, status:<n>, error:<texto>}` si falla (sin status de GitHub — red/timeout — responde 502). **Dedupe**: antes consulta `runs?per_page=1`; si el último run está en `queued`, `in_progress`, `requested`, `waiting` o `pending` no dispara y responde `{ok:true, skipped:'en curso', run_status:<status>, run_id:<id>}` (200), porque ese run ya publica el ciclo que se espera. **Requiere el secret `GH_TOKEN`** en el Worker: un fine-grained PAT con permiso `Actions: write` sobre el repo `afvelis/consutasas`. Sin el secret responde 500 `{ok:false, error:'missing_secret', ...}`. Antes de consultar GitHub aplica dos defensas (ver [Defensas de `/refresh`](#defensas-de-refresh)).
 - `OPTIONS *` → 204 (CORS preflight, permite `GET, POST`)
 - Cualquier otra ruta → 404 JSON
 
 Todos los responses incluyen `Access-Control-Allow-Origin: *`, `Cache-Control: no-store` y content-type JSON.
 
+## Defensas de `/refresh`
+
+Dos defensas baratas, **sin secretos en el navegador** y sin KV (por tanto sin coste de writes):
+
+1. **Allowlist de `Origin`/`Referer`.** El POST solo se atiende si `Origin` (o, en su defecto, `Referer`) es exactamente uno de:
+   - `https://afvelis.github.io` (app publicada)
+   - `http://localhost:8080` y `http://127.0.0.1:8080` (desarrollo local)
+
+   Si el header falta o no coincide se responde `403 {ok:false, error:'forbidden_origin'}` **antes** de consultar GitHub. Del `Referer` se compara solo el origen (esquema+host+puerto), no el path.
+2. **Throttle por IP con la Cache API.** Clave `rl:refresh:<CF-Connecting-IP>` (materializada como URL interna `https://consutasas-rates.internal/rl/refresh/<IP>` porque la Cache API exige una URL) en `caches.default`: si ya existe, se responde `200 {ok:true, skipped:'throttled'}` y no se consulta GitHub; si no, se guarda con `Cache-Control: max-age=30` y se procede. `CF-Connecting-IP` ausente se trata como `'unknown'`. Si la Cache API no está disponible (tests en Node), el throttle se salta (**fail-open**): quedarse sin throttle es preferible a bloquear el refresco por un detalle del runtime.
+
+**Límites (esto es disuasión, no autenticación):**
+
+- Cualquier cliente que no sea un navegador puede falsificar `Origin`/`Referer` con un `curl`. El objetivo es evitar abuso casual y bucles de clics, no impedir el acceso decidido.
+- La Cache API es por centro de datos: el throttle no es global, y las entradas pueden desalojarse antes de los 30 s (worst case: algún refresco extra).
+- El dedupe de runs activos sigue siendo la defensa principal contra ciclos duplicados; estas dos se suman a él, no lo sustituyen.
+
+Para cerrar el endpoint de verdad haría falta autenticación real (p.ej. un token de un proxy propio que firme la app), que hoy no existe por diseño: no hay secretos en el navegador.
+
 ## Deploy opción A — desde el Dashboard (sin tools)
+
+> Preferido: **despliegue por CI** (`.github/workflows/worker-deploy.yml` en la raíz del repo). Copiar/pegar en el dashboard es solo el plan B cuando faltan los secrets del workflow, y es la vía por la que repo y producción se desincronizan.
 
 1. Entra al dashboard de Cloudflare → **Workers & Pages**.
 2. **Create** → **Worker** (Hello World).

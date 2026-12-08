@@ -3,7 +3,8 @@
  * Sin KV/cron; revisa /debug/sources para el estado de las fuentes externas.
  * /rates.json es un proxy de lectura del snapshot publicado en la rama `data`
  * (api.github.com y, si falla, raw); /refresh es el único endpoint con secreto
- * (GH_TOKEN) y nunca lo devuelve.
+ * (GH_TOKEN) y nunca lo devuelve. /refresh exige además un Origin permitido y
+ * aplica un throttle de 30 s por IP con la Cache API.
  */
 
 /**
@@ -133,6 +134,64 @@ const RATES_TIMEOUT_MS = 10000;
 
 /** Estados de run de GitHub en los que un dispatch nuevo solo encolaría un ciclo duplicado. */
 const GH_ACTIVE_RUN_STATUSES = new Set(['queued', 'in_progress', 'requested', 'waiting', 'pending']);
+
+/**
+ * Orígenes con permiso para `POST /refresh`: la app publicada en Pages y el
+ * desarrollo local (`webapp/` servido en el 8080).
+ */
+const REFRESH_ALLOWED_ORIGINS = new Set([
+  'https://afvelis.github.io',
+  'http://localhost:8080',
+  'http://127.0.0.1:8080',
+]);
+/** Ventana del throttle por IP de `/refresh`. */
+const REFRESH_THROTTLE_SECONDS = 30;
+/** Prefijo de la clave de throttle (`rl:refresh:<IP>`); la Cache API exige una URL. */
+const REFRESH_THROTTLE_KEY = 'https://consutasas-rates.internal/rl/refresh/';
+
+/**
+ * ¿El POST lo lanza la app? Se compara el origen exacto (esquema+host+puerto) de
+ * `Origin` o, en su defecto, de `Referer` (que trae path y hay que reducir).
+ * Sin header → no se puede atribuir a la app → false.
+ */
+function refreshOriginAllowed(request) {
+  const declared = request.headers.get('Origin') || request.headers.get('Referer');
+  if (!declared) return false;
+  let origin;
+  try {
+    origin = new URL(declared).origin;
+  } catch (err) {
+    return false; // p.ej. `Origin: null` (iframe sandbox) o un valor no parseable
+  }
+  return REFRESH_ALLOWED_ORIGINS.has(origin);
+}
+
+/**
+ * Throttle por IP con la Cache API (sin KV, sin coste de writes de KV): si la IP
+ * ya pidió un refresco dentro de la ventana, no se vuelve a consultar GitHub.
+ * Es fail-open: si la Cache API no existe (tests en Node) o si `match`/`put`
+ * rechazan en runtime (quota, error del edge, clave inválida), la petición sigue
+ * al dispatch normal. Quedarse sin throttle es preferible a que `/refresh`
+ * devuelva un 500 por un detalle del runtime.
+ * `CF-Connecting-IP` ausente (tests, proxies) cuenta como 'unknown'.
+ * @returns {Promise<boolean>} true si la petición se descarta por throttle
+ */
+async function refreshThrottled(request) {
+  try {
+    const cache = globalThis.caches && globalThis.caches.default;
+    if (!cache) return false;
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    const key = REFRESH_THROTTLE_KEY + ip;
+    const seen = await cache.match(key);
+    if (seen) return true;
+    await cache.put(key, new Response('1', {
+      headers: { 'Cache-Control': `max-age=${REFRESH_THROTTLE_SECONDS}` },
+    }));
+    return false;
+  } catch (err) {
+    return false; // fail-open: sin throttle antes que romper `/refresh`
+  }
+}
 
 /**
  * Las 2 pruebas fijas de /debug/gh: repo público (200 esperado) y dispatch sin token
@@ -442,12 +501,21 @@ export default {
     }
 
     if (request.method === 'POST' && (pathname === '/refresh' || pathname === '/refresh/')) {
+      // Allowlist de origen ANTES de tocar GitHub: `/refresh` es el único endpoint
+      // que gasta el secret, así que se filtra a quien no es la app.
+      if (!refreshOriginAllowed(request)) {
+        return jsonResponse({ ok: false, error: 'forbidden_origin' }, { status: 403 });
+      }
       const token = env && env.GH_TOKEN;
       if (!token) {
         return jsonResponse(
           { ok: false, error: 'missing_secret', message: 'Falta el secret GH_TOKEN en el Worker.' },
           { status: 500 }
         );
+      }
+      // Throttle por IP: clics repetidos o bucles no encadenan consultas a GitHub.
+      if (await refreshThrottled(request)) {
+        return jsonResponse({ ok: true, skipped: 'throttled' }, { status: 200 });
       }
       // Dedupe: un run ya en curso publica el ciclo que el usuario espera; un
       // dispatch aquí solo encolaría un segundo run (y otro ciclo de fuentes).

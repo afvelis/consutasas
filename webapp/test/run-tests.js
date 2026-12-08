@@ -204,6 +204,19 @@ const CT = sandbox.CT;
     check('tasas: diagnóstico', mk('ta-diagnostico').length > 50);
     const fr = CT.freshness(realRates.generatedAt);
     check('frescura calculada por generatedAt (min≈' + (fr.min == null ? 'null' : Math.round(fr.min)) + ')', fr.min != null || fr.label === 'Sin datos');
+    // Umbrales del badge (uso on-demand): <20 Reciente · 20–59 Aceptable · >=60 Desactualizado.
+    const haceMin = m => new Date(Date.now() - m * 60000).toISOString();
+    const bandas = [[0, 'Reciente', 'badge-ok'], [19, 'Reciente', 'badge-ok'],
+      [20, 'Aceptable', 'badge-warn'], [59, 'Aceptable', 'badge-warn'],
+      [60, 'Desactualizado', 'badge-bad'], [180, 'Desactualizado', 'badge-bad']];
+    bandas.forEach(function (b) {
+      const f = CT.freshness(haceMin(b[0]));
+      check('frescura ' + b[0] + ' min → ' + b[1] + ' (' + b[2] + ')',
+        f.label === b[1] && f.cls === b[2], 'got=' + f.label + '/' + f.cls);
+    });
+    check('frescura: el tooltip del badge explica el criterio',
+      /Reciente < 20 min/.test(String(CT.freshnessTitle)) && /Desactualizado >= 60 min/.test(String(CT.freshnessTitle)),
+      CT.freshnessTitle);
   } catch (e) {
     failures++;
     console.error('  ✗ renderTasas lanzó: ' + e.message);
