@@ -1378,17 +1378,27 @@
 
   // Tasa lateral por modo para los botones del panel (3f): la MISMA matriz
   // Máximo/Mejor/Promedio/Mínimo de la pestaña Tasas evaluada a 40 US$ eq
-  // (compra origen / venta destino). Cae a la media FX cuando no hay tasa
-  // (nunca inventa); null → el botón muestra solo el nombre.
+  // (compra origen / venta destino). Solo se pinta una tasa del LIBRO: cuando el
+  // modo no tiene tasa para ese lado (libro sin anuncio ejecutable o libro
+  // vacío → el motor devuelve la media FX con source 'media(...)'), el chip
+  // muestra '—' y no se disfraza la media de precio de anuncio.
   function escLateralRates(pair, origin, dest) {
     if (!pair || !globalThis.CTEngine || !S.fx || !S.ledger) return null;
     const scn = globalThis.CTEngine.rateScenarios(
       S.ledger.settings, scenarioFx(origin, dest), [origin, dest], 'AB', 40, 'compra');
+    const chipRate = function (s, side) {
+      if (!s) return null;
+      const rate = side === 'origin' ? s.originRate : s.destRate;
+      const src = s[side + 'Source'];
+      if (typeof rate !== 'number' || !Number.isFinite(rate)) return null;
+      if (src && String(src).indexOf('media(') === 0) return null; // media FX ≠ precio del libro
+      return rate;
+    };
     const out = {};
     scModesFor(pair).forEach(function (m) {
       const s = scn && scn[m.id];
-      const ro = (s && s.originRate != null) ? s.originRate : (S.fx.unitsPerUsdCompra && S.fx.unitsPerUsdCompra[origin]);
-      const rd = (s && s.destRate != null) ? s.destRate : (S.fx.unitsPerUsdVenta && S.fx.unitsPerUsdVenta[dest]);
+      const ro = chipRate(s, 'origin');
+      const rd = chipRate(s, 'dest');
       out[m.id] = {
         origin: (typeof ro === 'number' && Number.isFinite(ro)) ? fmt(ro, Math.abs(ro) >= 1000 ? 2 : 4) : null,
         dest: (typeof rd === 'number' && Number.isFinite(rd)) ? fmt(rd, Math.abs(rd) >= 1000 ? 2 : 4) : null
@@ -1416,14 +1426,17 @@
         const on = !manualActive && m.id === active;
         const lr = (rates && rates[m.id]) ? rates[m.id][side] : null;
         // 3f: la tasa lateral (compra origen / venta destino) va DENTRO del
-        // botón (compacto) y completa en el aria-label.
-        const aria = lr
-          ? (m.label + ' — ' + (side === 'origin' ? 'compra ' + c.currencyIn + ' ' + lr + ' ' + c.currencyIn + '/US$' : 'venta ' + c.currencyOut + ' ' + lr + ' ' + c.currencyOut + '/US$'))
-          : null;
+        // botón (compacto) y completa en el aria-label. Sin tasa del libro para
+        // ese lado el chip muestra '—' (nunca la media FX disfrazada de anuncio).
+        const chip = lr || '—';
+        const sideLabel = !c ? null : (side === 'origin'
+          ? 'compra ' + c.currencyIn + (lr ? ' ' + lr + ' ' + c.currencyIn + '/US$' : ' sin tasa del libro')
+          : 'venta ' + c.currencyOut + (lr ? ' ' + lr + ' ' + c.currencyOut + '/US$' : ' sin tasa del libro'));
+        const aria = sideLabel ? m.label + ' — ' + sideLabel : null;
         return '<button type="button" class="btn btn-small btn-sc' + (on ? ' mode-active' : '') +
           '" data-sc-side="' + side + '" data-sc-mode="' + m.id + '" aria-pressed="' + (on ? 'true' : 'false') + '"' +
           (aria ? ' aria-label="' + esc(aria) + '"' : '') + '>' +
-          esc(m.label) + (lr ? ' <span class="sc-rate">' + esc(lr) + '</span>' : '') + '</button>';
+          esc(m.label) + ' <span class="sc-rate">' + esc(chip) + '</span></button>';
       }).join(' ');
       cont.querySelectorAll('[data-sc-side]').forEach(function (b) {
         b.addEventListener('click', function () {
@@ -1471,9 +1484,6 @@
     // Etiqueta de fuente de la tasa (bug 3d + 3e): el Promedio puede venir de la
     // media de los anuncios o del fallback a media FX; con tasa manual, manda la
     // que ingresó el usuario.
-    const compraAds = adsArrOf(c.currencyIn, 'compra');
-    const ventaAds = adsArrOf(c.currencyOut, 'venta');
-    const destScn = q.rateInfo && q.rateInfo.destScenarios && q.rateInfo.destScenarios[S.scDestMode];
     const usdtNeto = q.grossUsd * (1 - q.commission);
     const rateSourceLabel = function (src) {
       if (!src) return '';
@@ -1505,32 +1515,28 @@
       return '<div class="kv"><span class="k">' + esc(row[0]) + '</span><span class="v' +
         (row[0] === 'Monto final' ? ' big' : ' num') + '">' + row[1] + '</span></div>';
     }).join('') + '</div>';
-    // Avisos del panel (3g): el motor ya no emite warnings por modo (el Máximo
-    // no es el tercer anuncio por plataforma), así que la lista llega vacía y
-    // aquí solo se agregan los avisos de fallback a media FX del snapshot.
+    // Avisos del panel (3g + H5): el motor ya no emite warnings por modo (el
+    // Máximo no es el tercer anuncio por plataforma), así que la lista llega
+    // vacía y aquí solo se avisa del fallback a media FX del snapshot. El aviso
+    // se construye leyendo la fuente REAL de cada lado
+    // (rateInfo.originSource/destSource = 'media(<MON>/<compra|venta>)'): se
+    // nombra la moneda y el lado que de verdad cayeron a la media, uno por lado
+    // (nunca se culpa a la moneda origen por defecto). Con tasa manual la fuente
+    // es 'manual' y ese lado no lleva aviso: la manual manda.
     const avisos = (q.rateInfo && Array.isArray(q.rateInfo.warnings)) ? q.rateInfo.warnings.slice() : [];
-    // “No cubre el monto” SOLO cuando la tasa usada viene del fallback a media FX
-    // (bug 3d): el Promedio usa adUsed=null por diseño (no es un anuncio único);
-    // si su source es ad_average_*, hay anuncios promediados y no hay aviso.
-    const origenMedia = !q.rateInfo.originSource || q.rateInfo.originSource.indexOf('media(') === 0;
-    const destMedia = !destScn || !destScn.destSource || destScn.destSource.indexOf('media(') === 0;
-    // P2: la manual manda — si la tasa del lado viene del input manual, los
-    // avisos de “sin libro / promedio del snapshot” no aplican a ese lado.
-    const originManualWin = q.rateInfo.originManualRate != null;
-    const destManualWin = q.rateInfo.destManualRate != null;
-    if (!originManualWin && !compraAds) {
-      avisos.push('Sin libro de anuncios para compra de ' + c.currencyIn + ': el escenario calcula con el promedio del snapshot (no se inventan datos).');
-    } else if (!originManualWin && !q.rateInfo.adUsed && origenMedia) {
-      avisos.push('El libro de anuncios de ' + c.currencyIn + ' no cubre el monto: se usa el promedio del snapshot.');
-    }
-    if (!destManualWin && !ventaAds) {
-      avisos.push('Sin libro de anuncios para venta de ' + c.currencyOut + ': el escenario calcula con el promedio del snapshot (no se inventan datos).');
-    } else if (!destManualWin && destScn && destScn.destAd == null && destMedia) {
-      // P2: el libro existe pero ninguna ad cubre el monto → el motor cae a la
-      // media del snapshot; se avisa en lugar de mostrar la tasa sin contexto.
-      // Con Promedio de anuncios (destAd null + source ad_average_*) NO hay aviso.
-      avisos.push('El libro de venta de ' + c.currencyOut + ' no cubre el monto: se usa el promedio del snapshot.');
-    }
+    const avisoMedia = function (src) {
+      if (!src || String(src).indexOf('media(') !== 0) return null;
+      const parts = /^media\(([^/]+)\/(compra|venta)\)$/.exec(src);
+      if (!parts) return null;
+      const cur = parts[1], side = parts[2];
+      const rate = side === 'compra' ? q.rateInfo.originRate : q.rateInfo.destRate;
+      return 'Sin anuncio ejecutable para ' + side + ' de ' + cur +
+        ' (el libro no cubre el monto): se usa la media del snapshot ' + fmt(rate, 4) + '.';
+    };
+    [q.rateInfo.originSource, q.rateInfo.destSource].forEach(function (src) {
+      const a = avisoMedia(src);
+      if (a) avisos.push(a);
+    });
     if (avisos.length) html += avisos.map(function (a) { return '<p class="warnline">⚠ ' + esc(a) + '</p>'; }).join('');
     out.innerHTML = html;
   }

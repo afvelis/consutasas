@@ -263,3 +263,19 @@
     repintado de la pestaña no pisa el DOM que se está editando.
   · Gate: `webapp/test/run-all.js` → 11 suites · 946 ✓ · 0 ✗ (antes 11 suites ·
     927 ✓; ui-tests pasa de 224 a 243 checks).
+- [2026-12-08] BLOQUE B3 — panel de escenarios: tasa por lado, fallback honesto y
+  chips sin inventar (T4/T5/T6).
+  · T4: `rateScenarios` materializa best/max/min/average POR LADO — ya no exige
+    el AND de los dos: si un lado no tiene tasa, el otro conserva la suya y sólo
+    el lado sin tasa queda sin `originRate`/`destRate` (antes se descartaba el
+    lado válido y el escenario entero caía a la media FX).
+  · T5: el fallback a media FX reemplaza SÓLO el lado que no cubre el monto; el
+    lado que sí tiene libro se respeta tal cual (antes la media sobrescribía los
+    dos lados y se perdía el precio real de compra/venta).
+  · T6: el aviso nombra el lado y la moneda reales que caen a la media, y el chip
+    muestra '--' cuando el modo no tiene tasa del libro, en vez de disfrazar la
+    media como «Mejor».
+  · Medido en VES/COP: la compra toma 3.498 del libro en lugar de la media
+    3.568,6246 → entrega 28.141,80 (+556,94 Bs a favor).
+  · Gate: `webapp/test/run-all.js` → 11 suites · 965 ✓ · 0 ✗ (antes 11 suites ·
+    946 ✓; engine-tests 341 y ui-tests 247 checks).

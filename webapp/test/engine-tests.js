@@ -821,6 +821,91 @@ check('caseQuoteScenario max: rateInfo.warnings = [] aunque ninguna plataforma t
 check('caseQuoteScenario max PEN→COP (compra): originRate = mayor price de todos = 3.65',
   Math.abs(qMaxWarn.rateInfo.originRate - 3.65) < 1e-9);
 
+console.log('\n[14f] T4/T5 — escenarios POR LADO (H3/H4): un lado con anuncio ejecutable y el otro sin ninguno');
+/* Fixture asimétrico VES/COP (reproduce la captura de H3/H4): COP compra con
+ * libro (15 anuncios a 3.498 ejecutables a 40 US$ eq + 5 a 3.520 que no lo son)
+ * y VES venta con 20 anuncios cuyo min (550.200 Bs) no cubre los ~42.800 Bs de
+ * 40 US$ eq → adRateAt best del destino = null. Medias FX del snapshot: compra
+ * COP 3.568,6246 y venta VES 1.070. */
+var fxAsim = engine.buildFx({
+  fixture: true,
+  pairs: { COP: { compra: 3568.6246, venta: 3620 }, VES: { compra: 43000, venta: 1070 } },
+  eurRef: { fixture: true, source: 'frankfurter', usdToEur: 0.9 }
+});
+var adsCopAsim = [], adsVesAsim = [];
+for (var ai = 0; ai < 20; ai++) {
+  adsCopAsim.push(ai < 15
+    ? { price: 3498, min: 5, max: 9000000, available: 5000, platform: 'binance' }
+    : { price: 3520, min: 900000, max: 9000000, available: 5000, platform: 'bybit' }); // min 900.000 > 40×3.520 → no ejecutable
+  adsVesAsim.push({ price: 1070 + ai, min: 550200, max: 900000000, available: 100000, platform: ai % 2 ? 'binance' : 'bybit' });
+}
+fxAsim.pairs = { COP: { ads: adsCopAsim }, VES: { ads: adsVesAsim } };
+var scAsim = engine.rateScenarios(S, fxAsim, ['VES', 'COP'], 'BA', 10, 'compra');
+check('T4: best materializa el lado CON anuncio ejecutable (3.498) aunque el otro no tenga',
+  scAsim.best.originRate === 3498, JSON.stringify(scAsim.best));
+check('T4: best deja SIN tasa el lado sin anuncio ejecutable (destRate undefined, no se inventa)',
+  scAsim.best.destRate === undefined, JSON.stringify(scAsim.best));
+check('T4: best propaga originSource por lado y nada en el lado ausente',
+  scAsim.best.originSource === 'ad_best_compra' && scAsim.best.destSource === undefined,
+  JSON.stringify(scAsim.best));
+check('T4: max por lado — el origen conserva el mayor del libro (3.520) y el destino el suyo (1.089)',
+  scAsim.max.originRate === 3520 && scAsim.max.destRate === 1089, JSON.stringify(scAsim.max));
+check('T4: min por lado — origen 3.498 y destino 1.070',
+  scAsim.min.originRate === 3498 && scAsim.min.destRate === 1070, JSON.stringify(scAsim.min));
+check('T4: average por lado — origen 3.503,5 (media de 20) y destino 1.079,5',
+  Math.abs(scAsim.average.originRate - 3503.5) < 1e-9 && Math.abs(scAsim.average.destRate - 1079.5) < 1e-9 &&
+  scAsim.average.originSource === 'ad_average_compra' && scAsim.average.destSource === 'ad_average_venta');
+
+var qAsimBest = engine.caseQuoteScenario(S, fxAsim, {
+  pair: ['VES', 'COP'], direction: 'BA', deposit: 100000,
+  originMode: 'best', destMode: 'best', commissionPct: 0.08, terceroOn: false
+});
+check('T5: best/best → la compra usa la tasa del LIBRO (3.498), no la media FX (3.568,6246)',
+  qAsimBest.rateInfo.originRate === 3498 && qAsimBest.rateInfo.originSource === 'ad_best_compra',
+  String(qAsimBest.rateInfo.originRate) + ' · ' + qAsimBest.rateInfo.originSource);
+check('T5: best/best → solo el lado caído usa la media: destSource media(VES/venta) y destRate 1.070',
+  qAsimBest.rateInfo.destSource === 'media(VES/venta)' && qAsimBest.rateInfo.destRate === 1070,
+  String(qAsimBest.rateInfo.destRate) + ' · ' + qAsimBest.rateInfo.destSource);
+check('T5: applyRates usa la tasa buena del libro en el lado que sí existe (originSystemRate 3.498)',
+  qAsimBest.rateInfo.originSystemRate === 3498, String(qAsimBest.rateInfo.originSystemRate));
+check('T5: entrega VES 28.141,80 (compra 3.498 × venta 1.070, 8 %)',
+  qAsimBest.delivered === 28141.8, String(qAsimBest.delivered));
+var qAsimMax = engine.caseQuoteScenario(S, fxAsim, {
+  pair: ['VES', 'COP'], direction: 'BA', deposit: 100000,
+  originMode: 'max', destMode: 'best', commissionPct: 0.08, terceroOn: false
+});
+check('T5: originMode=max + destMode=best → NO se pierde el Máximo del origen (3.520)',
+  qAsimMax.rateInfo.originRate === 3520 && qAsimMax.rateInfo.originSource === 'ad_max_compra',
+  String(qAsimMax.rateInfo.originRate) + ' · ' + qAsimMax.rateInfo.originSource);
+check('T5: max/best → el fallback a media es solo del destino (destSource media(VES/venta), destRate 1.070)',
+  qAsimMax.rateInfo.destSource === 'media(VES/venta)' && qAsimMax.rateInfo.destRate === 1070);
+check('T5: max/best entrega VES 27.965,91 (3.520 × 1.070, 8 %)',
+  qAsimMax.delivered === 27965.91, String(qAsimMax.delivered));
+
+// Espejo: el lado VÁLIDO es el destino (venta COP) y el que cae a la media es el origen.
+var fxAsimEspejo = engine.buildFx({
+  fixture: true,
+  pairs: { VES: { compra: 43000, venta: 1070 }, COP: { compra: 3568.6246, venta: 3620 } },
+  eurRef: { fixture: true, source: 'frankfurter', usdToEur: 0.9 }
+});
+fxAsimEspejo.pairs = {
+  VES: { ads: [{ price: 43000, min: 5000000, max: 900000000, available: 100000 }] }, // 40×43.000 < min 5.000.000 → no ejecutable
+  COP: { ads: [
+    { price: 3620, min: 5, max: 9000000, available: 5000 },
+    { price: 3590, min: 5, max: 9000000, available: 5000 }
+  ] }
+};
+var qAsimEspejo = engine.caseQuoteScenario(S, fxAsimEspejo, {
+  pair: ['VES', 'COP'], direction: 'AB', deposit: 100000,
+  originMode: 'best', destMode: 'best', commissionPct: 0.08, terceroOn: false
+});
+check('T5 espejo: origen sin anuncio → media(VES/compra) y el destino conserva el libro (best venta 3.590)',
+  qAsimEspejo.rateInfo.originSource === 'media(VES/compra)' && qAsimEspejo.rateInfo.originRate === 43000 &&
+  qAsimEspejo.rateInfo.destSource === 'ad_best_venta' && qAsimEspejo.rateInfo.destRate === 3590,
+  JSON.stringify([qAsimEspejo.rateInfo.originSource, qAsimEspejo.rateInfo.destSource]));
+check('T5 espejo: entrega COP 7.680,93 con la venta del libro (3.590), no la media',
+  qAsimEspejo.delivered === 7680.93, String(qAsimEspejo.delivered));
+
 console.log('\n[15] caseQuoteScenario — tasas manuales (3e): factor de seguridad por lado');
 // Manual origen 3.60 vs sistema (Máximo) 3.75 → factor = (3.75 − 3.60)/3.75 × 100 = 4 % (descuento)
 var qMan = engine.caseQuoteScenario(S, fxCopAds, {

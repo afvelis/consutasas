@@ -547,9 +547,13 @@
    * filtro ni avisos); best se mantiene ejecutable a 40 USD eq con criterio
    * conservador (compra = mayor ejecutable, venta = menor ejecutable) y queda
    * SIEMPRE entre Mínimo y Máximo en ambos lados.
-   * `average` además propaga originSource/destSource ('ad_average_<side>' o
-   * 'media(<fiat>/<side>)') y originAdsCount/destAdsCount; su originAd/destAd
-   * es null (el promedio no es un anuncio único).
+   * Cada modo se materializa POR LADO: si un lado no tiene tasa, el otro
+   * conserva la suya (el lado sin tasa queda sin originRate/destRate y quien
+   * cotiza decide el fallback de ESE lado).
+   * Los cuatro modos propagan originSource/destSource ('ad_<mode>_<side>' o
+   * 'media(<fiat>/<side>)'); `average` además propaga originAdsCount/
+   * destAdsCount y su originAd/destAd es null (el promedio no es un anuncio
+   * único).
    * `pair` = ['A','B'], `direction` = 'AB' | 'BA'.
    * `rateMode` indica qué side usar (compra/venta).
    * El 2% VES ya no existe (3e): sin safety por modo en ningún lado.
@@ -600,42 +604,56 @@
     // best (evaluado a 40 USD equivalentes: ver BEST_REF_USD en adRateAt)
     var aBestO = adRateAt(fx, curA, originSide, amount, 'best', adsA);
     var aBestD = adRateAt(fx, curB, destSide, amount, 'best', adsB);
-    if (aBestO && aBestD) {
+    if (aBestO) {
       scenarios.best.originRate = aBestO.rate;
-      scenarios.best.destRate = aBestD.rate;
       scenarios.best.originAd = aBestO;
-      scenarios.best.destAd = aBestD;
+      scenarios.best.originSource = aBestO.source;
     }
-    // average (media de anuncios ejecutables con el monto real)
+    if (aBestD) {
+      scenarios.best.destRate = aBestD.rate;
+      scenarios.best.destAd = aBestD;
+      scenarios.best.destSource = aBestD.source;
+    }
+    // average (media de TODOS los anuncios del lado)
     var aAvgO = adRateAt(fx, curA, originSide, amount, 'average', adsA);
     var aAvgD = adRateAt(fx, curB, destSide, amount, 'average', adsB);
-    if (aAvgO && aAvgD) {
+    if (aAvgO) {
       scenarios.average.originRate = aAvgO.rate;
-      scenarios.average.destRate = aAvgD.rate;
       scenarios.average.originAd = aAvgO.ad; // null: el promedio no es un anuncio único
-      scenarios.average.destAd = aAvgD.ad;
       scenarios.average.originSource = aAvgO.source;
-      scenarios.average.destSource = aAvgD.source;
       scenarios.average.originAdsCount = aAvgO.adsCount;
+    }
+    if (aAvgD) {
+      scenarios.average.destRate = aAvgD.rate;
+      scenarios.average.destAd = aAvgD.ad; // null: el promedio no es un anuncio único
+      scenarios.average.destSource = aAvgD.source;
       scenarios.average.destAdsCount = aAvgD.adsCount;
     }
-    // min (menor price ejecutable con el monto real)
+    // min (menor price de todos los anuncios del lado, sin filtro — 3g)
     var aMinO = adRateAt(fx, curA, originSide, amount, 'min', adsA);
     var aMinD = adRateAt(fx, curB, destSide, amount, 'min', adsB);
-    if (aMinO && aMinD) {
+    if (aMinO) {
       scenarios.min.originRate = aMinO.rate;
-      scenarios.min.destRate = aMinD.rate;
       scenarios.min.originAd = aMinO;
+      scenarios.min.originSource = aMinO.source;
+    }
+    if (aMinD) {
+      scenarios.min.destRate = aMinD.rate;
       scenarios.min.destAd = aMinD;
+      scenarios.min.destSource = aMinD.source;
     }
     // max (mayor price de todos los anuncios del lado, sin filtro — 3g)
     var aMaxO = adRateAt(fx, curA, originSide, amount, 'max', adsA);
     var aMaxD = adRateAt(fx, curB, destSide, amount, 'max', adsB);
-    if (aMaxO && aMaxD) {
+    if (aMaxO) {
       scenarios.max.originRate = aMaxO.rate;
-      scenarios.max.destRate = aMaxD.rate;
       scenarios.max.originAd = aMaxO;
+      scenarios.max.originSource = aMaxO.source;
+    }
+    if (aMaxD) {
+      scenarios.max.destRate = aMaxD.rate;
       scenarios.max.destAd = aMaxD;
+      scenarios.max.destSource = aMaxD.source;
     }
     return scenarios;
   }
@@ -738,19 +756,24 @@
     var sOrig = scenarios[om] || scenarios['best'] || {};
     var sDest = scenarios[dm] || scenarios['best'] || {};
 
-    // Si el escenario elegido no tiene rates (ads filtrados), usar media FX como base.
-    if (!sOrig.originRate || !sDest.destRate) {
+    // Fallback a la media FX POR LADO: solo el lado sin tasa cae a la media del
+    // snapshot; el lado con anuncio ejecutable conserva la tasa del libro (antes
+    // se sobrescribían los dos y se perdía, p. ej., el Máximo del origen). La
+    // fuente explícita por lado la usan la etiqueta y el aviso del panel para
+    // señalar la moneda y el lado que realmente cayeron a la media.
+    if (!sOrig.originRate) {
       sOrig.originRate = rateOriginMedia;
       sOrig.originAd = null;
+      sOrig.originSource = 'media(' + origin + '/compra)';
+    }
+    if (!sDest.destRate) {
       sDest.destRate = rateDestMedia;
       sDest.destAd = null;
-      // Fuente explícita del fallback (la UI etiqueta “media FX (sin anuncios)”).
-      sOrig.originSource = 'media(' + origin + '/compra)';
       sDest.destSource = 'media(' + dest + '/venta)';
-      // Guardar media para el escenario elegido
-      scenarios[om] = sOrig;
-      scenarios[dm] = sDest;
     }
+    // Guardar el escenario elegido (materializa el modo si no existía)
+    scenarios[om] = sOrig;
+    scenarios[dm] = sDest;
     applyRates(sOrig, sDest);
 
     var commPct = (commissionPct != null && (typeof commissionPct === 'number') && commissionPct >= 0) ? commissionPct : commissionFor(settings, origin);

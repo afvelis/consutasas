@@ -97,9 +97,9 @@ el neto para el usuario pasa de `0,65·P` a `0,675·P`.
 | T1 | Diezmo cascada en pares fiat | H1 | PROPUESTA | **sí** (A1) |
 | T2 | Diezmo cascada en Zelle USD/USD | H1 | PROPUESTA | **sí** (A2) |
 | T3 | Tasa efectiva a 8 decimales (quitar `round2`) | H2 | PROPUESTA | **sí** (A3) |
-| T4 | `best` calculado por lado, no por AND de ambos | H3 | PROPUESTA | no |
-| T5 | Fallback a media FX por lado, sin sobrescribir el lado válido | H4 | PROPUESTA | no |
-| T6 | Aviso correcto (nombrar el lado que no cubre) y chip «Mejor» sin media disfrazada | H5 | PROPUESTA | no |
+| T4 | `best` calculado por lado, no por AND de ambos (B3) | H3 | HECHO | **sí** |
+| T5 | Fallback a media FX por lado, sin sobrescribir el lado válido (B3) | H4 | HECHO | **sí** |
+| T6 | Aviso correcto (nombrar el lado que no cubre) y chip «Mejor» sin media disfrazada (B3) | H5 | HECHO | **sí** |
 | T7 | Conectar o eliminar la casilla «Tercero» | H6 | PROPUESTA | no |
 | T8 | La reversa no debe repetir base/diezmo/tercero (anular el pasivo, no duplicarlo) | H7 | PROPUESTA | no |
 | T9 | Validación pantalla-pantalla 5/5 (Balance / Histórico) | — | PENDIENTE | — |
@@ -123,7 +123,7 @@ el neto para el usuario pasa de `0,65·P` a `0,675·P`.
 
 ## 7. Pendientes de decisión
 
-1. **T4/T5/T6** (panel de escenarios): ¿entran en el próximo bloque o quedan fuera?
+1. ~~T4/T5/T6~~ — implementados en B3 (commit pendiente de este cierre): el panel ya usa el precio del libro por lado, cae a la media solo en el lado que no cubre, y el aviso nombra el lado real.
 2. **T7**: ¿la casilla «Tercero» debe desactivar el 25 % de verdad, o se elimina de la UI?
 3. **T8**: tras una reversa, ¿la carga fiscal debe volver a cero (anular el pasivo) o mantenerse?
 4. **T9**: la validación 5/5 sigue pendiente y es la que confirma H7.
@@ -135,6 +135,7 @@ el neto para el usuario pasa de `0,65·P` a `0,675·P`.
 
 - `2026-12-08` · Brief creado en fase de diagnóstico. HEAD `d042f7f`, rama `feat/ledger-casos`, árbol limpio previo. **0 cambios en código.** Hallazgos H1-H7 medidos con el motor real y el snapshot `2026-12-08T12:04:45Z`.
 - `2026-12-08` · Añadido H8 (modal acoplado: editar la entrega reescribe el depósito) y T11/T12 (entrega discrecional). Pendientes §7 ampliados a 7 decisiones. **0 cambios en código.**
+- 2026-12-08 · Bloque B3 (T4/T5/T6): best/max/min/average por lado, fallback a media FX por lado, chips '—' sin tasa inventada y aviso que nombra el lado que cae. Medido VES/COP: compra 3.498 del libro en vez de la media 3.568,6246 → entrega 28.141,80 (+556,94 Bs). Gate 11 suites · 965 ✓.
 
 ---
 

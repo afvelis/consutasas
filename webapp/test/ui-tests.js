@@ -412,16 +412,17 @@ try {
     escOriginHtml.match(/aria-pressed=/g).length === 4 && escDestHtml.match(/aria-pressed=/g).length === 4 &&
     escOriginHtml.match(/aria-pressed="true"/g).length === 1 && escDestHtml.match(/aria-pressed="true"/g).length === 1 &&
     /aria-pressed="false"/.test(escOriginHtml) && /aria-pressed="false"/.test(escDestHtml));
-  /* 3f: tasa lateral DENTRO de cada botón (compacto) + aria-label con la tasa.
-   * Sin ads (FIXTURE): cae a la media FX del snapshot (compra origen 3,50
-   * PEN/US$; venta destino 1.100,00 VES/US$), igual que el desglose usa. */
-  check('3f: cada botón de modo muestra su tasa lateral dentro del botón (compra origen 3,50 / venta destino 1.100,00 con media FX)',
-    (escOriginHtml.match(/<span class="sc-rate">3,50<\/span>/g) || []).length === 4 &&
-    (escDestHtml.match(/<span class="sc-rate">1\.100,00<\/span>/g) || []).length === 4 &&
+  /* 3f + H5: tasa lateral DENTRO de cada botón (compacto) + aria-label. Sin
+   * ads (FIXTURE) no hay precio del LIBRO en ningún modo: el chip muestra '—'
+   * (la media FX del snapshot no se disfraza de precio de anuncio). */
+  check('3f: sin anuncios, el chip de los 8 botones muestra — (no la media FX disfrazada de precio del libro)',
+    (escOriginHtml.match(/<span class="sc-rate">—<\/span>/g) || []).length === 4 &&
+    (escDestHtml.match(/<span class="sc-rate">—<\/span>/g) || []).length === 4 &&
+    escOriginHtml.indexOf('3,50') < 0 && escDestHtml.indexOf('1.100,00') < 0 &&
     escOriginHtml.indexOf('btn-sc') >= 0, escOriginHtml.slice(0, 600));
-  check('3f: aria-label de los 8 botones incluye la tasa lateral y el lado (compra PEN / venta VES)',
-    (escOriginHtml.match(/aria-label="[^\"]*compra PEN 3,50 PEN\/US\$"/g) || []).length === 4 &&
-    (escDestHtml.match(/aria-label="[^\"]*venta VES 1\.100,00 VES\/US\$"/g) || []).length === 4 &&
+  check('3f: aria-label de los 8 botones nombra el lado y avisa que no hay tasa del libro (compra PEN / venta VES)',
+    (escOriginHtml.match(/aria-label="[^\"]*compra PEN sin tasa del libro"/g) || []).length === 4 &&
+    (escDestHtml.match(/aria-label="[^\"]*venta VES sin tasa del libro"/g) || []).length === 4 &&
     /aria-label="Mejor — compra PEN/.test(escOriginHtml) && /aria-label="Máximo — venta VES/.test(escDestHtml),
     escDestHtml.slice(0, 600));
   const escOut1 = sandbox.document.getElementById('casos-escenario').innerHTML;
@@ -445,8 +446,11 @@ try {
     escOut1.indexOf('2% aplicado') < 0 && escOut1.indexOf('Sin 2%') < 0 && escOut1.indexOf('2%') < 0 &&
     /USDT bruto/.test(escOut1) &&
     /Moneda destino/.test(escOut1) && /7,00 %/.test(escOut1), escOut1.slice(0, 500));
-  check('3b: sin ads → aviso claro estilo warnline (nunca inventa)',
-    /warnline/.test(escOut1) && /Sin libro de anuncios/.test(escOut1));
+  check('3b: sin ads → avisos por LADO que nombran la moneda y el lado caídos a la media (nunca inventa)',
+    /warnline/.test(escOut1) &&
+    /Sin anuncio ejecutable para compra de PEN \(el libro no cubre el monto\): se usa la media del snapshot 3,50\./.test(escOut1) &&
+    /Sin anuncio ejecutable para venta de VES \(el libro no cubre el monto\): se usa la media del snapshot 1\.100,00\./.test(escOut1),
+    escOut1.slice(0, 900));
 
   // Cambio de modo recalcula: snapshot temporal con ads de precio. Criterio
   // conservador de Mejor (3g): compra = MAYOR ejecutable a 40 US$ eq, venta =
@@ -480,7 +484,8 @@ try {
     escBestAds.indexOf('26.784,00') >= 0 && /3,75/.test(escBestAds) && /1\.080,00/.test(escBestAds) &&
     escBestAds.indexOf('3,80') < 0 && escBestAds.indexOf('1.070,00') < 0 &&
     escBestAds.indexOf('2%') < 0, escBestAds.slice(0, 500));
-  check('3b: con ads no hay aviso de “Sin libro de anuncios”', !/Sin libro de anuncios/.test(escBestAds));
+  check('3b: con ads no hay aviso de media FX (los dos lados tienen anuncio ejecutable)',
+    !/Sin anuncio ejecutable/.test(escBestAds));
   /* Máximo 3g: el mayor price de TODOS los anuncios del lado (3,80), sin
    * agrupado por plataforma y SIN avisos (la lógica del tercer anuncio ya no
    * existe). BEST queda cerca de MAX: max 3,80 solo 0,05 por encima del best 3,75. */
@@ -552,7 +557,7 @@ try {
     /1\.083,33/.test(sandbox.document.getElementById('casos-escenario').innerHTML) &&
     (sandbox.document.getElementById('casos-escenario').innerHTML.match(/Promedio de anuncios/g) || []).length === 2 &&
     !/no cubre el monto/.test(sandbox.document.getElementById('casos-escenario').innerHTML) &&
-    !/Sin libro de anuncios/.test(sandbox.document.getElementById('casos-escenario').innerHTML),
+    !/Sin anuncio ejecutable/.test(sandbox.document.getElementById('casos-escenario').innerHTML),
     sandbox.document.getElementById('casos-escenario').innerHTML.slice(0, 600));
   CT.setEscenarioModo('origin', 'best'); // vuelve al default para el resto
   CT.setEscenarioModo('dest', 'best');
@@ -663,11 +668,51 @@ try {
   CT.renderTab('casos');
   const escCorto = sandbox.document.getElementById('casos-escenario').innerHTML;
   check('3b: libro de venta existe pero no cubre el monto → aviso y tasa media (3,70)',
-    /El libro de venta de PEN no cubre el monto/.test(escCorto) && /3,70/.test(escCorto),
-    escCorto.slice(0, 500));
+    /Sin anuncio ejecutable para venta de PEN \(el libro no cubre el monto\): se usa la media del snapshot 3,70\./.test(escCorto) &&
+    /3,70/.test(escCorto),
+    escCorto.slice(0, 900));
   CT.S.rates = ratesSinAds;
   CT.S.fx = fxSinAds;
   CT.renderTab('casos');
+
+  /* ---- H3/H4/H5 (T4/T5/T6): escenario ASIMÉTRICO — el libro de compra
+   * (origen) sí tiene anuncio ejecutable y el de venta (destino) no. El aviso
+   * debe nombrar VENTA de VES (el lado que cayó), no la moneda origen por
+   * defecto, y el chip del modo sin tasa muestra '—' (la media FX no se
+   * disfraza de precio del libro). ---- */
+  CT.selectPair('VES/PEN');
+  sandbox.document.getElementById('casos-monto').value = '100';
+  const ratesAsim = JSON.parse(JSON.stringify(ratesSinAds));
+  ratesAsim.pairs.PEN.ads = { compra: [
+    { price: 3.5, min: 1, max: 1000000, available: 1000000, platform: 'binance' },
+    { price: 3.75, min: 1, max: 1000000, available: 1000000, platform: 'binance' }
+  ] };
+  // Venta VES: el anuncio existe pero su min (9.000.000 Bs) no cubre los 40 US$
+  // equivalentes (40 × 1.100 = 44.000) → Mejor del destino = null.
+  ratesAsim.pairs.VES.ads = { venta: [{ price: 1100, min: 9000000, max: 900000000, available: 1000000, platform: 'binance' }] };
+  CT.S.rates = ratesAsim;
+  CT.S.fx = engine.buildFx(ratesAsim);
+  CT.renderTab('casos');
+  const escAsim = sandbox.document.getElementById('casos-escenario').innerHTML;
+  check('H5: un solo lado sin anuncio ejecutable → el aviso nombra venta de VES y no la compra de PEN',
+    (escAsim.match(/Sin anuncio ejecutable para/g) || []).length === 1 &&
+    /Sin anuncio ejecutable para venta de VES \(el libro no cubre el monto\): se usa la media del snapshot 1\.100,00\./.test(escAsim) &&
+    !/Sin anuncio ejecutable para compra de PEN/.test(escAsim), escAsim.slice(0, 900));
+  check('H4: la compra usada es la del LIBRO (3,75), no la media FX (3,50)',
+    /Tasa compra usada \(origen\)<\/span><span class="v num">3,75 PEN \/ US\$<\/span>/.test(escAsim) &&
+    !/Tasa compra usada \(origen\)<\/span><span class="v num">3,50 PEN \/ US\$<\/span>/.test(escAsim),
+    escAsim.slice(0, 400));
+  const escDestAsim = sandbox.document.getElementById('casos-esc-dest').innerHTML;
+  const escOriginAsim = sandbox.document.getElementById('casos-esc-origin').innerHTML;
+  check('H5: el chip del modo sin tasa (Mejor venta) muestra — y los modos con libro su tasa',
+    /data-sc-mode="best"[^>]*>Mejor <span class="sc-rate">—<\/span>/.test(escDestAsim) &&
+    (escDestAsim.match(/<span class="sc-rate">1\.100,00<\/span>/g) || []).length === 3, escDestAsim);
+  check('H5: los chips del origen (libro completo) siguen mostrando precio: Mejor/Máximo 3,75 y Promedio 3,625',
+    (escOriginAsim.match(/<span class="sc-rate">3,75<\/span>/g) || []).length === 2 &&
+    /<span class="sc-rate">3,625<\/span>/.test(escOriginAsim) &&
+    /<span class="sc-rate">3,50<\/span>/.test(escOriginAsim), escOriginAsim);
+  CT.S.rates = ratesSinAds;
+  CT.S.fx = fxSinAds;
 
   // P2: una comisión editada no sobrevive al cambio de par (dataset.touched
   // se limpia en selectPair y el default del nuevo par manda: 7 con PEN).
@@ -907,29 +952,31 @@ try {
   CT.renderTab('casos');
   sandbox.document.getElementById('casos-monto').value = '100';
 
-  /* ---- 3e P2: la manual manda — el aviso “Sin libro … promedio del snapshot”
-    no se muestra para el lado con tasa manual (ratesSinAds: sin ads en ambos
-    lados, sin manual = 2 avisos; con manual dest = 1 aviso) ---- */
+  /* ---- 3e P2: la manual manda — el aviso de media FX no se muestra para el
+    lado con tasa manual (ratesSinAds: sin ads en ambos lados, sin manual = 2
+    avisos; con manual dest = 1 aviso) ---- */
   escDmIn.value = '1070';
   CT.renderResultado(); CT.renderEscenario();
   const escAvisoManual = sandbox.document.getElementById('casos-escenario').innerHTML;
-  check('3e P2 aviso: manual venta activa → sin aviso “Sin libro …” en el lado manual (queda 1 aviso)',
-    (escAvisoManual.match(/Sin libro de anuncios para/g) || []).length === 1 &&
-    /manual \(manda la tasa ingresada\)/.test(escAvisoManual), escAvisoManual.slice(0, 700));
+  check('3e P2 aviso: manual venta activa → sin aviso de media FX en el lado manual (queda 1 aviso)',
+    (escAvisoManual.match(/Sin anuncio ejecutable para/g) || []).length === 1 &&
+    /Sin anuncio ejecutable para compra de PEN/.test(escAvisoManual) &&
+    /manual \(manda la tasa ingresada\)/.test(escAvisoManual), escAvisoManual.slice(0, 900));
   escDmIn.value = '';
   CT.renderResultado(); CT.renderEscenario();
-  check('3e P2 aviso: sin manual → vuelven los 2 avisos “Sin libro …”',
-    (sandbox.document.getElementById('casos-escenario').innerHTML.match(/Sin libro de anuncios para/g) || []).length === 2);
-  // Espejo del lado origen: manual compra activa omite el aviso “Sin libro …”
-  // de compra (queda 1); al limpiarla vuelven los 2.
+  check('3e P2 aviso: sin manual → vuelven los 2 avisos de media FX (uno por lado)',
+    (sandbox.document.getElementById('casos-escenario').innerHTML.match(/Sin anuncio ejecutable para/g) || []).length === 2);
+  // Espejo del lado origen: manual compra activa omite el aviso de compra
+  // (queda 1); al limpiarla vuelven los 2.
   escOmIn.value = '3.4';
   CT.renderResultado(); CT.renderEscenario();
-  check('3e P2 aviso (espejo origen): manual compra activa → sin aviso “Sin libro …” en el lado manual (queda 1 aviso)',
-    (sandbox.document.getElementById('casos-escenario').innerHTML.match(/Sin libro de anuncios para/g) || []).length === 1);
+  check('3e P2 aviso (espejo origen): manual compra activa → sin aviso de media FX en el lado manual (queda 1 aviso)',
+    (sandbox.document.getElementById('casos-escenario').innerHTML.match(/Sin anuncio ejecutable para/g) || []).length === 1 &&
+    /Sin anuncio ejecutable para venta de VES/.test(sandbox.document.getElementById('casos-escenario').innerHTML));
   escOmIn.value = '';
   CT.renderResultado(); CT.renderEscenario();
-  check('3e P2 aviso (espejo origen): sin manual → vuelven los 2 avisos “Sin libro …”',
-    (sandbox.document.getElementById('casos-escenario').innerHTML.match(/Sin libro de anuncios para/g) || []).length === 2);
+  check('3e P2 aviso (espejo origen): sin manual → vuelven los 2 avisos de media FX',
+    (sandbox.document.getElementById('casos-escenario').innerHTML.match(/Sin anuncio ejecutable para/g) || []).length === 2);
 
   /* ---- 3e: Mejor se evalúa a 40 US$ equivalentes (independiente del monto) ---- */
   const ratesBest40 = JSON.parse(JSON.stringify(ratesSinAds));
