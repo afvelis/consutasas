@@ -24,17 +24,19 @@ Método de desarrollo **guía-paso-a-paso** donde:
 | Campo | Valor actual (2026-12-08) |
 |-------|--------------------------|
 | **Rama activa** | `feat/ledger-casos` (local; `HEAD == origin/main`) |
-| **HEAD commit** | `a764202 feat: umbrales de frescura realistas, /refresh endurecido y Worker por CI` |
+| **HEAD commit** | `c349cce docs: alinear textos y verificador con la escalera de Mejor` |
 | **Prod URL** | https://afvelis.github.io/consutasas/ (repo `afvelis/consutasas`; `deploy-pages.yml` solo despliega desde `main`) |
 | **Deploy** | GitHub Actions: `deploy-pages.yml` (Pages, solo `main`) · `ci.yml` (gate de calidad en push/PR) · `worker-deploy.yml` (Worker, wrangler@3) |
 | **Worker** | `GET /rates.json` = proxy de lectura a api.github.com (fallback raw) · `POST /refresh` = allowlist de Origin/Referer + throttle por IP (30 s, fail-open) + dedupe de run en curso |
-| **Avance** | — (Task 5/5 Balance/Histórico pendiente; Tasks 3/5, 4/5 y 6/5 completados. Sin porcentaje medido) |
-| **Estado testing** | Tasas ✅ / Casos ✅ / Cuentas ✅ (Task 4/5) — en progreso: Balance / Histórico (Task 5/5) |
-| **Cambios sin commit** | Ninguno al abrir la sesión (árbol limpio). El cierre deja `BITACORA.md` y `PROTOCOLO-CONSUTASAS.md` modificados para commit del supervisor |
-| **Tests (medidos 2026-12-08)** | `node webapp/test/run-all.js` → 10 suites, 855 checks, 0 fallos. Desglose: engine 312 · run-tests 50 · tasas 101 · casos 42 · confirm-recalc 24 · ingesta-cache 28 · modal-inputs 40 · refresh-bot 21 · ui 222 · worker 15 |
-| **Tests con fallos pre-existentes** | Ninguno: `ui-tests.js` 222/222 (el registro pasó a modal de 2 pasos y el DOM simulado no implementaba `scrollIntoView`, el `try/catch` se tragaba el error y el `TypeError` posterior cortaba la suite) · `tasas-tests.js` 101/101. La nota anterior («`3g matriz` por contar `<tr>` anidados») era falsa: **no hay `<tr>` anidados**; el render añade 3 filas VES (`<tr><td>VES BCV/Binance/EUR</td>`) y el check contaba todas las `<tr><td>` |
-| **Problemas pendientes** | Task 5/5 (Balance / Histórico) sin validar pantalla-pantalla · `webapp/test/test-casos-playwright.py` sigue fuera del runner y del CI (los `.py` no son Node: `run-all.js` solo descubre `*.js`). Ya resueltos: Cloudflare ✅ · runner `run-all.js` + `.github/workflows/ci.yml` ✅ · Worker con proxy de lectura, dedupe del disparo, allowlist de Origin y throttle por IP ✅ |
+| **Avance** | Casos cerrados B1–B5 y en producción (`c349cce`). Pendientes: T8, T9 y T12 (ver *Problemas pendientes*). |
+| **Estado testing** | Tasas ✅ / Casos ✅ (B1–B5) / Cuentas ✅ (Task 4/5) — pendiente: Balance / Histórico (Task 5/5) pantalla-pantalla |
+| **Cambios sin commit** | Ninguno al cerrar la sesión: el commit de cierre (`BITACORA.md` + `PROTOCOLO-CONSUTASAS.md`) se hace justo después de esta actualización |
+| **Tests (medidos 2026-12-08)** | `node webapp/test/run-all.js` → 11 suites, 1010 checks, 0 fallos. Desglose: engine 370 · run-tests 50 · tasas 101 · casos-cálculos 42 · casos-importes-fijos 56 · confirm-recalc 24 · ingesta-cache 28 · modal-inputs 40 · refresh-bot 21 · ui 263 · worker 15 |
+| **Tests con fallos pre-existentes** | Ninguno: `ui-tests.js` 263/263 (el registro pasó a modal de 2 pasos y el DOM simulado no implementaba `scrollIntoView`, el `try/catch` se tragaba el error y el `TypeError` posterior cortaba la suite) · `tasas-tests.js` 101/101. La nota anterior («`3g matriz` por contar `<tr>` anidados») era falsa: **no hay `<tr>` anidados**; el render añade 3 filas VES (`<tr><td>VES BCV/Binance/EUR</td>`) y el check contaba todas las `<tr><td>` |
+| **Problemas pendientes** | T8 (la reversa duplica base/diezmo/tercero) · T9 (validación pantalla-pantalla 5/5 Balance/Histórico) · T12 (mostrar comisión implícita y retenido separados) · deuda P2 del reviewer B4 (assert de registro con tercero OFF). `webapp/test/test-casos-playwright.py` sigue fuera del runner y del CI (los `.py` no son Node: `run-all.js` solo descubre `*.js`). Ya resueltos: Cloudflare ✅ · runner `run-all.js` + `.github/workflows/ci.yml` ✅ · Worker con proxy de lectura, dedupe del disparo, allowlist de Origin y throttle por IP ✅ · B1–B5 ✅ |
 | **Bloqueos** | Ninguno |
+
+**Criterio de «Mejor»:** ya no es un monto fijo, sino la escalera de referencia por lado **40/80/160/320/640/1.280 US$** (`BEST_REF_LADDER` en `bestRefFor`): se usa el primer tramo con al menos un anuncio ejecutable y, dentro del tramo, compra = MAYOR price y venta = MENOR. Sin tramo ejecutable el lado queda sin tasa (null), nunca la media disfrazada de anuncio.
 
 ---
 

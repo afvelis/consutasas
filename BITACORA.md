@@ -336,3 +336,17 @@
     entrega 28.642,80 frente a 27.988,85 con la referencia fija.
   · Gate: `webapp/test/run-all.js` → 11 suites · 1010 ✓ · 0 ✗ (antes 11 suites ·
     988 ✓; engine-tests 370 y ui-tests 263 checks).
+- [2026-12-08] CIERRE DE SESIÓN
+  · Publicado en producción: `c349cce` (B5) sobre `main`; deploy de Pages y CI en
+    success.
+  · Bloques cerrados: B1 (diezmo en cascada + tasa 8 dec), B1.1 (diezmo y neto a
+    3 dec), B2 (importes editables ancla/variable), B3 (tasa por lado, fallback y
+    chips honestos), B4 (casilla Tercero funcional), B5 (Mejor con escalera de
+    referencia por lado).
+  · Gate: 11 suites · 1010 ✓ · 0 ✗.
+  · Pendiente para la próxima sesión: T8 (la reversa duplica base/diezmo/tercero),
+    T9 (validación pantalla-pantalla 5/5 Balance/Histórico), T12 (mostrar comisión
+    implícita y retenido separados), y la deuda P2 del reviewer B4 (assert de
+    registro con tercero OFF).
+  · Verificado en campo por el usuario: actualización en segundo plano y casos con
+    importes editables (depósito y entrega) funcionando.
