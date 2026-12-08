@@ -1240,6 +1240,16 @@
     renderCuentaSelects();
   }
 
+  /* Estado de la casilla «Tercero (25 % de la base)»: el motor sólo aplica el
+   * 25 % con la casilla marcada (desmarcada → tercero 0 y el diezmo en cascada
+   * sobre la base entera). Es el estado que viaja en `req.terceroOn` de TODA
+   * cotización del caso (desglose, panel, recálculo del modal y registro), para
+   * que lo mostrado y lo registrado salgan del mismo flag. */
+  function terceroOn() {
+    const t = el('casos-tercero');
+    return !!(t && t.checked);
+  }
+
   // Cotización legacy del caso Zelle (USD/USD): solo se usa ahí (desglose y
   // registro). Los pares fiat cotizan con quoteEscenario (caseQuoteScenario);
   // la comisión editable vive única en casos-esc-comision.
@@ -1249,7 +1259,7 @@
     const reverse = !!(S.modo && !S.modo._fwd);
     const marginRaw = parseFloat(el('casos-margin') && el('casos-margin').value);
     if (Number.isFinite(marginRaw) && marginRaw >= 0 && marginRaw < 100) qSettings.zelleMargin = marginRaw / 100;
-    const reqZ = { pair: ['USD', 'USD'] };
+    const reqZ = { pair: ['USD', 'USD'], terceroOn: terceroOn() };
     if (reverse) {
       reqZ.target = Number.isFinite(monto) ? monto : undefined; // inverso: la entrega queda fijada
     } else {
@@ -1293,6 +1303,8 @@
   //   - tasas manuales del panel (3e): si el usuario activa una, manda sobre la
   //     del sistema (originManualRate/destManualRate);
   //   - comisión editable del panel en fracción (req.commissionPct);
+  //   - casilla «Tercero (25 % de la base)» (req.terceroOn): marcada = 25 %,
+  //     desmarcada = tercero 0 (estado de formulario, no se persiste);
   //   - monto compartido con el caso (forward = deposit, inverso = target +
   //     reversed:true, como exige el motor de escenarios).
   function scenarioReq() {
@@ -1305,7 +1317,8 @@
       originMode: S.scOriginMode,
       destMode: S.scDestMode,
       originManualRate: S.scOriginManual || undefined,
-      destManualRate: S.scDestManual || undefined
+      destManualRate: S.scDestManual || undefined,
+      terceroOn: terceroOn()
     };
     const comision = parseFloat(el('casos-esc-comision') && el('casos-esc-comision').value);
     if (Number.isFinite(comision) && comision >= 0 && comision <= 100) req.commissionPct = comision / 100;
@@ -1602,10 +1615,6 @@
         if (!book) av.push('La entrega calcula con el promedio del snapshot: sin libro de anuncios disponible para ' + c.currencyOut + '.');
       }
     }
-    const tercero = el('casos-tercero');
-    if (q.ok && q.tercero > 0 && tercero && !tercero.checked) {
-      av.push('La casilla de tercero está desmarcada, pero el motor registra el tercero (25 %) en cada operación por defecto.');
-    }
     return av;
   }
 
@@ -1732,7 +1741,8 @@
     // Los importes del caso se muestran con 2 decimales (numInput): la variable
     // se recotiza redondeada para que lo mostrado y lo registrado coincidan.
     const variable = Math.round(valor * 100) / 100;
-    const req = scenarioReq(); // modos, manuales, comisión (+ monto del caso)
+    const req = scenarioReq(); // modos, manuales, comisión, tercero (+ monto del caso)
+    req.terceroOn = terceroOn(); // casilla «Tercero (25 %)»: manda en la corrida fija
     delete req.target; // sin target el motor no re-deriva el ancla (deliveredFixed)
     if (anclaField() === 'deposit') {
       req.deposit = ancla;
@@ -1771,6 +1781,31 @@
     // texto tecleado (perdería el caret); fuera, se iguala al quote.
     const bigInput = casoInput(variableField());
     if (bigInput && document.activeElement !== bigInput) bigInput.value = numInput(q[variableField()], 2);
+  }
+
+  /* Casilla «Tercero (25 % de la base)» (B4): cambiarla recotiza en vivo por el
+   * camino sin repintado de §9 — updateDesgloseDerivados reescribe solo las
+   * filas derivadas (data-k) — así los dos importes del desglose y el foco
+   * sobreviven, y el panel de escenarios se repinta. La corrida se rehace con
+   * los importes que el usuario ve si venía de editar la VARIABLE (importes
+   * fijos) y, si no, desde #casos-monto, como el resto del caso. */
+  function aplicarTerceroOn() {
+    if (!S.pairKey) return null;
+    const variable = casoInput(variableField());
+    const valorVariable = variable ? parseNumInput(variable.value) : NaN;
+    const fijo = !!(_lastQuote && _lastQuote.ok && _lastQuote.fixedAmounts === true);
+    let q;
+    if (fijo && Number.isFinite(valorVariable) && valorVariable > 0) {
+      q = quoteConVariableFija(valorVariable); // deja _lastQuote y los derivados
+    } else {
+      q = S.pairKey === 'USD/USD' ? quoteCase() : quoteEscenario();
+      if (q && q.ok) {
+        _lastQuote = q;
+        updateDesgloseDerivados(q);
+      }
+    }
+    if (q && q.ok) renderEscenario();
+    return q;
   }
 
   // Input del desglose que originó el evento (delegación en el contenedor).
@@ -2055,7 +2090,11 @@
     const tercero = el('casos-tercero');
     if (tercero && !tercero.dataset.bound) {
       tercero.dataset.bound = '1';
-      tercero.addEventListener('change', renderResultadoSafe);
+      // B4: la casilla activa/desactiva el 25 % de verdad y recalcula en vivo
+      // sin repintar el desglose (los inputs y el foco se conservan). Es estado
+      // de FORMULARIO: no se persiste en ct_caso, así que vuelve desmarcada al
+      // recargar o al cambiar de par (selectPair la limpia).
+      tercero.addEventListener('change', aplicarTerceroOn);
     }
     const obs = el('casos-obs');
     if (obs && !obs.dataset.bound) {
@@ -2161,7 +2200,8 @@
       originMode: S.scOriginMode,
       destMode: S.scDestMode,
       originManualRate: S.scOriginManual || undefined,
-      destManualRate: S.scDestManual || undefined
+      destManualRate: S.scDestManual || undefined,
+      terceroOn: terceroOn()
     };
     const comision = parseFloat(el('casos-esc-comision') && el('casos-esc-comision').value);
     if (Number.isFinite(comision) && comision >= 0 && comision <= 100) req.commissionPct = comision / 100;
@@ -2401,6 +2441,7 @@
         req = {
           pair: ['USD', 'USD'],
           target: _lastQuote.delivered,
+          terceroOn: terceroOn(),
           date: todayISO(),
           depositAccount: inAcc,
           deliverAccount: outAcc,
@@ -2411,6 +2452,7 @@
           pair: ['USD', 'USD'],
           deposit: _lastQuote.deposit,
           deliveredOverride: _lastQuote.overridden ? _lastQuote.delivered : undefined,
+          terceroOn: terceroOn(),
           date: todayISO(),
           depositAccount: inAcc,
           deliverAccount: outAcc,
@@ -2424,7 +2466,8 @@
       const depositChangedNow = Math.abs(finalDeposit - origDeposit) > 0.01;
       const deliveredChangedNow = Math.abs(finalDelivered - origDelivered) > 0.01;
 
-      req = scenarioReq(); // modos, manual rates, comisión
+      req = scenarioReq(); // modos, manual rates, comisión, tercero
+      req.terceroOn = terceroOn(); // casilla «Tercero (25 %)» del desglose vigente
       req.date = todayISO();
 
       if (_lastQuote && _lastQuote.fixedAmounts === true) {

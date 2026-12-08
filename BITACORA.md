@@ -279,3 +279,31 @@
     3.568,6246 → entrega 28.141,80 (+556,94 Bs a favor).
   · Gate: `webapp/test/run-all.js` → 11 suites · 965 ✓ · 0 ✗ (antes 11 suites ·
     946 ✓; engine-tests 341 y ui-tests 247 checks).
+- [2026-12-08] BLOQUE B4 — T7: la casilla «Tercero (25 % de la base)» activa o
+  desactiva el 25 % de verdad (antes solo pintaba un aviso de que no servía).
+  · Motor: `caseQuote` acepta `req.terceroOn` y con `false` deja `tercero = 0`
+    (`raw.tercero` también 0) y calcula el diezmo en cascada sobre la base
+    entera; en `caseQuoteScenario` el flag ya existía (B2a) y ahora lo alimenta
+    el mismo estado de formulario en las tres ramas (forward, inverso y
+    `deliveredFixed`). Sin `terceroOn` el motor mantiene el 25 % histórico
+    (compatibilidad hacia atrás).
+  · UI: `terceroOn()` lee la casilla y viaja en `req.terceroOn` por TODOS los
+    caminos del caso (desglose fiat, Zelle, panel de escenarios, recálculo del
+    modal de confirmación y `executeCase`), de modo que lo mostrado y lo
+    registrado salen del mismo flag. `change` dispara `aplicarTerceroOn()`, que
+    recotiza en vivo por el camino sin repintado de §9
+    (`updateDesgloseDerivados` reescribe solo las filas `data-k`), así los
+    inputs del desglose y el foco sobreviven.
+  · Eliminado el aviso obsoleto «La casilla de tercero está desmarcada, pero el
+    motor registra el tercero (25 %) en cada operación por defecto».
+  · La casilla NO se persiste en `ct_caso`: es estado de formulario, así que
+    vuelve DESMARCADA al recargar o al cambiar de par (`selectPair` la limpia y
+    el HTML no lleva `checked`). Desmarcada por defecto = tercero 0.
+  · Medido con PEN→VES 3.700 PEN @7 % (base 74):
+    OFF → tercero 0 · diezmo 7,4 · neto 66,6 ; ON → tercero 18,5 · diezmo 5,55 ·
+    neto 49,95.
+    Medido con Zelle 320→305 (base 15):
+    OFF → tercero 0 · diezmo 1,5 · neto 13,5 ; ON → tercero 3,75 · diezmo 1,125 ·
+    neto 10,125.
+  · Gate: `webapp/test/run-all.js` → 11 suites · 988 ✓ · 0 ✗ (antes 11 suites ·
+    965 ✓; engine-tests 354 y ui-tests 257 checks).

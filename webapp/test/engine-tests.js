@@ -1053,6 +1053,72 @@ check('caseQuoteScenario terceroOn: neto = profit − diezmo − tercero',
 check('caseQuoteScenario terceroOn: profitSafety = deposit × (market − quoted)',
   Math.abs(qTerc.rateInfo.profitSafety - (160 * (qTerc.rateInfo.marketRate - qTerc.rateInfo.quotedRate))) < 0.01);
 
+console.log('\n[15f] B4: terceroOn false/true en las 3 ramas de caseQuoteScenario y en caseQuote');
+/* PEN→VES 3.700 PEN @7% best/best: base 74. Con la casilla marcada
+ * tercero = round2(74 × 0,25) = 18,5 → diezmo round3(55,5 × 0,1) = 5,55 →
+ * neto 49,95; con la casilla desmarcada tercero 0 → diezmo round3(7,4) y
+ * neto 66,6 (el 25 % desaparece, la cascada NO se inventa). */
+var b4Base = { pair: ['VES', 'PEN'], direction: 'BA', originMode: 'best', destMode: 'best', commissionPct: 0.07 };
+var b4FwdOn = engine.caseQuoteScenario(S, FX, Object.assign({}, b4Base, { deposit: 3700, terceroOn: true }));
+var b4FwdOff = engine.caseQuoteScenario(S, FX, Object.assign({}, b4Base, { deposit: 3700, terceroOn: false }));
+check('B4 forward terceroOn:true → tercero 18,5 / diezmo 5,55 / neto 49,95 (base 74)',
+  b4FwdOn.base === 74 && b4FwdOn.tercero === 18.5 && b4FwdOn.diezmo === 5.55 && b4FwdOn.neto === 49.95,
+  JSON.stringify({ base: b4FwdOn.base, tercero: b4FwdOn.tercero, diezmo: b4FwdOn.diezmo, neto: b4FwdOn.neto }));
+check('B4 forward terceroOn:false → tercero 0 / diezmo 7,4 / neto 66,6 (base 74)',
+  b4FwdOff.base === 74 && b4FwdOff.tercero === 0 && b4FwdOff.diezmo === 7.4 && b4FwdOff.neto === 66.6,
+  JSON.stringify({ base: b4FwdOff.base, tercero: b4FwdOff.tercero, diezmo: b4FwdOff.diezmo, neto: b4FwdOff.neto }));
+check('B4 forward off: diezmo = round3(base × 0,10) y neto = round3(profit − diezmo) exactos',
+  b4FwdOff.diezmo === Math.round(b4FwdOff.base * 0.1 * 1000) / 1000 &&
+  b4FwdOff.neto === Math.round((b4FwdOff.profitUsd - b4FwdOff.diezmo) * 1000) / 1000);
+var b4RevOn = engine.caseQuoteScenario(S, FX, Object.assign({}, b4Base, { target: 1081457.14, reversed: true, terceroOn: true }));
+var b4RevOff = engine.caseQuoteScenario(S, FX, Object.assign({}, b4Base, { target: 1081457.14, reversed: true, terceroOn: false }));
+check('B4 inverso terceroOn:true → tercero 18,5 / diezmo 5,55 / neto 49,95',
+  b4RevOn.base === 74 && b4RevOn.tercero === 18.5 && b4RevOn.diezmo === 5.55 && b4RevOn.neto === 49.95,
+  JSON.stringify({ base: b4RevOn.base, tercero: b4RevOn.tercero, diezmo: b4RevOn.diezmo, neto: b4RevOn.neto }));
+check('B4 inverso terceroOn:false → tercero 0 / diezmo 7,4 / neto 66,6',
+  b4RevOff.base === 74 && b4RevOff.tercero === 0 && b4RevOff.diezmo === 7.4 && b4RevOff.neto === 66.6,
+  JSON.stringify({ base: b4RevOff.base, tercero: b4RevOff.tercero, diezmo: b4RevOff.diezmo, neto: b4RevOff.neto }));
+var b4FijoOn = engine.caseQuoteScenario(S, FX, Object.assign({}, b4Base, { deposit: 3700, deliveredFixed: 1080000, terceroOn: true }));
+var b4FijoOff = engine.caseQuoteScenario(S, FX, Object.assign({}, b4Base, { deposit: 3700, deliveredFixed: 1080000, terceroOn: false }));
+check('B4 deliveredFixed terceroOn:true → base 75,32, tercero 18,83, diezmo 5,649, neto 50,841',
+  b4FijoOn.base === 75.32 && b4FijoOn.tercero === 18.83 && b4FijoOn.diezmo === 5.649 && b4FijoOn.neto === 50.841,
+  JSON.stringify({ base: b4FijoOn.base, tercero: b4FijoOn.tercero, diezmo: b4FijoOn.diezmo, neto: b4FijoOn.neto }));
+check('B4 deliveredFixed terceroOn:false → tercero 0, diezmo 7,532, neto 67,788',
+  b4FijoOff.base === 75.32 && b4FijoOff.tercero === 0 && b4FijoOff.diezmo === 7.532 && b4FijoOff.neto === 67.788,
+  JSON.stringify({ base: b4FijoOff.base, tercero: b4FijoOff.tercero, diezmo: b4FijoOff.diezmo, neto: b4FijoOff.neto }));
+check('B4 deliveredFixed: los importes fijados no cambian con la casilla (3.700 / 1.080.000)',
+  b4FijoOn.deposit === 3700 && b4FijoOff.deposit === 3700 &&
+  b4FijoOn.delivered === 1080000 && b4FijoOff.delivered === 1080000);
+// caseQuote (Zelle USD/USD 320→305, base 15 y raw crudo 15).
+var b4ZOn = engine.caseQuote(S, FX, { pair: ['USD', 'USD'], deposit: 320, deliveredOverride: 305, terceroOn: true });
+var b4ZOff = engine.caseQuote(S, FX, { pair: ['USD', 'USD'], deposit: 320, deliveredOverride: 305, terceroOn: false });
+check('B4 Zelle terceroOn:true → tercero 3,75 / diezmo 1,125 / neto 10,125 y raw 3,75 / 1,125',
+  b4ZOn.tercero === 3.75 && b4ZOn.diezmo === 1.125 && b4ZOn.neto === 10.125 &&
+  Math.abs(b4ZOn.raw.tercero - 3.75) < 1e-9 && Math.abs(b4ZOn.raw.diezmo - 1.125) < 1e-9,
+  JSON.stringify({ tercero: b4ZOn.tercero, diezmo: b4ZOn.diezmo, neto: b4ZOn.neto, raw: b4ZOn.raw }));
+check('B4 Zelle terceroOn:false → tercero 0 / diezmo 1,5 / neto 13,5 y raw.tercero 0 / raw.diezmo 1,5',
+  b4ZOff.tercero === 0 && b4ZOff.diezmo === 1.5 && b4ZOff.neto === 13.5 &&
+  b4ZOff.raw.tercero === 0 && Math.abs(b4ZOff.raw.diezmo - 1.5) < 1e-9,
+  JSON.stringify({ tercero: b4ZOff.tercero, diezmo: b4ZOff.diezmo, neto: b4ZOff.neto, raw: b4ZOff.raw }));
+// caseQuote (par fiat PEN→VES 3.700).
+var b4POn = engine.caseQuote(S, FX, { pair: ['VES', 'PEN'], direction: 'BA', deposit: 3700, terceroOn: true });
+var b4POff = engine.caseQuote(S, FX, { pair: ['VES', 'PEN'], direction: 'BA', deposit: 3700, terceroOn: false });
+check('B4 par fiat terceroOn:true → tercero 18,5 / diezmo 5,55 / neto 49,95 y raw.tercero ≈ 18,5',
+  b4POn.base === 74 && b4POn.tercero === 18.5 && b4POn.diezmo === 5.55 && b4POn.neto === 49.95 &&
+  Math.abs(b4POn.raw.tercero - 18.5) < 0.01,
+  JSON.stringify({ base: b4POn.base, tercero: b4POn.tercero, diezmo: b4POn.diezmo, neto: b4POn.neto, raw: b4POn.raw }));
+check('B4 par fiat terceroOn:false → tercero 0 / diezmo 7,4 / neto 66,6 y raw.tercero 0 (raw.diezmo sí se calcula)',
+  b4POff.base === 74 && b4POff.tercero === 0 && b4POff.diezmo === 7.4 && b4POff.neto === 66.6 &&
+  b4POff.raw.tercero === 0 && b4POff.raw.diezmo > 0,
+  JSON.stringify({ base: b4POff.base, tercero: b4POff.tercero, diezmo: b4POff.diezmo, neto: b4POff.neto, raw: b4POff.raw }));
+// Compatibilidad hacia atrás: sin `terceroOn` el motor sigue aplicando el 25 %.
+var b4ZDefault = engine.caseQuote(S, FX, { pair: ['USD', 'USD'], deposit: 320, deliveredOverride: 305 });
+var b4PDefault = engine.caseQuote(S, FX, { pair: ['VES', 'PEN'], direction: 'BA', deposit: 3700 });
+check('B4 compat: caseQuote sin terceroOn = tercero activo (Zelle y par fiat)',
+  b4ZDefault.tercero === 3.75 && b4ZDefault.neto === 10.125 &&
+  b4PDefault.tercero === 18.5 && b4PDefault.neto === 49.95,
+  JSON.stringify({ zelle: [b4ZDefault.tercero, b4ZDefault.neto], par: [b4PDefault.tercero, b4PDefault.neto] }));
+
 console.log('\n[16] caseQuoteScenario con modo average/min/max');
 var qAvg = engine.caseQuoteScenario(Spen, FXreal, {
   pair: ['VES', 'PEN'], direction: 'BA', deposit: 160,

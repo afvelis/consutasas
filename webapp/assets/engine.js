@@ -973,10 +973,14 @@
    * USD/USD inverso: deposit = delivered / (1 - margen). En inverso el
    * deliveredOverride no aplica (la entrega la fija target): si llega distinto,
    * se rechaza en lugar de ignorarse.
+   * terceroOn: false desactiva el 25 % (tercero 0 y el diezmo en cascada sobre
+   * la base); ausente/undefined mantiene el comportamiento histórico (activo).
    * Devuelve cotización completa con desglose fiscal. Sin tasa -> ok:false. */
   function caseQuote(settings, fx, req) {
     var pair = req && req.pair;
     if (!Array.isArray(pair) || pair.length !== 2) return { ok: false, error: 'Par inválido.' };
+    // Compatibilidad hacia atrás: sin `terceroOn` el motor sigue aplicando el 25 %.
+    var terceroOnQ = (req.terceroOn != null) ? !!req.terceroOn : true;
     var target = num(req.target); // presente => modo inverso
     var reverse = target != null;
     var deposit = reverse ? null : num(req.deposit);
@@ -1009,11 +1013,11 @@
       }
       var profit = round2(deposit - delivered);
       var base = Math.max(profit, 0);
-      var tercero = round2(base * settings.tercero);
+      var tercero = terceroOnQ ? round2(base * settings.tercero) : 0;
       var diezmo = round3((base - tercero) * settings.diezmo);
       var rawProfit = deposit - delivered;
       var rawBase = Math.max(rawProfit, 0);
-      var rawTercero = rawBase * settings.tercero;
+      var rawTercero = terceroOnQ ? rawBase * settings.tercero : 0;
       return {
         ok: true, kind: 'usd-usd', pair: ['USD', 'USD'], direction: 'AB',
         currencyIn: 'USD', currencyOut: 'USD',
@@ -1065,9 +1069,9 @@
     baseRaw = Math.max(profitUnrounded, 0);
     var profit = round2(profitUnrounded);
     var base = Math.max(profit, 0);
-    var tercero = round2(base * settings.tercero);
+    var tercero = terceroOnQ ? round2(base * settings.tercero) : 0;
     var diezmo = round3((base - tercero) * settings.diezmo);
-    var rawTerceroPair = baseRaw * settings.tercero;
+    var rawTerceroPair = terceroOnQ ? baseRaw * settings.tercero : 0;
     return {
       ok: true, kind: 'pair', pair: pair.slice(), direction: dir,
       currencyIn: currencyIn, currencyOut: currencyOut,

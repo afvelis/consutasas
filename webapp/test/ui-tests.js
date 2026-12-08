@@ -34,6 +34,11 @@
  * §9.6: con importes fijos «USDT neto» = entrega / tasa de la entrega (bruto −
  * neto = plusvalía) y al perder el foco un ANCLA vacía se restaura al importe
  * del quote vigente sin recotizar.
+ * B4: la casilla «Tercero (25 % de la base)» activa/desactiva el 25 % de verdad en
+ * pares fiat y en Zelle (desmarcada → tercero 0 y diezmo en cascada sobre la
+ * base), recalcula el desglose en vivo sin repintar la tarjeta, no persiste (es
+ * estado de formulario: vuelve desmarcada al recargar o al cambiar de par) y el
+ * aviso de «la casilla no tiene efecto» ya no existe.
  */
 
 'use strict';
@@ -1021,6 +1026,9 @@ try {
   sandbox.document.getElementById('casos-cuenta-in').value = 'peru';
   sandbox.document.getElementById('casos-cuenta-out').value = 'efectivo-ves';
   sandbox.document.getElementById('casos-obs').value = 'prueba smoke';
+  // B4: los asserts de abajo miden el caso CON tercero (25 %); la casilla la
+  // limpia selectPair, así que se marca explícitamente antes de registrar.
+  sandbox.document.getElementById('casos-tercero').checked = true;
   CT.registrarCaso();
   confirmar(sandbox);
   check('operación registrada en el libro (append-only)', st.movements.length === movsBefore + 1);
@@ -1196,6 +1204,8 @@ try {
    * Zelle (USD/USD) queda como estaba: spans, margen/override. */
   CT.selectPair('VES/PEN');
   CT.setModo('ba-fwd');
+  // B4: los asserts de §9 calculan T = round2(P × 0,25): casilla marcada.
+  sandbox.document.getElementById('casos-tercero').checked = true;
   sandbox.document.getElementById('casos-monto').value = '3700';
   sandbox.document.getElementById('casos-esc-comision').value = '7';
   CT.renderTab('casos');
@@ -1405,6 +1415,81 @@ try {
     /<span class="k">Cliente deposita: USD<\/span><span class="v num">/.test(resZ9) &&
     /<span class="k">Tú entregas: USD<\/span><span class="v big">/.test(resZ9),
     resZ9.slice(0, 400));
+
+  /* ---- B4: casilla «Tercero (25 % de la base)» ----
+   * La casilla activa/desactiva el 25 % de verdad. Estado por defecto:
+   * DESMARCADA (index.html no lleva `checked` y selectPair la limpia) →
+   * tercero = 0, diezmo = round3(base × 0,10) y neto = round3(base − diezmo).
+   * Marcada → tercero = round2(base × 0,25) y diezmo en cascada sobre
+   * (base − tercero). Cambiarla recotiza en vivo SIN repintar el desglose
+   * (mismos nodos: los inputs y el foco sobreviven), igual que §9. */
+  const terceroBox = sandbox.document.getElementById('casos-tercero');
+  const fireTercero = function () {
+    (terceroBox.__listeners['change'] || []).forEach(function (fn) { fn(); });
+  };
+  CT.selectPair('VES/PEN');
+  CT.setModo('ba-fwd');
+  sandbox.document.getElementById('casos-monto').value = '3700';
+  sandbox.document.getElementById('casos-esc-comision').value = '7';
+  CT.renderTab('casos');
+  check('B4: casilla de tercero desmarcada por defecto (selectPair la limpia y el HTML no trae checked)',
+    terceroBox.checked === false && !/id="casos-tercero"[^>]*\schecked/.test(indexSrc));
+  check('B4: con la casilla desmarcada el desglose muestra «Tercero US$ 0,00» y el neto sin 25 % (base 74 → diezmo 7,40 / neto 66,60)',
+    casoKvText('tercero') === 'US$ 0,00' && casoKvText('diezmo') === CT.fmtUsd(7.4) &&
+    casoKvText('neto') === CT.fmtUsd(66.6) && casoKvText('plusvalia') === CT.fmtUsd(74),
+    JSON.stringify({ tercero: casoKvText('tercero'), diezmo: casoKvText('diezmo'), neto: casoKvText('neto'), plusvalia: casoKvText('plusvalia') }));
+  check('B4: el aviso de «la casilla no tiene efecto» ya no se pinta',
+    resHolder.innerHTML.indexOf('casilla de tercero') < 0 && resHolder.innerHTML.indexOf('registra el tercero') < 0 &&
+    appSrc.indexOf('pero el motor registra el tercero') < 0);
+  const htmlAntesTercero = resHolder.innerHTML;
+  terceroBox.checked = true;
+  fireTercero();
+  check('B4: al marcar la casilla el tercero pasa a 18,50 (base 74) con diezmo 5,55 y neto 49,95, sin repintar la tarjeta',
+    casoKvText('tercero') === CT.fmtUsd(18.5) && casoKvText('diezmo') === CT.fmtUsd(5.55) &&
+    casoKvText('neto') === CT.fmtUsd(49.95) && resHolder.innerHTML === htmlAntesTercero,
+    JSON.stringify({ tercero: casoKvText('tercero'), diezmo: casoKvText('diezmo'), neto: casoKvText('neto'), repintado: resHolder.innerHTML !== htmlAntesTercero }));
+  check('B4: el quote vigente del desglose lleva el 25 % (tercero 18,50 / neto 49,95) y sirve al registro',
+    !!CT.lastQuote() && CT.lastQuote().tercero === 18.5 && CT.lastQuote().diezmo === 5.55 && CT.lastQuote().neto === 49.95,
+    JSON.stringify(CT.lastQuote() && { tercero: CT.lastQuote().tercero, diezmo: CT.lastQuote().diezmo, neto: CT.lastQuote().neto }));
+  terceroBox.checked = false;
+  fireTercero();
+  check('B4: desmarcarla de nuevo retira el 25 % en vivo (tercero 0 / diezmo 7,40 / neto 66,60), sin repintar',
+    casoKvText('tercero') === 'US$ 0,00' && casoKvText('diezmo') === CT.fmtUsd(7.4) &&
+    casoKvText('neto') === CT.fmtUsd(66.6) && resHolder.innerHTML === htmlAntesTercero,
+    JSON.stringify({ tercero: casoKvText('tercero'), diezmo: casoKvText('diezmo'), neto: casoKvText('neto') }));
+  // Zelle (USD/USD) también obedece a la casilla: 320→305 → base 15.
+  CT.selectPair('USD/USD');
+  CT.setModo('zelle-fwd');
+  sandbox.document.getElementById('casos-margin').value = '7';
+  sandbox.document.getElementById('casos-monto').value = '320';
+  sandbox.document.getElementById('casos-override').value = '305';
+  CT.renderTab('casos');
+  check('B4 Zelle: desmarcada → tercero 0, diezmo 1,50, neto 13,50 (base 15)',
+    casoKvText('tercero') === 'US$ 0,00' && casoKvText('diezmo') === CT.fmtUsd(1.5) && casoKvText('neto') === CT.fmtUsd(13.5),
+    JSON.stringify({ tercero: casoKvText('tercero'), diezmo: casoKvText('diezmo'), neto: casoKvText('neto') }));
+  terceroBox.checked = true;
+  fireTercero();
+  check('B4 Zelle: marcada → tercero 3,75, diezmo 1,125, neto 10,125 (base 15)',
+    casoKvText('tercero') === CT.fmtUsd(3.75) && casoKvText('diezmo') === CT.fmtUsd(1.125) && casoKvText('neto') === CT.fmtUsd(10.125),
+    JSON.stringify({ tercero: casoKvText('tercero'), diezmo: casoKvText('diezmo'), neto: casoKvText('neto') }));
+  sandbox.document.getElementById('casos-override').value = '';
+  /* B4: la casilla es estado de FORMULARIO, no se persiste (decisión de
+   * producto: el 25 % no puede heredarse de una sesión anterior). Al
+   * recargar/montar el caso vuelve DESMARCADA — el nodo fresco se simula
+   * descartándolo del DOM, como hace el navegador con el HTML recién
+   * parseado — y el desglose se pinta con tercero 0. */
+  byId.delete('casos-tercero');
+  CT.selectPair('VES/PEN');
+  CT.setModo('ba-fwd');
+  sandbox.document.getElementById('casos-monto').value = '3700';
+  CT.renderTab('casos');
+  const terceroFresco = sandbox.document.getElementById('casos-tercero');
+  const casoGuardado = JSON.parse(ls.getItem('ct_caso') || ss.getItem('ct_caso') || 'null');
+  check('B4 recarga: la casilla vuelve DESMARCADA y el desglose muestra «Tercero US$ 0,00» (neto 66,60)',
+    !terceroFresco.checked && casoKvText('tercero') === 'US$ 0,00' && casoKvText('neto') === CT.fmtUsd(66.6),
+    JSON.stringify({ checked: terceroFresco.checked, tercero: casoKvText('tercero'), neto: casoKvText('neto') }));
+  check('B4 recarga: ct_caso NO guarda el estado de la casilla (estado de formulario)',
+    !!casoGuardado && casoGuardado.terceroOn === undefined, JSON.stringify(casoGuardado));
 
   /* ---- par referencial EUR (customPair) ---- */
   st.settings.customPairs.push(['VES', 'EUR']);

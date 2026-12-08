@@ -94,13 +94,13 @@ el neto para el usuario pasa de `0,65·P` a `0,675·P`.
 
 | ID | Tarea | Hallazgo | Estado | ACUERDO |
 |----|-------|----------|--------|---------|
-| T1 | Diezmo cascada en pares fiat | H1 | PROPUESTA | **sí** (A1) |
-| T2 | Diezmo cascada en Zelle USD/USD | H1 | PROPUESTA | **sí** (A2) |
-| T3 | Tasa efectiva a 8 decimales (quitar `round2`) | H2 | PROPUESTA | **sí** (A3) |
+| T1 | Diezmo cascada en pares fiat | H1 | HECHO (B1, redondeo en B1.1) | **sí** (A1) |
+| T2 | Diezmo cascada en Zelle USD/USD | H1 | HECHO (B1, redondeo en B1.1) | **sí** (A2) |
+| T3 | Tasa efectiva a 8 decimales (quitar `round2`) | H2 | HECHO (B1) | **sí** (A3) |
 | T4 | `best` calculado por lado, no por AND de ambos (B3) | H3 | HECHO | **sí** |
 | T5 | Fallback a media FX por lado, sin sobrescribir el lado válido (B3) | H4 | HECHO | **sí** |
 | T6 | Aviso correcto (nombrar el lado que no cubre) y chip «Mejor» sin media disfrazada (B3) | H5 | HECHO | **sí** |
-| T7 | Conectar o eliminar la casilla «Tercero» | H6 | PROPUESTA | no |
+| T7 | Conectar o eliminar la casilla «Tercero» | H6 | HECHO (B4) | **sí** |
 | T8 | La reversa no debe repetir base/diezmo/tercero (anular el pasivo, no duplicarlo) | H7 | PROPUESTA | no |
 | T9 | Validación pantalla-pantalla 5/5 (Balance / Histórico) | — | PENDIENTE | — |
 | T10 | Actualizar asserts afectados por T1/T2/T3 | H1, H2 | BLOQUEADA por T1-T3 | — |
@@ -124,10 +124,11 @@ el neto para el usuario pasa de `0,65·P` a `0,675·P`.
 ## 7. Pendientes de decisión
 
 1. ~~T4/T5/T6~~ — implementados en B3 (commit pendiente de este cierre): el panel ya usa el precio del libro por lado, cae a la media solo en el lado que no cubre, y el aviso nombra el lado real.
-2. **T7**: ¿la casilla «Tercero» debe desactivar el 25 % de verdad, o se elimina de la UI?
+2. ~~T7~~ — implementado en B4: la casilla activa/desactiva el 25 % en fiat y Zelle, sin persistirse (estado de formulario).
 3. **T8**: tras una reversa, ¿la carga fiscal debe volver a cero (anular el pasivo) o mantenerse?
 4. **T9**: la validación 5/5 sigue pendiente y es la que confirma H7.
 5. **T12**: ¿la comisión 8 % sigue visible en el desglose aunque no intervenga en el cálculo, mostrando «comisión implícita» y «retenido por la entrega» por separado?
+6. Deuda menor (P2 del reviewer B4): falta un assert que compruebe directamente que un movimiento registrado con la casilla desmarcada lleva `meta.case.tercero === 0`.
 
 ---
 
@@ -136,6 +137,7 @@ el neto para el usuario pasa de `0,65·P` a `0,675·P`.
 - `2026-12-08` · Brief creado en fase de diagnóstico. HEAD `d042f7f`, rama `feat/ledger-casos`, árbol limpio previo. **0 cambios en código.** Hallazgos H1-H7 medidos con el motor real y el snapshot `2026-12-08T12:04:45Z`.
 - `2026-12-08` · Añadido H8 (modal acoplado: editar la entrega reescribe el depósito) y T11/T12 (entrega discrecional). Pendientes §7 ampliados a 7 decisiones. **0 cambios en código.**
 - 2026-12-08 · Bloque B3 (T4/T5/T6): best/max/min/average por lado, fallback a media FX por lado, chips '—' sin tasa inventada y aviso que nombra el lado que cae. Medido VES/COP: compra 3.498 del libro en vez de la media 3.568,6246 → entrega 28.141,80 (+556,94 Bs). Gate 11 suites · 965 ✓.
+- 2026-12-08 · Bloque B4 (T7): casilla «Tercero» funcional (OFF = 0, ON = 25 %), recalculo en vivo sin repintado, aviso obsoleto eliminado, sin persistencia. Base 74: OFF 0/7,4/66,6 · ON 18,5/5,55/49,95. Gate 11 suites · 988 ✓.
 
 ---
 
