@@ -815,7 +815,7 @@
         scenario: {
           originMode: originMode, destMode: destMode,
           originManualRate: originManual, destManualRate: destManual,
-          ancla: 'deposit', variableEditada: true
+          ancla: req.reversed ? 'delivered' : 'deposit', variableEditada: true
         },
         rateInfo: rateInfo({
           quotedRate: quotedRateFix,

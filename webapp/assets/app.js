@@ -1605,10 +1605,18 @@
 
   const CASE_KEYS = { deposit: 'Cliente deposita', delivered: 'Tú entregas' };
 
-  function casoRows(q, c) {
-    const isZelle = S.pairKey === 'USD/USD';
+  /* Textos derivados del quote (§9): los pinta el desglose inicial y los
+   * reescribe updateDesgloseDerivados cuando se edita la VARIABLE, sin repintar
+   * la tarjeta. Una sola fuente para el pintado y para la edición en vivo. */
+  function derivadosDe(q, c, isZelle) {
+    // §9.6: con importes fijos el neto sale de la tasa de la ENTREGA
+    // (entregado / destRate), no de bruto × (1 − comisión): sólo así
+    // bruto − neto coincide con la plusvalía que calcula el motor.
     const usdtNet = q.ok && !isZelle && Number.isFinite(q.grossUsd)
-      ? q.grossUsd * (1 - (q.commission || 0)) : null;
+      ? (q.fixedAmounts === true && q.rateInfo && Number.isFinite(q.rateInfo.destRate) && q.rateInfo.destRate > 0
+        ? q.delivered / q.rateInfo.destRate
+        : q.grossUsd * (1 - (q.commission || 0)))
+      : null;
     // Tasa pactada: en el quote del escenario (única fuente) es la efectiva; en
     // Zelle la fuente es el margen/override y en el legacy caseQuote el cross.
     const rate = q.ok && q.rateInfo && q.rateInfo.rateInPerOut != null
@@ -1616,20 +1624,47 @@
       : (q.ok && q.kind === 'scenario' && q.rateInfo && q.rateInfo.effectiveRate != null
         ? fmt(q.rateInfo.effectiveRate, 8) + ' ' + esc(c.currencyOut) + ' / ' + esc(c.currencyIn) + (q.referencial ? ' (referencial)' : '')
         : (q.ok && q.rateInfo && q.rateInfo.source ? esc(q.rateInfo.source) : '—'));
+    return {
+      tasa: { text: rate },
+      'usdt-bruto': { text: isZelle ? fmtUsd(q.deposit) : fmtUsd(q.grossUsd) },
+      'usdt-neto': { text: isZelle ? fmtUsd(q.delivered) : fmtUsd(usdtNet) },
+      plusvalia: { text: fmtUsd(q.profitUsd), cls: q.profitUsd >= 0 ? 'pos' : 'neg' },
+      diezmo: { text: fmtUsd(q.diezmo) },
+      tercero: { text: fmtUsd(q.tercero) },
+      neto: { text: fmtUsd(q.neto), cls: q.neto >= 0 ? 'pos' : 'neg' }
+    };
+  }
+
+  /* Filas del desglose del caso. `field` convierte la fila en el importe
+   * editable de §9 (ancla en una, variable en la otra) y `k` marca las filas
+   * derivadas: updateDesgloseDerivados reescribe solo esas, sin innerHTML. */
+  function casoRows(q, c) {
+    const isZelle = S.pairKey === 'USD/USD';
+    // Zelle no tiene tasas FX ni ancla/variable: sus importes siguen en spans.
+    const editable = q.ok && q.kind === 'scenario';
+    const d = derivadosDe(q, c, isZelle);
+    const filaDer = function (label, key) {
+      return { label: label, k: key, text: d[key].text, cls: d[key].cls };
+    };
+    const filaImporte = function (field, label, valor, cur) {
+      return editable
+        ? { label: label, field: field, value: numInput(valor, 2) }
+        : { label: label, text: fmtMoney(valor, cur) };
+    };
     return [
       // El desglose nombra la moneda explícitamente: nunca se presta a confusión
       // de dirección (el depósito siempre es currencyIn, la entrega currencyOut).
-      [CASE_KEYS.deposit + ': ' + c.currencyIn, fmtMoney(q.deposit, c.currencyIn)],
-      [CASE_KEYS.delivered + ': ' + c.currencyOut, fmtMoney(q.delivered, c.currencyOut)],
-      ['Tasa pactada', rate],
-      ['USDT bruto', isZelle ? fmtUsd(q.deposit) : fmtUsd(q.grossUsd)],
-      ['USDT neto', isZelle ? fmtUsd(q.delivered) : fmtUsd(usdtNet)],
-      ['Plusvalía', fmtUsd(q.profitUsd), q.profitUsd >= 0 ? 'pos' : 'neg'],
-      ['Diezmo (10 %)', fmtUsd(q.diezmo)],
-      ['Tercero (25 %)', fmtUsd(q.tercero)],
-      ['Neto para mí', fmtUsd(q.neto), q.neto >= 0 ? 'pos' : 'neg'],
-      ['Cuenta del depósito', nameOf(el('casos-cuenta-in') && el('casos-cuenta-in').value)],
-      ['Cuenta de la entrega', nameOf(el('casos-cuenta-out') && el('casos-cuenta-out').value)]
+      filaImporte('deposit', CASE_KEYS.deposit + ': ' + c.currencyIn, q.deposit, c.currencyIn),
+      filaImporte('delivered', CASE_KEYS.delivered + ': ' + c.currencyOut, q.delivered, c.currencyOut),
+      filaDer('Tasa pactada', 'tasa'),
+      filaDer('USDT bruto', 'usdt-bruto'),
+      filaDer('USDT neto', 'usdt-neto'),
+      filaDer('Plusvalía', 'plusvalia'),
+      filaDer('Diezmo (10 %)', 'diezmo'),
+      filaDer('Tercero (25 %)', 'tercero'),
+      filaDer('Neto para mí', 'neto'),
+      { label: 'Cuenta del depósito', text: nameOf(el('casos-cuenta-in') && el('casos-cuenta-in').value) },
+      { label: 'Cuenta de la entrega', text: nameOf(el('casos-cuenta-out') && el('casos-cuenta-out').value) }
     ];
   }
 
@@ -1644,9 +1679,183 @@
     return null;
   }
 
+  // ==================== §9: ANCLA + VARIABLE en el desglose ====================
+  // Cada corrida tiene un ANCLA (depósito en forward, entrega en inverso) y una
+  // VARIABLE (la otra). Editar la VARIABLE recotiza en vivo con los dos importes
+  // del ancla intactos; editar el ANCLA equivale a abrir otra operación. El
+  // ANCLA no se sobrescribe nunca desde aquí.
+
+  function anclaField() { return S.modo && !S.modo._fwd ? 'delivered' : 'deposit'; }
+  function variableField() { return S.modo && !S.modo._fwd ? 'deposit' : 'delivered'; }
+
+  // Importe editable del desglose para un campo (null en Zelle: sin inputs).
+  function casoInput(field) {
+    const holder = el('casos-resultado');
+    if (!holder || !holder.querySelectorAll) return null;
+    const list = holder.querySelectorAll('[data-case-field]');
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].dataset && list[i].dataset.caseField === field) return list[i];
+    }
+    return null;
+  }
+
+  // Importe del ANCLA que manda en la recotización: el input es lo que ve el
+  // usuario; el quote vigente solo cubre el caso de que aún no esté pintado.
+  function valorAncla() {
+    const input = casoInput(anclaField());
+    const v = input ? parseNumInput(input.value) : NaN;
+    if (Number.isFinite(v) && v > 0) return v;
+    if (_lastQuote && _lastQuote.ok) {
+      return anclaField() === 'deposit' ? _lastQuote.deposit : _lastQuote.delivered;
+    }
+    return null;
+  }
+
+  /* Recotiza con la VARIABLE fijada y el ANCLA intacto (§9.6). Misma base que
+   * scenarioReq (par, dirección, modos, manuales, comisión) más los dos importes
+   * tal cual y sin target: el motor no re-deriva el ancla (engine §9,
+   * deliveredFixed). `reversed` SÍ se conserva: con importes fijos sólo declara
+   * el ancla del modo (inverso → 'delivered'). */
+  function quoteConVariableFija(valor) {
+    const c = currenciesInPlay();
+    if (!globalThis.CTEngine || !S.ledger || !S.fx || !c) {
+      return { ok: false, error: 'Sin tasas del snapshot: no se puede cotizar.' };
+    }
+    const ancla = valorAncla();
+    if (ancla == null) return { ok: false, error: 'Falta el importe del ancla.' };
+    // Los importes del caso se muestran con 2 decimales (numInput): la variable
+    // se recotiza redondeada para que lo mostrado y lo registrado coincidan.
+    const variable = Math.round(valor * 100) / 100;
+    const req = scenarioReq(); // modos, manuales, comisión (+ monto del caso)
+    delete req.target; // sin target el motor no re-deriva el ancla (deliveredFixed)
+    if (anclaField() === 'deposit') {
+      req.deposit = ancla;
+      req.deliveredFixed = variable;
+    } else {
+      req.deposit = variable;
+      req.deliveredFixed = ancla;
+    }
+    const q = globalThis.CTEngine.caseQuoteScenario(S.ledger.settings, scenarioFx(c.currencyIn, c.currencyOut), req);
+    if (q && q.ok) {
+      _lastQuote = q;
+      updateDesgloseDerivados(q);
+    }
+    return q;
+  }
+
+  /* Edición en vivo (§9.2): reescribe SOLO las filas derivadas (data-k) y el
+   * valor grande del modo. Nada de innerHTML: el foco y el texto a medio teclear
+   * se conservan y el ANCLA no se toca. */
+  function updateDesgloseDerivados(q) {
+    const holder = el('casos-resultado');
+    const c = currenciesInPlay();
+    if (!holder || !c || !q || !q.ok || !holder.querySelectorAll) return;
+    const d = derivadosDe(q, c, S.pairKey === 'USD/USD');
+    const filas = holder.querySelectorAll('.kv[data-k]');
+    for (let i = 0; i < filas.length; i++) {
+      const kv = filas[i];
+      const row = kv.dataset && d[kv.dataset.k];
+      const v = kv.querySelector ? kv.querySelector('.v') : null;
+      if (!row || !v) continue;
+      v.textContent = row.text;
+      // Las filas derivadas nunca son el destacado (el `big` es la VARIABLE).
+      v.className = 'v num' + (row.cls ? ' ' + row.cls : '');
+    }
+    // Valor grande del modo = la VARIABLE. Con el foco dentro no se pisa el
+    // texto tecleado (perdería el caret); fuera, se iguala al quote.
+    const bigInput = casoInput(variableField());
+    if (bigInput && document.activeElement !== bigInput) bigInput.value = numInput(q[variableField()], 2);
+  }
+
+  // Input del desglose que originó el evento (delegación en el contenedor).
+  function casoInputDe(ev) {
+    const t = ev && ev.target;
+    return t && t.dataset && t.dataset.caseField ? t : null;
+  }
+
+  /* ANCLA (§9.3): editarla es abrir otra operación → #casos-monto pasa a ser la
+   * nueva ancla y se recotiza desde cero, así que la VARIABLE vuelve a su valor
+   * calculado. Mismo mecanismo sin repintado que la VARIABLE: se reescriben los
+   * dos importes y los spans derivados, NUNCA el innerHTML de la tarjeta, así que
+   * el botón «Registrar operación» no muere bajo el blur del `input` y el clic
+   * del usuario no se pierde. */
+  function aplicarNuevoAncla(input) {
+    const valor = parseNumInput(input.value);
+    const monto = el('casos-monto');
+    if (!Number.isFinite(valor) || valor <= 0 || !monto) return; // a medio teclear: no se toca nada
+    monto.value = numInput(valor, 2);
+    // Cotización desde cero desde el monto del caso: scenarioReq arma forward
+    // (deposit = ancla) o inverso (target = ancla + reversed:true).
+    const q = quoteEscenario();
+    if (!q || !q.ok) return;
+    _lastQuote = q;
+    updateDesgloseDerivados(q); // VARIABLE + filas derivadas (sin innerHTML)
+    // El ancla enfocada es la que se está tecleando: pisarla movería el caret y
+    // rompería el número (4 → «4.00» → 4.000…); fuera del foco se sincroniza.
+    const anclaInput = casoInput(anclaField());
+    if (anclaInput && document.activeElement !== anclaInput) anclaInput.value = numInput(q[anclaField()], 2);
+    renderEscenario();
+  }
+
+  // Al salir de la VARIABLE se normaliza el texto; si quedó vacía o en 0 se
+  // restaura el importe del quote vigente (lo mostrado y lo registrado no pueden
+  // divergir: confirmarOperacion registra los dos campos del desglose).
+  function normalizarVariable(input) {
+    const v = parseNumInput(input.value);
+    const actual = _lastQuote && _lastQuote.ok ? _lastQuote[variableField()] : null;
+    input.value = numInput(Number.isFinite(v) && v > 0 ? v : actual, 2);
+  }
+
+  // El ANCLA sigue la misma regla al perder el foco: un texto vacío o ≤ 0 no
+  // puede quedar visible (es lo que se registra). Se restaura el importe del
+  // quote vigente SIN recotizar: teclear un ancla válida ya recotizó en `input`.
+  function normalizarAncla(input) {
+    const v = parseNumInput(input.value);
+    if (Number.isFinite(v) && v > 0) return;
+    const actual = _lastQuote && _lastQuote.ok ? _lastQuote[anclaField()] : null;
+    input.value = numInput(actual, 2);
+  }
+
+  /* Listeners del desglose (§9). Delegación en el contenedor: sobrevive a los
+   * innerHTML de cada repintado, y dataset.bound evita acumular handlers porque
+   * renderResultado corre muchas veces. */
+  function bindCasoInputs(holder) {
+    if (!holder || !holder.addEventListener || holder.dataset.bound) return;
+    holder.dataset.bound = '1';
+    holder.addEventListener('input', function (ev) {
+      const input = casoInputDe(ev);
+      if (!input) return;
+      // ANCLA (§9.3): editar el ancla abre otra operación y se recotiza desde
+      // cero sin repintar la tarjeta (el botón y el foco sobreviven).
+      if (input.dataset.caseField === anclaField()) { aplicarNuevoAncla(input); return; }
+      if (input.dataset.caseField !== variableField()) return;
+      const v = parseNumInput(input.value);
+      if (!Number.isFinite(v) || v <= 0) return; // a medio teclear: no se toca nada
+      quoteConVariableFija(v);
+    });
+    holder.addEventListener('change', function (ev) {
+      const input = casoInputDe(ev);
+      if (!input) return;
+      if (input.dataset.caseField === variableField()) { normalizarVariable(input); return; }
+      if (input.dataset.caseField === anclaField()) normalizarAncla(input);
+    });
+  }
+
+  // §9: mientras el foco está en un importe del desglose, un repintado completo
+  // destruiría el nodo enfocado (foco y texto a medio teclear). Se sale sin
+  // pintar: la edición de los dos importes va por updateDesgloseDerivados.
+  function desgloseEnEdicion() {
+    const active = document.activeElement;
+    if (!active || !active.dataset || !active.dataset.caseField) return false;
+    const holder = el('casos-resultado');
+    for (let node = active; node; node = node.parentNode) if (node === holder) return true;
+    return false;
+  }
+
   function renderResultado() {
     const holder = el('casos-resultado');
     if (!holder) return;
+    if (desgloseEnEdicion()) return;
     const c = currenciesInPlay();
     if (!c) { holder.innerHTML = ''; return; }
     if (!S.fx) {
@@ -1658,6 +1867,8 @@
     // tiene tasas FX y mantiene su quoteCase legacy.
     const q = S.pairKey === 'USD/USD' ? quoteCase() : quoteEscenario();
     const reverse = !!(S.modo && !S.modo._fwd);
+    // El destacado (v big) es la VARIABLE de §9: la fila que se edita.
+    const bigField = variableField();
     const bigKey = reverse
       ? CASE_KEYS.deposit + ': ' + c.currencyIn
       : CASE_KEYS.delivered + ': ' + c.currencyOut;
@@ -1723,8 +1934,17 @@
 
       html = '<div class="card"><h2>Desglose del caso</h2>' +
         '<div class="grid2">' + casoRows(q, c).map(function (row) {
-          var cls = (row[0] === bigKey ? ' big' : ' num') + (row[2] ? ' ' + row[2] : '');
-          return '<div class="kv"><span class="k">' + esc(row[0]) + '</span><span class="v' + cls + '">' + row[1] + '</span></div>';
+          const isBig = row.field ? row.field === bigField : row.label === bigKey;
+          // §9: los dos importes son inputs; el resto sigue en spans, con data-k
+          // en los derivados para refrescarlos sin repintar la tarjeta.
+          if (row.field) {
+            return '<div class="kv"><span class="k">' + esc(row.label) + '</span>' +
+              '<input type="number" class="v num' + (isBig ? ' big' : '') + '" data-case-field="' + row.field +
+              '" value="' + esc(row.value) + '" step="any" inputmode="decimal" aria-label="' + esc(row.label) + '"></div>';
+          }
+          const cls = (isBig ? ' big' : ' num') + (row.cls ? ' ' + row.cls : '');
+          return '<div class="kv"' + (row.k ? ' data-k="' + row.k + '"' : '') + '><span class="k">' + esc(row.label) +
+            '</span><span class="v' + cls + '">' + row.text + '</span></div>';
         }).join('') + '</div>' +
         '<p class="muted hint">' + snapshotLine() + '</p>';
       const avisos = relevantWarnings(q, c);
@@ -1735,6 +1955,10 @@
         '</div>';
     }
     holder.innerHTML = html;
+    // El quote pintado es el quote vigente: lo consumen la edición en vivo (§9)
+    // y el modal de confirmación, sin recotizar por su cuenta.
+    if (q.ok) _lastQuote = q;
+    bindCasoInputs(holder);
     // Bind conv-suggestion buttons
     holder.querySelectorAll('[data-conv-suggestion]').forEach(function (btn) {
       if (!btn.dataset.bound) {
@@ -1754,7 +1978,13 @@
     try {
       const c = currenciesInPlay();
       if (!c) { toast('Error: no se pudo identificar las monedas del caso.'); return; }
-      const q = S.pairKey === 'USD/USD' ? quoteCase() : quoteEscenario();
+      // §9: con importes fijos (la VARIABLE se editó en el desglose) el modal
+      // abre con el quote de la corrida, no con uno recotizado: se registra
+      // exactamente lo que muestran los dos campos.
+      const fijo = _lastQuote && _lastQuote.ok && _lastQuote.fixedAmounts === true;
+      const q = fijo
+        ? _lastQuote
+        : (S.pairKey === 'USD/USD' ? quoteCase() : quoteEscenario());
       if (!q || !q.ok) { toast(q && q.error || 'No se puede cotizar: no se puede registrar.'); return; }
       showConfirmDialog(q, c);
     } catch (e) {
@@ -1995,8 +2225,13 @@
     if (!q || !q.ok) { bd.innerHTML = '<p class="warnline">No se pudo calcular.</p>'; return; }
 
     const isZelle = S.pairKey === 'USD/USD';
+    // Misma fórmula que derivadosDe (§9.6): con importes fijos el neto es
+    // entregado / destRate para que bruto − neto = plusvalía.
     const usdtNet = q.ok && !isZelle && Number.isFinite(q.grossUsd)
-      ? q.grossUsd * (1 - (q.commission || 0)) : null;
+      ? (q.fixedAmounts === true && q.rateInfo && Number.isFinite(q.rateInfo.destRate) && q.rateInfo.destRate > 0
+        ? q.delivered / q.rateInfo.destRate
+        : q.grossUsd * (1 - (q.commission || 0)))
+      : null;
 
     const rate = q.ok && q.rateInfo && q.rateInfo.rateInPerOut != null
       ? fmt(q.rateInfo.rateInPerOut, 4) + ' ' + esc(c.currencyOut) + ' por ' + esc(c.currencyIn)
@@ -2186,7 +2421,15 @@
       req = scenarioReq(); // modos, manual rates, comisión
       req.date = todayISO();
 
-      if (depositChangedNow && deliveredChangedNow) {
+      if (_lastQuote && _lastQuote.fixedAmounts === true) {
+        // §9: corrida con importes fijos (la VARIABLE se editó en el desglose) →
+        // se registra exactamente lo que muestran los dos campos: el ancla y el
+        // importe fijado, sin target (el motor no re-deriva el ancla) y con
+        // `reversed` para que meta.case.ancla declare el modo (§9).
+        delete req.target; // sin target el motor no re-deriva el ancla
+        req.deposit = _lastQuote.deposit;
+        req.deliveredFixed = _lastQuote.delivered;
+      } else if (depositChangedNow && deliveredChangedNow) {
         // Ambos cambió el usuario: usar sus valores directos
         req.deposit = finalDeposit;
         req.target = finalDelivered;
@@ -2222,6 +2465,9 @@
     }
   }
   CT.confirmarOperacion = confirmarOperacion;
+  // Lectura del quote vigente (el que pinta el desglose): lo comparten la
+  // edición en vivo de §9 y el modal; expuesto para inspección y pruebas.
+  CT.lastQuote = function () { return _lastQuote; };
 
   function renderPairSelects() {
     const a = el('casos-pair-a'), b = el('casos-pair-b');

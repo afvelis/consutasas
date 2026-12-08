@@ -138,6 +138,24 @@ body.phone-mode .card {
   overflow-wrap: anywhere;
 }
 .kv .v.big { font-size: 1.35rem; }
+/* §9: los dos importes editables del desglose. La regla global de `input`
+ * (ancho 100 %, min-height 48px, padding 10/12) rompe la rejilla .kv: dentro de
+ * la fila se iguala al span .v al que sustituye (tipografía y alineación).
+ * Alineación a la IZQUIERDA: los span .v hermanos son bloques sin text-align
+ * (arrancan a la izquierda); con `right` los dos importes editables quedaban en
+ * una columna desalineada respecto al resto del desglose. */
+.kv input.v.num {
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  padding: 2px 4px;
+  border-radius: 6px;
+  font-size: 1rem;
+  font-weight: 600;
+  font-family: inherit;
+  text-align: left;
+}
+.kv input.v.big { font-size: 1.35rem; }
 
 .rowline {
   display: flex;
@@ -463,6 +481,8 @@ body.phone-mode .navbtn {
 
 @media (min-width: 480px) {
   .kv .v.big { font-size: 1.5rem; }
+  /* §9: el importe editable destacado sigue la misma escala que el span. */
+  .kv input.v.big { font-size: 1.5rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

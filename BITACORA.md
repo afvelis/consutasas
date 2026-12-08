@@ -240,3 +240,26 @@
     independiente en /tmp con las cinco entregas (28.000 · 28.125,71 · 28.300 ·
     30.571,43 · 32.000): 87/87 identidades PASA.
   · Gate: `webapp/test/run-all.js` → 11 suites · 927 ✓ · 0 ✗ (antes 10 suites · 871 ✓).
+- [2026-12-08] BLOQUE B2 (UI) — inputs editables en el «Desglose del caso» (B2b + B2c).
+  · El desglose expone «Cliente deposita» y «Tú entregas» como `<input
+    data-case-field>` cuando el quote es de escenario (Zelle sigue con spans: no
+    tiene tasas FX ni ancla/variable). El ANCLA la manda el modo — depósito en
+    forward, entrega en inverso (`anclaField()` / `variableField()` según
+    `S.modo._fwd`) — y la VARIABLE recalcula en vivo sin repintar la tarjeta:
+    `updateDesgloseDerivados(q)` reescribe sólo las filas derivadas (`k`) por
+    `textContent`, sin `innerHTML`, así el foco y el caret del input nunca se
+    pierden.
+  · Editar la VARIABLE recotiza sin `target` con `deliveredFixed`: el motor usa
+    los dos importes tal cual (§9), de modo que `confirmarOperacion` registra
+    exactamente lo mostrado en los dos campos. Se conserva `reversed` para que
+    `meta.case.ancla` declare el modo y se persiste `meta.case.variableEditada`.
+  · «USDT neto» con importes fijos deja de ser `grossUsd × (1 − comisión)` y pasa
+    a `entrega / tasa` (`q.delivered / q.rateInfo.destRate`), única forma de que
+    bruto − neto coincida con la plusvalía del motor.
+  · Editar el ANCLA equivale a abrir otra operación: se recotiza desde cero y la
+    VARIABLE vuelve a su valor derivado; al PERDER EL FOCO el ancla se normaliza
+    con `numInput(_, 2)` (sólo si no está enfocada, para no mover el caret).
+  · Guard `desgloseEnEdicion()`: mientras hay un input del desglose enfocado, el
+    repintado de la pestaña no pisa el DOM que se está editando.
+  · Gate: `webapp/test/run-all.js` → 11 suites · 946 ✓ · 0 ✗ (antes 11 suites ·
+    927 ✓; ui-tests pasa de 224 a 243 checks).

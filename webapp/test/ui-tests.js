@@ -22,6 +22,18 @@
  * persistencia de modos/manuales en `ct_caso`, aviso sin ads, reset por par y
  * oculto en USD/USD; UNA sola cotización: el desglose y el registro del caso
  * consumen el mismo quote caseQuoteScenario).
+ * B2b (§9 del BRIEF): ANCLA + VARIABLE editables en el «Desglose del caso» —
+ * los dos importes son <input> en pares fiat (spans en Zelle), la VARIABLE
+ * recotiza en vivo con el ancla intacta (sin repintar la tarjeta y sin perder
+ * el foco), el ANCLA abre otra operación (#casos-monto = nueva ancla), el guard
+ * anti-repintado respeta el foco y la operación registra exactamente lo que
+ * muestran los dos campos.
+ * B2c: editar el ANCLA usa el mismo camino sin repintado que la VARIABLE (mismo
+ * innerHTML, botón y foco intactos, #casos-monto = ancla tecleada) y el ancla se
+ * declara según el modo (forward 'deposit', inverso 'delivered').
+ * §9.6: con importes fijos «USDT neto» = entrega / tasa de la entrega (bruto −
+ * neto = plusvalía) y al perder el foco un ANCLA vacía se restaura al importe
+ * del quote vigente sin recotizar.
  */
 
 'use strict';
@@ -32,6 +44,7 @@ const vm = require('vm');
 
 const engine = require('../assets/engine.js');
 const appSrc = fs.readFileSync(path.join(__dirname, '..', 'assets', 'app.js'), 'utf8');
+const engineSrc = fs.readFileSync(path.join(__dirname, '..', 'assets', 'engine.js'), 'utf8');
 const indexSrc = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
 let failures = 0, checks = 0;
@@ -68,6 +81,46 @@ const FIXTURE = {
 /* ================= DOM simulado ================= */
 const htmlLog = {}; // id → último innerHTML (para el chequeo "sin inline")
 
+/* Nodos del desglose derivados del HTML pintado (el stub no interpreta HTML):
+ * `data-case-field` → el importe editable (value/dataset, como un input real) y
+ * `data-k` → la fila .kv con su span .v dentro. Se cachean por innerHTML: lo
+ * escrito en ellos persiste hasta el próximo repintado, igual que en el DOM. */
+function parseCasoNodes(host) {
+  const html = host.innerHTML;
+  host.__derivedHtml = html;
+  host.__derivedKv = [];
+  host.__derivedFields = {};
+  const attrs = function (tag) {
+    const out = {};
+    (tag.match(/([a-z-]+)="([^"]*)"/g) || []).forEach(function (a) {
+      const i = a.indexOf('=');
+      out[a.slice(0, i)] = a.slice(i + 2, -1);
+    });
+    return out;
+  };
+  (html.match(/<input[^>]*>/g) || []).forEach(function (tag) {
+    const a = attrs(tag);
+    if (!a['data-case-field']) return;
+    host.__derivedFields[a['data-case-field']] = {
+      dataset: { caseField: a['data-case-field'] },
+      value: a.value || '',
+      className: a.class || '',
+      parentNode: host,
+      addEventListener: function () {},
+      getAttribute: function (k) { return a[k] != null ? a[k] : null; }
+    };
+  });
+  (html.match(/<div class="kv"[^>]*data-k="[^"]*">[\s\S]*?<\/div>/g) || []).forEach(function (block) {
+    const a = attrs(block.slice(0, block.indexOf('>')));
+    const m = block.match(/<span class="(v[^"]*)">([\s\S]*?)<\/span>/);
+    const valueEl = { className: m ? m[1] : 'v', textContent: m ? m[2] : '' };
+    host.__derivedKv.push({
+      dataset: { k: a['data-k'] },
+      querySelector: function (sel) { return sel === '.v' ? valueEl : null; }
+    });
+  });
+}
+
 function makeEl(id) {
   const listeners = {};
   const attrs = {};
@@ -95,7 +148,14 @@ function makeEl(id) {
     setAttribute(k, v) { attrs[k] = String(v); },
     getAttribute(k) { return attrs[k] || null; },
     addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
-    querySelectorAll() { return []; },
+    querySelectorAll(sel) {
+      const wantsKv = sel === '[data-k]' || sel === '.kv[data-k]';
+      const wantsField = sel === '[data-case-field]';
+      if (!wantsKv && !wantsField) return [];
+      if (el.__derivedHtml !== el.innerHTML) parseCasoNodes(el);
+      if (wantsKv) return el.__derivedKv || [];
+      return Object.keys(el.__derivedFields || {}).map(k => el.__derivedFields[k]);
+    },
     appendChild() {}, remove() {}, click() {}, reset() {}, focus() {},
     // showConfirmDialog hace dialog.scrollIntoView({behavior:'smooth'}) al abrir
     // el modal de 2 pasos; sin este método el try/catch de registrarCaso se
@@ -110,6 +170,8 @@ function makeEl(id) {
 const byId = new Map();
 const documentStub = {
   readyState: 'complete',
+  // §9 (B2b): el guard anti-repintado del desglose mira document.activeElement.
+  activeElement: null,
   getElementById(id) {
     if (!byId.has(id)) byId.set(id, makeEl(id));
     return byId.get(id);
@@ -201,6 +263,18 @@ try {
     return dialog.hidden === true;
   }
 
+  /* §9 (B2b): en los pares fiat los dos importes del «Desglose del caso» son
+   * <input type="number"> (importe crudo, sin separador de miles); en Zelle
+   * siguen siendo spans. Este extractor devuelve el importe de un campo en
+   * ambos formatos para que los asserts de montos no dependan del markup. */
+  function casoAmount(html, field) {
+    const inp = html.match(new RegExp('data-case-field="' + field + '"[^>]*value="([0-9.]+)"'));
+    if (inp) return parseFloat(inp[1]);
+    const label = field === 'deposit' ? 'Cliente deposita' : 'Tú entregas';
+    const span = html.match(new RegExp('<span class="k">' + label + ': [A-Z]+</span><span class="v[^"]*">[^<]*?([0-9][0-9.,]*)</span>'));
+    return span ? parseFloat(span[1].replace(/\./g, '').replace(',', '.')) : NaN;
+  }
+
   /* ---- index.html: CSP con el Worker, api.github.com y raw.githubusercontent.com ----
    * Comprobaciones estáticas sobre el archivo servido: van al principio, antes de
    * cualquier llamada a registrarCaso(), porque el fallo de ese check corta la
@@ -280,7 +354,8 @@ try {
   sandbox.document.getElementById('casos-tercero').checked = true;
   CT.renderResultado();
   const resHtml = sandbox.document.getElementById('casos-resultado').innerHTML;
-  check('PEN→VES 3700: entregas 1.081.457,14 Bs (quote del panel @7% Mejor, compra 3,5 / venta 1.100 sin 2%)', resHtml.indexOf('1.081.457,14') >= 0, resHtml.slice(0, 400));
+  check('PEN→VES 3700: entregas 1.081.457,14 Bs (quote del panel @7% Mejor, compra 3,5 / venta 1.100 sin 2%)',
+    Math.abs(casoAmount(resHtml, 'delivered') - 1081457.14) < 0.005, resHtml.slice(0, 400));
   check('desglose: cliente deposita / tú entregas / tasa pactada',
     /Cliente deposita/.test(resHtml) && /Tú entregas/.test(resHtml) && /Tasa pactada/.test(resHtml));
   check('desglose: USDT bruto/neto + plusvalía/diezmo/tercero/neto',
@@ -296,7 +371,8 @@ try {
   sandbox.document.getElementById('casos-monto').value = '100';
   CT.renderResultado();
   const res100 = sandbox.document.getElementById('casos-resultado').innerHTML;
-  check('PEN→VES 100: entregas 29.228,57 Bs (quote del panel @7% Mejor, venta 1.100 sin 2%)', res100.indexOf('29.228,57') >= 0, res100.slice(0, 400));
+  check('PEN→VES 100: entregas 29.228,57 Bs (quote del panel @7% Mejor, venta 1.100 sin 2%)',
+    Math.abs(casoAmount(res100, 'delivered') - 29228.57) < 0.005, res100.slice(0, 400));
   check('desglose sin cotización duplicada: no aparece la cifra del 2% eliminado (28.644,00 con venta 1.078)',
     res100.indexOf('28.644,00') < 0, res100.slice(0, 200));
   check('desglose declara moneda explícita: Cliente deposita: PEN / Tú entregas: VES',
@@ -444,7 +520,7 @@ try {
     sandbox.document.getElementById('casos-escenario').innerHTML.slice(0, 400));
   const resAdsBest = sandbox.document.getElementById('casos-resultado').innerHTML;
   check('P0: setEscenarioModo(dest, best) repinta el desglose: 26.784,00 y ya no 28.644,00 (ni cifra del 2%)',
-    resAdsBest.indexOf('26.784,00') >= 0 && resAdsBest.indexOf('28.644,00') < 0,
+    Math.abs(casoAmount(resAdsBest, 'delivered') - 26784) < 0.005 && resAdsBest.indexOf('28.644,00') < 0,
     resAdsBest.slice(0, 400));
   const stAds = CT.S.ledger;
   const ledBackup = JSON.parse(JSON.stringify(stAds));
@@ -557,14 +633,14 @@ try {
   check('3c: cambiar modo repinta el desglose con el MISMO quote Máximo (entregado = motor con compra 4.040 y comisión 8%)',
     (() => {
       const resMaxNV = sandbox.document.getElementById('casos-resultado').innerHTML;
-      const mDeliv = resMaxNV.match(/T&uacute; entregas: PEN<\/span><span class="v big">S\/ ([\d.,]+)/) ||
-        resMaxNV.match(/Tú entregas: PEN<\/span><span class="v big">S\/ ([\d.,]+)/);
+      // B2b (§9): la entrega es un <input> editable → el importe sale del value.
+      const mDeliv = resMaxNV.match(/data-case-field="delivered"[^>]*value="([0-9.]+)"/);
       const fxNq = engine.buildFx(ratesAdsNoVes);
       fxNq.pairs = { COP: { ads: ratesAdsNoVes.pairs.COP.ads.compra }, PEN: { ads: ratesAdsNoVes.pairs.PEN.ads.venta } };
       const qMaxCalc = engine.caseQuoteScenario(sandbox.CT.S.ledger.settings, fxNq, { pair: ['PEN', 'COP'], direction: 'BA', deposit: 100,
         originMode: 'max', destMode: 'best', vesSafetyPct: 0, destSafetyPct: 0, commissionPct: 0.08, terceroOn: false });
       if (!mDeliv) return false;
-      const parsed = parseFloat(mDeliv[1].replace(/\./g, '').replace(',', '.'));
+      const parsed = parseFloat(mDeliv[1]);
       return Math.abs(parsed - qMaxCalc.delivered) < 0.005;
     })(), 'ver detalle en consola');
   // Reset por par: 3e — el default es Mejor en cualquier par (sin 2%).
@@ -770,11 +846,12 @@ try {
     /2,73 %/.test(livePanel) && livePanel.indexOf('1.070,00') >= 0,
     livePanel.slice(0, 600));
   check('3f live: el desglose cotiza con la manual (venta 1.070 → monto final 28.431,43, no 29.228,57)',
-    liveResult.indexOf('28.431,43') >= 0 && liveResult.indexOf('29.228,57') < 0,
+    Math.abs(casoAmount(liveResult, 'delivered') - 28431.43) < 0.005 &&
+    Math.abs(casoAmount(liveResult, 'delivered') - 29228.57) > 0.5,
     liveResult.slice(0, 500));
   check('3f live: limpiar la manual repinta al valor del sistema (29.228,57)',
     (escDmIn.value = '', typeManual('casos-esc-dest-manual'),
-      sandbox.document.getElementById('casos-resultado').innerHTML.indexOf('29.228,57') >= 0),
+      Math.abs(casoAmount(sandbox.document.getElementById('casos-resultado').innerHTML, 'delivered') - 29228.57) < 0.005),
     sandbox.document.getElementById('casos-resultado').innerHTML.slice(0, 400));
   escOmIn.value = '3.4';
   typeManual('casos-esc-origin-manual');
@@ -1000,11 +1077,14 @@ try {
   sandbox.document.getElementById('casos-monto').value = '1081457.14';
   CT.renderResultado();
   const resRev = sandbox.document.getElementById('casos-resultado').innerHTML;
-  check('inverso: muestra “Cliente deposita” con 3.700,00 PEN calculado', resRev.indexOf('3.700,00') >= 0 && /Cliente deposita/.test(resRev));
-  check('inverso: entrega fijada = target (1.081.457,14 VES)', resRev.indexOf('1.081.457,14') >= 0);
+  check('inverso: muestra “Cliente deposita” con 3.700,00 PEN calculado', /Cliente deposita/.test(resRev) &&
+    Math.abs(casoAmount(resRev, 'deposit') - 3700) < 0.005);
+  check('inverso: entrega fijada = target (1.081.457,14 VES)',
+    Math.abs(casoAmount(resRev, 'delivered') - 1081457.14) < 0.005);
   check('inverso: destacado (big) en “Cliente deposita”', (() => {
-    const m = resRev.match(/<span class="k">Cliente deposita: PEN<\/span><span class="v big/);
-    return !!m;
+    // B2b (§9): el importe es un <input> (la VARIABLE del modo inverso); el
+    // destacado se marca con la clase big y el orden de atributos del input.
+    return /<span class="k">Cliente deposita: PEN<\/span><input[^>]*class="v num big"[^>]*data-case-field="deposit"/.test(resRev);
   })());
   const movsBeforeRev = st.movements.length;
   sandbox.document.getElementById('casos-cuenta-in').value = 'peru';
@@ -1059,6 +1139,225 @@ try {
   check('USD/USD 320→305: depósito declarado USD (Cliente deposita: USD 320,00)',
     /Cliente deposita: USD/.test(resZf) && resZf.indexOf('320,00') >= 0);
   sandbox.document.getElementById('casos-override').value = '';
+
+  /* ---- §9 (B2b): ANCLA + VARIABLE editables en el «Desglose del caso» ----
+   * Par fiat PEN→VES 3.700 en forward (ba-fwd): el ANCLA es el depósito y la
+   * VARIABLE la entrega. Los dos importes son <input type="number">:
+   *   - input  en la VARIABLE → recotiza en vivo con el ancla intacta;
+   *   - change en el ANCLA    → abre otra operación (#casos-monto = ancla) y la
+   *                             variable vuelve a su valor calculado.
+   * Zelle (USD/USD) queda como estaba: spans, margen/override. */
+  CT.selectPair('VES/PEN');
+  CT.setModo('ba-fwd');
+  sandbox.document.getElementById('casos-monto').value = '3700';
+  sandbox.document.getElementById('casos-esc-comision').value = '7';
+  CT.renderTab('casos');
+  const resHolder = sandbox.document.getElementById('casos-resultado');
+  const casoInput = function (field) {
+    return (resHolder.querySelectorAll('[data-case-field]') || []).filter(function (n) {
+      return n.dataset.caseField === field;
+    })[0] || null;
+  };
+  const casoKv = function (key) {
+    return (resHolder.querySelectorAll('.kv[data-k]') || []).filter(function (n) {
+      return n.dataset.k === key;
+    })[0] || null;
+  };
+  const casoKvText = function (key) {
+    const kv = casoKv(key);
+    const v = kv && kv.querySelector('.v');
+    return v ? v.textContent : '';
+  };
+  // Dispara los listeners reales del desglose (delegados en el contenedor).
+  const fireCaso = function (type, field) {
+    const input = casoInput(field);
+    (resHolder.__listeners[type] || []).forEach(function (fn) { fn({ target: input }); });
+  };
+  check('§9.1: los dos importes del desglose son <input> y muestran el quote (depósito 3.700 / entrega 1.081.457,14)',
+    !!casoInput('deposit') && !!casoInput('delivered') &&
+    parseFloat(casoInput('deposit').value) === 3700 &&
+    Math.abs(parseFloat(casoInput('delivered').value) - 1081457.14) < 0.005,
+    (resHolder.innerHTML.match(/<input[^>]*data-case-field[^>]*>/g) || []).join(' '));
+  check('§9.1: las 7 filas derivadas llevan data-k (tasa/usdt-bruto/usdt-neto/plusvalía/diezmo/tercero/neto)',
+    ['tasa', 'usdt-bruto', 'usdt-neto', 'plusvalia', 'diezmo', 'tercero', 'neto'].every(function (k) {
+      return !!casoKv(k);
+    }), (resHolder.innerHTML.match(/data-k="[^"]*"/g) || []).join(' '));
+
+  // (2) VARIABLE: teclear 1.080.000 VES a entregar. El ANCLA (3.700 PEN) no se
+  // mueve y el desglose se recalcula en vivo con las fórmulas de §9.6:
+  // P = round2(3700/3,5 − 1080000/1100) · T = round2(P×0,25) ·
+  // D = round3((P−T)×0,1) · Neto = round3(P−D−T).
+  const htmlAntesLive = resHolder.innerHTML;
+  casoInput('delivered').value = '1080000';
+  fireCaso('input', 'delivered');
+  const P = Math.round((3700 / 3.5 - 1080000 / 1100) * 100) / 100;
+  const T = Math.round(P * 0.25 * 100) / 100;
+  const D = Math.round((P - T) * 0.1 * 1000) / 1000;
+  const netoEsp = Math.round((P - D - T) * 1000) / 1000;
+  check('§9.2: editar la VARIABLE recalcula en vivo (neto = P − D − T = ' + CT.fmtUsd(netoEsp) + ') y deja el ANCLA en 3.700',
+    Math.abs(parseFloat(casoInput('delivered').value) - 1080000) < 0.005 &&
+    parseFloat(casoInput('deposit').value) === 3700 &&
+    casoKvText('neto') === CT.fmtUsd(netoEsp) &&
+    casoKvText('plusvalia') === CT.fmtUsd(P) &&
+    casoKvText('diezmo') === CT.fmtUsd(D) &&
+    casoKvText('tercero') === CT.fmtUsd(T),
+    JSON.stringify({ neto: casoKvText('neto'), esperado: CT.fmtUsd(netoEsp), P: P, T: T, D: D }));
+  /* P1 (§9.6): con importes fijos el «USDT neto» es entregado / tasa de la
+   * entrega, no bruto × (1 − comisión). Calculado desde el bruto, bruto − neto
+   * deja de dar la plusvalía mostrada (983,1429 frente a 981,8182). */
+  const usdtNetoFijo = 1080000 / 1100;
+  const usdtNetoComision = CT.lastQuote().grossUsd * (1 - (CT.lastQuote().commission || 0));
+  const brutoMenosNeto = CT.lastQuote().grossUsd - usdtNetoFijo;
+  check('§9.6: «USDT neto» con importes fijos = entrega / tasa (' + CT.fmtUsd(usdtNetoFijo) + ', no ' + CT.fmtUsd(usdtNetoComision) + ') y bruto − neto = plusvalía (' + CT.fmtUsd(P) + ')',
+    casoKvText('usdt-neto') === CT.fmtUsd(usdtNetoFijo) &&
+    casoKvText('usdt-neto') !== CT.fmtUsd(usdtNetoComision) &&
+    Math.abs(brutoMenosNeto - P) < 0.01 &&
+    casoKvText('plusvalia') === CT.fmtUsd(P),
+    JSON.stringify({ neto: casoKvText('usdt-neto'), esperado: CT.fmtUsd(usdtNetoFijo), antes: CT.fmtUsd(usdtNetoComision), brutoMenosNeto: brutoMenosNeto, plusvalia: P }));
+  check('§9.2: la edición en vivo NO repinta la tarjeta (mismo innerHTML, el foco no se pierde)',
+    resHolder.innerHTML === htmlAntesLive);
+  check('§9.4: la corrida con la variable editada lleva importes fijos (fixedAmounts = true, depósito 3.700 / entrega 1.080.000)',
+    !!CT.lastQuote() && CT.lastQuote().fixedAmounts === true &&
+    CT.lastQuote().deposit === 3700 && CT.lastQuote().delivered === 1080000,
+    JSON.stringify(CT.lastQuote() && { fixedAmounts: CT.lastQuote().fixedAmounts, deposit: CT.lastQuote().deposit, delivered: CT.lastQuote().delivered }));
+  check('§9.4 (B2c): forward con variable fijada no se recotiza en inverso (entrega = 1.080.000 tecleado, depósito = 3.700 del ancla, reversed = false)',
+    !!CT.lastQuote() && CT.lastQuote().reversed === false &&
+    CT.lastQuote().delivered === 1080000 && CT.lastQuote().deposit === 3700 &&
+    CT.lastQuote().scenario.ancla === 'deposit',
+    JSON.stringify(CT.lastQuote() && { reversed: CT.lastQuote().reversed, deposit: CT.lastQuote().deposit, delivered: CT.lastQuote().delivered, ancla: CT.lastQuote().scenario.ancla }));
+  /* B2c: la rama `deliveredFixed` de caseQuoteScenario retorna ANTES de la rama
+   * inversa (`reversed && target > 0`), así que llevar `reversed` en una corrida
+   * con importes fijos sólo declara el ancla y no recotiza nada. Se verifica en
+   * el fuente (orden de las ramas) y en el comportamiento (mismos importes con
+   * y sin `reversed`). */
+  const ramaFija = engineSrc.indexOf('if (deliveredFixed != null) {');
+  const ramaInversa = engineSrc.indexOf('if (reversed && target != null && target > 0) {');
+  const ordenRamas = ramaFija >= 0 && ramaInversa > ramaFija;
+  const reqFijo = { pair: ['PEN', 'VES'], direction: 'AB', deposit: 3700, deliveredFixed: 1080000 };
+  const qFijoFwd = engine.caseQuoteScenario(CT.S.ledger.settings, CT.S.fx, Object.assign({}, reqFijo));
+  const qFijoRev = engine.caseQuoteScenario(CT.S.ledger.settings, CT.S.fx, Object.assign({}, reqFijo, { reversed: true }));
+  check('§9.4 (B2c): `deliveredFixed` retorna antes de la rama inversa y `reversed` sólo declara el ancla (importes idénticos)',
+    ordenRamas && qFijoFwd.ok && qFijoRev.ok &&
+    qFijoFwd.deposit === qFijoRev.deposit && qFijoFwd.delivered === qFijoRev.delivered &&
+    qFijoFwd.grossUsd === qFijoRev.grossUsd && qFijoFwd.neto === qFijoRev.neto &&
+    qFijoFwd.scenario.ancla === 'deposit' && qFijoRev.scenario.ancla === 'delivered',
+    JSON.stringify({ ordenRamas: ordenRamas, fwd: qFijoFwd.scenario, rev: qFijoRev.scenario, neto: [qFijoFwd.neto, qFijoRev.neto] }));
+
+  // §9.5: registrar anota exactamente lo que muestran los dos campos.
+  const movsBefore9 = st.movements.length;
+  sandbox.document.getElementById('casos-cuenta-in').value = 'peru';
+  sandbox.document.getElementById('casos-cuenta-out').value = 'efectivo-ves';
+  sandbox.document.getElementById('casos-obs').value = 'prueba §9';
+  CT.registrarCaso();
+  const modal9 = sandbox.document.getElementById('dialog-confirm-op').hidden === false;
+  confirmar(sandbox);
+  const mv9 = st.movements[st.movements.length - 1];
+  check('§9.5: confirmar registra lo mostrado (in 3.700 PEN / out 1.080.000 VES) con meta.case.variableEditada',
+    modal9 && st.movements.length === movsBefore9 + 1 &&
+    mv9.in.amount === 3700 && mv9.out.amount === 1080000 &&
+    mv9.meta.case.variableEditada === true && mv9.meta.case.commissionUsd != null,
+    JSON.stringify({ in: mv9.in.amount, out: mv9.out.amount, meta: mv9.meta.case.variableEditada }));
+  check('§9.5 (B2c): el caso forward con variable fijada declara ancla = deposit (meta.case.ancla)',
+    mv9.meta.case.ancla === 'deposit', JSON.stringify({ ancla: mv9.meta.case.ancla }));
+
+  // (3) ANCLA: cambiar el depósito a 4.000 = abrir otra operación → #casos-monto
+  // pasa a 4.000 y la VARIABLE vuelve al valor calculado (no a 1.080.000).
+  // B2c: sin repintado (el blur del `input` no puede destruir el botón
+  // «Registrar operación»), así que se leen los inputs vivos del desglose.
+  const htmlAntesAncla = resHolder.innerHTML;
+  casoInput('deposit').value = '4000';
+  fireCaso('input', 'deposit');
+  const deliv4000 = Math.round((4000 / 3.5) * 0.93 * 1100 * 100) / 100;
+  check('§9.3: editar el ANCLA recotiza desde cero (entrega = ' + CT.fmt(deliv4000, 2) + ', no 1.080.000) y deja #casos-monto = 4.000',
+    Math.abs(parseFloat(casoInput('deposit').value) - 4000) < 0.005 &&
+    Math.abs(parseFloat(casoInput('delivered').value) - deliv4000) < 0.005 &&
+    Math.abs(parseFloat(casoInput('delivered').value) - 1080000) > 0.5 &&
+    parseFloat(sandbox.document.getElementById('casos-monto').value) === 4000,
+    JSON.stringify({ deposit: casoInput('deposit').value, delivered: casoInput('delivered').value, monto: sandbox.document.getElementById('casos-monto').value }));
+  check('§9.3 (B2c): editar el ANCLA NO repinta la tarjeta (mismo innerHTML: el botón y el foco sobreviven) y sincroniza los dos inputs con el nuevo quote',
+    resHolder.innerHTML === htmlAntesAncla &&
+    !!CT.lastQuote() && CT.lastQuote().deposit === 4000 &&
+    Math.abs(parseFloat(casoInput('deposit').value) - CT.lastQuote().deposit) < 0.005 &&
+    Math.abs(parseFloat(casoInput('delivered').value) - CT.lastQuote().delivered) < 0.005 &&
+    casoKvText('neto') === CT.fmtUsd(CT.lastQuote().neto),
+    JSON.stringify({ repintado: resHolder.innerHTML !== htmlAntesAncla, deposit: casoInput('deposit').value, delivered: casoInput('delivered').value, neto: casoKvText('neto') }));
+  check('§9.4: tras cambiar el ancla la corrida ya no tiene importes fijos (fixedAmounts undefined)',
+    !!CT.lastQuote() && CT.lastQuote().fixedAmounts === undefined,
+    JSON.stringify(CT.lastQuote() && { fixedAmounts: CT.lastQuote().fixedAmounts }));
+  /* P2: salir del ANCLA con el campo vacío no puede dejar en pantalla un valor
+   * inválido (el input es lo que se registra): se restaura el importe del quote
+   * vigente sin recotizar. */
+  const anclaVigente = CT.lastQuote().deposit;
+  const entregaVigente = CT.lastQuote().delivered;
+  casoInput('deposit').value = '';
+  fireCaso('change', 'deposit');
+  const anclaRestaurada = parseFloat(casoInput('deposit').value);
+  check('§9.3: el ANCLA vacía se normaliza al perder el foco (restaura ' + CT.fmt(anclaVigente, 2) + ' del quote vigente, sin recotizar)',
+    anclaRestaurada === anclaVigente && anclaRestaurada > 0 &&
+    CT.lastQuote().deposit === anclaVigente && CT.lastQuote().delivered === entregaVigente,
+    JSON.stringify({ ancla: casoInput('deposit').value, esperado: anclaVigente, quote: [CT.lastQuote().deposit, CT.lastQuote().delivered] }));
+
+  /* §9: guard anti-repintado — con el foco dentro de un importe del desglose un
+   * re-render completo no repinta (perdería el foco y el texto a medio teclear). */
+  const htmlAntesGuard = resHolder.innerHTML;
+  sandbox.document.activeElement = casoInput('delivered');
+  sandbox.document.getElementById('casos-monto').value = '5000';
+  CT.renderResultado();
+  const sinRepintar = resHolder.innerHTML === htmlAntesGuard;
+  sandbox.document.activeElement = null;
+  CT.renderResultado(); // sin foco: repinta con el monto nuevo
+  check('§9: guard anti-repintado: con el foco en un importe del desglose no se repinta (y sin foco sí)',
+    sinRepintar && resHolder.innerHTML !== htmlAntesGuard,
+    'sinRepintar=' + sinRepintar + ' cambioSinFoco=' + (resHolder.innerHTML !== htmlAntesGuard));
+
+  /* §9 inverso: el ANCLA es la ENTREGA y la VARIABLE el DEPÓSITO. Misma
+   * mecánica: editar el depósito no mueve la entrega ancla. */
+  CT.setModo('ba-rev');
+  sandbox.document.getElementById('casos-monto').value = '1081457.14';
+  CT.renderResultado();
+  check('§9 inverso: ancla = entrega (1.081.457,14 VES) y variable = depósito (3.700 PEN)',
+    Math.abs(parseFloat(casoInput('delivered').value) - 1081457.14) < 0.005 &&
+    parseFloat(casoInput('deposit').value) === 3700 &&
+    /class="v num big" data-case-field="deposit"/.test(resHolder.innerHTML),
+    resHolder.innerHTML.slice(0, 500));
+  casoInput('deposit').value = '3600';
+  fireCaso('input', 'deposit');
+  const Pi = Math.round((3600 / 3.5 - 1081457.14 / 1100) * 100) / 100;
+  const Ti = Math.round(Pi * 0.25 * 100) / 100;
+  const Di = Math.round((Pi - Ti) * 0.1 * 1000) / 1000;
+  const netoInv = Math.round((Pi - Di - Ti) * 1000) / 1000;
+  check('§9 inverso: editar el depósito recotiza en vivo y deja la entrega ancla en 1.081.457,14',
+    Math.abs(parseFloat(casoInput('deposit').value) - 3600) < 0.005 &&
+    Math.abs(parseFloat(casoInput('delivered').value) - 1081457.14) < 0.005 &&
+    casoKvText('neto') === CT.fmtUsd(netoInv) &&
+    CT.lastQuote().fixedAmounts === true && CT.lastQuote().deposit === 3600 &&
+    CT.lastQuote().delivered === 1081457.14,
+    JSON.stringify({ deposit: casoInput('deposit').value, delivered: casoInput('delivered').value, neto: casoKvText('neto') }));
+
+  // B2c: en inverso el ancla es la ENTREGA; el movimiento debe declararlo así en
+  // meta.case (antes se declaraba siempre 'deposit').
+  const movsBeforeInv9 = st.movements.length;
+  CT.registrarCaso();
+  const modalInv9 = sandbox.document.getElementById('dialog-confirm-op').hidden === false;
+  confirmar(sandbox);
+  const mvInv9 = st.movements[st.movements.length - 1];
+  check('§9 inverso (B2c): el caso con variable fijada declara ancla = delivered (meta.case.ancla)',
+    modalInv9 && st.movements.length === movsBeforeInv9 + 1 &&
+    mvInv9.meta.case.ancla === 'delivered' && mvInv9.meta.case.variableEditada === true,
+    JSON.stringify({ abierto: modalInv9, ancla: mvInv9 && mvInv9.meta.case.ancla, movs: st.movements.length - movsBeforeInv9 }));
+
+  /* §9: regresión Zelle (USD/USD) — sin importes editables: spans y margen. */
+  CT.selectPair('USD/USD');
+  CT.setModo('zelle-fwd');
+  sandbox.document.getElementById('casos-margin').value = '7';
+  sandbox.document.getElementById('casos-monto').value = '320';
+  CT.renderTab('casos');
+  const resZ9 = resHolder.innerHTML;
+  check('§9: Zelle USD/USD sigue sin importes editables (sin data-case-field) y en spans',
+    resZ9.indexOf('data-case-field') < 0 &&
+    /<span class="k">Cliente deposita: USD<\/span><span class="v num">/.test(resZ9) &&
+    /<span class="k">Tú entregas: USD<\/span><span class="v big">/.test(resZ9),
+    resZ9.slice(0, 400));
 
   /* ---- par referencial EUR (customPair) ---- */
   st.settings.customPairs.push(['VES', 'EUR']);
