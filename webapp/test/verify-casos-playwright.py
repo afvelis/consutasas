@@ -123,10 +123,11 @@ class RatesModel:
         return [a for a in (((self.pairs.get(code) or {}).get("ads") or {}).get(side) or [])
                 if _num(a.get("price")) is not None]
 
-    BEST_REF_USD = 40.0
+    BEST_REF_LADDER = [40, 80, 160, 320, 640, 1280]
 
-    def _executable(self, code, side, amount_usd):
-        ads = self.book(code, side)
+    def _executable(self, ads, amount_usd):
+        """Anuncios ejecutables a un monto USD (adsExecutable del motor):
+        min ≤ amt·price ≤ max y available ≥ amt."""
         ex = []
         for a in ads:
             price = _num(a.get("price"))
@@ -141,12 +142,24 @@ class RatesModel:
             ex.append(price)
         return ex
 
+    def best_ref_for(self, ads, side):
+        """Primer tramo de BEST_REF_LADDER con al menos un anuncio ejecutable a ese
+        monto (mismo criterio del motor: min ≤ ref·price ≤ max y available ≥ ref),
+        o None si ningún tramo lo tiene. `side` no interviene en el filtro y se
+        recibe para coherencia con bestRefFor/adRateAt: la escalera se recorre por
+        lado y quien elige el precio dentro del tramo es _ad_rate."""
+        for ref_usd in self.BEST_REF_LADDER:
+            if self._executable(ads, float(ref_usd)):
+                return float(ref_usd)
+        return None
+
     def _ad_rate(self, code, side, amount_usd, mode):
         """adRateAt (3g): MAX/MIN/AVG sobre TODOS los anuncios del lado, SIN
         filtro de ejecutabilidad: max = mayor price; min = menor price;
-        average = media aritmética de todos. best = mejor precio EJECUTABLE
-        evaluado a 40 US$ equivalentes (compra min / venta max), independiente
-        del monto del caso (queda entre MIN y MAX por construcción).
+        average = media aritmética de todos. best = mejor precio EJECUTABLE en
+        el primer tramo ejecutable de la escalera 40…1.280 US$ (best_ref_for),
+        independiente del monto del caso (queda entre MIN y MAX por
+        construcción).
         Fallback: libro vacío → media FX; libro sin prices usables (acá no
         ocurre: book ya filtra price None) → media FX. MAX ≥ AVG ≥ MIN."""
         ads = self.book(code, side)
@@ -157,7 +170,10 @@ class RatesModel:
             # Criterio conservador (decisión del usuario tras 3g): compra = MAYOR
             # price ejecutable (pagar más); venta = MENOR (recibir menos). toca
             # cerca de MAX en compra y cerca de MIN en venta, dentro [MIN, MAX].
-            ex = self._executable(code, side, self.BEST_REF_USD)
+            ref_usd = self.best_ref_for(ads, side)
+            if ref_usd is None:
+                return None
+            ex = self._executable(ads, ref_usd)
             if not ex:
                 return None
             return max(ex) if side == "compra" else min(ex)
@@ -394,10 +410,13 @@ with sync_playwright() as p:
     check("3e: 8 botones (Compra=origen / Venta=destino × Máximo/Mejor/Promedio/Mínimo) — 3f compactos con tasa",
           esc_modes_of(ob) == ["Máximo", "Mejor", "Promedio", "Mínimo"] and esc_modes_of(db) == ["Máximo", "Mejor", "Promedio", "Mínimo"],
           f"origin={esc_modes_of(ob)} dest={esc_modes_of(db)}")
-    # 3f: cada botón de modo lleva SU tasa lateral (compra origen / venta destino)
-    # a 40 US$ eq (con fallback media FX si el modo no da tasa — nunca inventa).
+    # 3f: cada botón de modo lleva SU tasa lateral (compra origen / venta destino);
+    # «Mejor» se evalúa en el primer tramo ejecutable de la escalera 40…1.280 US$
+    # (con fallback media FX si el modo no da tasa — nunca inventa).
     def lateral(model, code, side, mode):
-        r = model._ad_rate(code, side, 40.0, mode)
+        # MAX/MIN/AVG no dependen del monto; «best» usa el tramo resuelto por lado.
+        ref = model.best_ref_for(model.book(code, side), side) if mode == "best" else None
+        r = model._ad_rate(code, side, ref if ref is not None else 40.0, mode)
         if r is None:
             r = model.media(code, side)
         return fmt_rate_btn(r) if r else None
@@ -406,7 +425,7 @@ with sync_playwright() as p:
     MODE_LBL = {"max": "Máximo", "best": "Mejor", "average": "Promedio", "min": "Mínimo"}
     def btn_texts(btns):
         return [b[0].replace("\n", " ").strip() for b in btns]
-    check("3f: tasa lateral dentro de cada botón (compra origen PEN / venta destino VES, 40 US$ eq)",
+    check("3f: tasa lateral dentro de cada botón (compra origen PEN / venta destino VES, escalera 40…1.280 US$)",
           btn_texts(ob) == [f"{MODE_LBL[m]} {PEN_O[m]}" for m in ("max", "best", "average", "min")] and
           btn_texts(db) == [f"{MODE_LBL[m]} {VES_D[m]}" for m in ("max", "best", "average", "min")],
           f"origin={btn_texts(ob)} esperado={[f'{MODE_LBL[m]} {PEN_O[m]}' for m in ('max','best','average','min')]}")
@@ -480,7 +499,7 @@ with sync_playwright() as p:
     check(f"3g: origen “Promedio” = media de TODOS los anuncios ({_o_avg:.4f}) ≠ media FX ({pen_media_c}) y MIN ≤ AVG ≤ MAX",
           abs(EXPA_O["originRate"] - _o_avg) < 1e-9 and _o_avg != pen_media_c
           and _o_min <= _o_avg <= _o_max, f"avg={EXPA_O['originRate']} media={pen_media_c} min={_o_min} max={_o_max}")
-    check("3g: origen BEST independiente (40 US$ eq) queda entre MIN y MAX del libro (puede superar al Promedio de todos los ads: los más baratos pueden no ser ejecutables a 40 US$)",
+    check("3g: origen BEST independiente (escalera 40…1.280 US$, primer tramo ejecutable) queda entre MIN y MAX del libro (puede superar al Promedio de todos los ads: los más baratos pueden no ser ejecutables en el tramo)",
           _o_min <= _o_best <= _o_max, f"min={_o_min} best={_o_best} max={_o_max}")
     page.click("#casos-esc-origin [data-sc-mode='average']")
     page.wait_for_timeout(300)

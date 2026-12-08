@@ -678,9 +678,10 @@
   // cruces PEN/COP etc. Cálculo con CTEngine.adRateAt (la MISMA matriz
   // MAX/BEST/AVG/MIN de Casos: Máximo = mayor price de todos los anuncios del
   // lado; Promedio = media aritmética de todos; Mínimo = menor; Mejor = mejor
-  // ejecutable a 40 US$ eq), con fallback a la media FX del snapshot cuando no
-  // hay libro (nunca inventa). Solo valores; la explicación vive dentro de
-  // «Detalle» (discreto). Sin inline (CSP).
+  // ejecutable en el primer tramo de la escalera 40 / 80 / 160 / 320 / 640 /
+  // 1.280 US$ con anuncios ejecutables), con fallback a la media FX del snapshot
+  // cuando no hay libro (nunca inventa). Solo valores; la explicación vive
+  // dentro de «Detalle» (discreto). Sin inline (CSP).
   var matrizSide = 'compra'; // toggle Compra/Venta (default Compra, en memoria)
 
   function matrizAds(code, side) {
@@ -767,7 +768,8 @@
       '<p class="muted hint">Tasa lateral por 1 US$ del lado elegido: Compra = lo que pagas por 1 US$ ' +
       '(p.compra); Venta = lo que recibes por 1 US$ (p.venta). Tasas de mercado reales, sin comisión: ' +
       'Máximo = mayor precio de todos los anuncios del lado; Mínimo = menor; Promedio = media aritmética ' +
-      'de todos (Máximo ≥ Promedio ≥ Mínimo); Mejor = precio ejecutable conservador a 40 US$ equivalentes ' +
+      'de todos (Máximo ≥ Promedio ≥ Mínimo); Mejor = precio ejecutable conservador evaluado en el primer ' +
+      'tramo de la escalera 40 / 80 / 160 / 320 / 640 / 1.280 US$ que tenga anuncios ejecutables ' +
       '(el mayor en compra / el menor en venta), entre Mínimo y Máximo. Casos incluye comisión del cliente; ' +
       'la matriz es lo que tú obtienes.</p>' +
       '</details></div>';

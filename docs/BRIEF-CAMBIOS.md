@@ -88,6 +88,11 @@ el neto para el usuario pasa de `0,65·P` a `0,675·P`.
 - `app.js:2188-2192` (ambos campos editados) es inalcanzable en el flujo normal; si se alcanzara, `req.target` se **ignora** en la rama forward (`engine.js:843`) y la entrega tecleada se pierde.
 - Consecuencia contable: el libro registra `in.amount = 99.553,03` (no 100.000) y la plusvalía vuelve al 8 % (2,28) en lugar de reflejar lo retenido (2,40). Ejecutando el motor: `{target:28000, reversed:true}` → deposit 99.553,03, profit 2,28; `{deposit:100000, target:28000}` → target ignorado, delivered 28.125,71.
 
+### H9 — «Mejor» era inalcanzable para VES con la referencia fija de 40 US$
+- Causa: `BEST_REF_USD = 40` frente a tickets mínimos del libro de 105.000 Bs ≈ 96 US$ en VES venta → **0/20 anuncios ejecutables** → `best` null → el chip mostraba «—» (correcto desde T6, pero inútil).
+- Coste medido del fallback a la media: entrega **28.596,99** en vez de **28.663,41** (−66,42 Bs).
+- Solución adoptada (P2, 2026-12-08): escalera por lado **40/80/160/320/640/1.280 US$**, primer tramo con anuncios ejecutables, expuesta como `refUsd`.
+
 ---
 
 ## 5. Backlog
@@ -106,6 +111,7 @@ el neto para el usuario pasa de `0,65·P` a `0,675·P`.
 | T10 | Actualizar asserts afectados por T1/T2/T3 | H1, H2 | BLOQUEADA por T1-T3 | — |
 | T11 | Ancla + variable: un solo campo editable por corrida (ver §9) | H8 | ACORDADO | **sí** (§9) |
 | T12 | Desglose: separar «comisión implícita 8 %» y «retenido por entrega» para auditar la plusvalía | H8 | PROPUESTA | no |
+| T13 | «Mejor» con escalera de referencia por lado (P2) | H9 | HECHO (B5) | **sí** |
 
 ---
 

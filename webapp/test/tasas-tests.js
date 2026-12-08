@@ -4,7 +4,8 @@
  * (defer) y verifica: render de BCV, P2P (Binance/Bybit + variación vs BCV),
  * multi-par (spread/mejores/muestras/anuncios + top ad), detalle VES, EUR
  * referencial (incl. avisos por diffPct > 2 % y por eurRef ausente),
- * matriz de pares × Máximo/Mejor/Promedio/Mínimo a 40 US$ eq (3e, sin 2 %),
+ * matriz de pares × Máximo/Mejor/Promedio/Mínimo en el primer tramo ejecutable de
+ * la escalera 40…1.280 US$ (3e, sin 2 %),
  * diagnóstico/avisos, Comprobador (hash SHA-256 del archivo descargado,
  * momento UTC/Caracas, cadena de hashes del ledger, fuentes/HTTP/muestras),
  * feedback del botón Actualizar vía CT.onRefreshClick, snapshot ausente
@@ -368,8 +369,9 @@ function makeSandbox(payload) {
     JSON.stringify([cellsOf(filaPEN), cellsOf(filaCOP), cellsOf(filaCLP), cellsOf(filaMXN)]));
   // SEMÁTICA 3g en PEN/compra: MAX = mayor (3,46) · MIN = menor (3,00, sin
   // filtro: el ad de 3,00 con disp 30 < 40 SE INCLUYE) · AVG = media de los 7
-  // ads (23.56/7 ≈ 3,3657) · BEST conservador = MAYOR ejecutable a 40 US$ eq
-  // (3,46 — aquí coincide con MAX: el top del libro es ejecutable).
+  // ads (23.56/7 ≈ 3,3657) · BEST conservador = MAYOR ejecutable en el primer
+  // tramo ejecutable de la escalera 40…1.280 US$ (aquí el 40) → 3,46, que aquí
+  // coincide con MAX porque el top del libro es ejecutable.
   // CT.fmt es-VE (NF4) recorta: min 2 / max 4 decimales.
   check('3g matriz compra PEN: valores exactos MAX 3,46 · BEST 3,46 (conservador: mayor ejecutable) · AVG 3,3657 · MIN 3,00 (sin filtro)',
     (() => { const c = cellsOf(filaPEN); return c[0] === 3.46 && c[1] === 3.46 &&
