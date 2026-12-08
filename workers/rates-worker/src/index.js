@@ -1,7 +1,9 @@
 /**
  * Cloudflare Worker para consutasas-rates (v0.1.0).
  * Sin KV/cron; revisa /debug/sources para el estado de las fuentes externas.
- * /refresh es el único endpoint con secreto (GH_TOKEN) y nunca lo devuelve.
+ * /rates.json es un proxy de lectura del snapshot publicado en la rama `data`
+ * (api.github.com y, si falla, raw); /refresh es el único endpoint con secreto
+ * (GH_TOKEN) y nunca lo devuelve.
  */
 
 /**
@@ -114,11 +116,23 @@ const GH_REPO = 'afvelis/consutasas';
 const GH_WORKFLOW_FILE = 'rates.yml';
 const GH_REPO_URL = `https://api.github.com/repos/${GH_REPO}`;
 const GH_DISPATCH_URL = `${GH_REPO_URL}/actions/workflows/${GH_WORKFLOW_FILE}/dispatches`;
+const GH_RUNS_URL = `${GH_REPO_URL}/actions/workflows/${GH_WORKFLOW_FILE}/runs?per_page=1`;
 /** UA propio del Worker para api.github.com (GitHub rechaza peticiones sin User-Agent). */
 const GH_HEADERS = {
   'User-Agent': 'consutasas-rates-worker',
   'Accept': 'application/vnd.github+json',
 };
+
+/**
+ * Snapshot de lectura: contents de la rama `data` (Accept raw = contenido crudo,
+ * sin base64 que decodificar) y respaldo en raw.githubusercontent.com.
+ */
+const GH_RATES_CONTENTS_URL = `${GH_REPO_URL}/contents/rates.json?ref=data`;
+const RAW_RATES_URL = `https://raw.githubusercontent.com/${GH_REPO}/data/rates.json`;
+const RATES_TIMEOUT_MS = 10000;
+
+/** Estados de run de GitHub en los que un dispatch nuevo solo encolaría un ciclo duplicado. */
+const GH_ACTIVE_RUN_STATUSES = new Set(['queued', 'in_progress', 'requested', 'waiting', 'pending']);
 
 /**
  * Las 2 pruebas fijas de /debug/gh: repo público (200 esperado) y dispatch sin token
@@ -144,9 +158,12 @@ const DEBUG_TIMEOUT_MS = 8000;
 const DEBUG_PREVIEW_CHARS = 300;
 
 /** AbortController + setTimeout (APIs web estándar, sin APIs de Node); el llamador debe invocar cancelTimeout tras leer el body o en finally. */
-function createTimeoutSignal() {
+function createTimeoutSignal(timeoutMs = DEBUG_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error('timeout 8s')), DEBUG_TIMEOUT_MS);
+  const timer = setTimeout(
+    () => controller.abort(new Error(`timeout ${Math.round(timeoutMs / 1000)}s`)),
+    timeoutMs
+  );
   return { signal: controller.signal, cancelTimeout: () => { clearTimeout(timer); } };
 }
 
@@ -245,6 +262,91 @@ async function dispatchRatesWorkflow(token) {
   }
 }
 
+/**
+ * Lee el snapshot de una URL y devuelve su cuerpo crudo, o null si falla
+ * (HTTP no-ok, red o timeout de RATES_TIMEOUT_MS).
+ * @returns {Promise<string|null>}
+ */
+async function fetchRatesBody(url, { headers, cache } = {}) {
+  const { signal, cancelTimeout } = createTimeoutSignal(RATES_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      signal,
+      redirect: 'follow',
+      ...(headers ? { headers } : {}),
+      ...(cache ? { cache } : {}),
+    });
+    if (!response.ok) return null;
+    return await response.text();
+  } catch (err) {
+    return null;
+  } finally {
+    cancelTimeout();
+  }
+}
+
+/** Respuesta del proxy de lectura: cuerpo tal cual, sin caché intermedia en el borde. */
+function ratesResponse(body, source) {
+  return new Response(body, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store',
+      'X-Consutasas-Source': source,
+    },
+  });
+}
+
+/**
+ * Proxy de lectura del snapshot: primero contents de api.github.com (Accept raw,
+ * sin base64 y sin caché) y, si falla, raw.githubusercontent.com sin caché. El
+ * token solo viaja en la cabecera de la petición saliente; nunca se refleja en el
+ * cuerpo.
+ * @returns {Promise<Response>}
+ */
+async function proxyRates(token) {
+  const contentsHeaders = {
+    'User-Agent': 'consutasas-rates-worker',
+    'Accept': 'application/vnd.github.raw',
+    ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+  };
+  const fromContents = await fetchRatesBody(GH_RATES_CONTENTS_URL, { headers: contentsHeaders, cache: 'no-store' });
+  if (fromContents != null) return ratesResponse(fromContents, 'github-contents');
+
+  const fromRaw = await fetchRatesBody(RAW_RATES_URL, { cache: 'no-store' });
+  if (fromRaw != null) return ratesResponse(fromRaw, 'raw-fallback');
+
+  return jsonResponse({ ok: false, error: 'rates_unavailable' }, { status: 503 });
+}
+
+/**
+ * Último run de rates.yml (solo status e id) o null si la consulta falla: ante la
+ * duda se prefiere disparar (comportamiento previo) antes que bloquear el refresco.
+ * @returns {Promise<{status: string, id: number|null}|null>}
+ */
+async function lastRatesRun(token) {
+  const { signal, cancelTimeout } = createTimeoutSignal();
+  try {
+    const response = await fetch(GH_RUNS_URL, {
+      method: 'GET',
+      signal,
+      redirect: 'follow',
+      headers: { ...GH_HEADERS, 'Authorization': `Bearer ${token}` },
+    });
+    if (!response.ok) return null;
+    const body = await response.json();
+    const run = body && Array.isArray(body.workflow_runs) ? body.workflow_runs[0] : null;
+    if (!run || typeof run.status !== 'string') return null;
+    return { status: run.status, id: typeof run.id === 'number' ? run.id : null };
+  } catch (err) {
+    return null;
+  } finally {
+    cancelTimeout();
+  }
+}
+
 /** Mensaje corto y sin secretos a partir de un error desconocido. */
 function shortError(err) {
   const base = (err && err.message) || String(err);
@@ -296,15 +398,9 @@ export default {
     }
 
     if (request.method === 'GET' && (pathname === '/rates.json' || pathname === '/rates.json/')) {
-      return jsonResponse({
-        schema: 'consutasas/rates.v1',
-        generatedAt: null,
-        meta: {
-          schemaVersion: 2,
-          source: 'worker-scaffold',
-        },
-        message: 'scaffold sin datos reales',
-      });
+      // Proxy de lectura: el navegador no puede saltarse el CDN de 5 min de raw,
+      // así que lee el snapshot a través del Worker (api.github.com con no-store).
+      return proxyRates(env && env.GH_TOKEN);
     }
 
     if (request.method === 'GET' && (pathname === '/debug/sources' || pathname === '/debug/sources/')) {
@@ -352,6 +448,17 @@ export default {
           { ok: false, error: 'missing_secret', message: 'Falta el secret GH_TOKEN en el Worker.' },
           { status: 500 }
         );
+      }
+      // Dedupe: un run ya en curso publica el ciclo que el usuario espera; un
+      // dispatch aquí solo encolaría un segundo run (y otro ciclo de fuentes).
+      const ultimoRun = await lastRatesRun(token);
+      if (ultimoRun && GH_ACTIVE_RUN_STATUSES.has(ultimoRun.status)) {
+        return jsonResponse({
+          ok: true,
+          skipped: 'en curso',
+          run_status: ultimoRun.status,
+          run_id: ultimoRun.id,
+        });
       }
       const result = await dispatchRatesWorkflow(token);
       if (result.ok) {

@@ -183,6 +183,17 @@ try {
   check('snapshot en vivo (no caché)', CT.S.fromCache === false);
   check('tab inicial = casos (por sessionStorage vacío)', CT.S.tab === 'casos');
 
+  /* ---- index.html: CSP con el Worker, api.github.com y raw.githubusercontent.com ----
+   * Comprobaciones estáticas sobre el archivo servido: van al principio, antes de
+   * cualquier llamada a registrarCaso(), porque el fallo de ese check corta la
+   * suite (ver nota al final del archivo). */
+  check('index.html CSP: connect-src incluye raw.githubusercontent.com',
+    /connect-src.*https:\/\/raw\.githubusercontent\.com/.test(indexSrc));
+  check('index.html CSP: connect-src incluye api.github.com',
+    /connect-src.*https:\/\/api\.github\.com/.test(indexSrc));
+  check('index.html CSP: connect-src incluye el Worker (fuente primaria del snapshot)',
+    /connect-src.*https:\/\/consutasas-rates-test\.secrfinanzas\.workers\.dev/.test(indexSrc));
+
   /* ---- pestañas ---- */
   CT.switchTab('cuentas');
   check('pestaña: se muestra tab-cuentas y se oculta tab-casos',
@@ -1049,11 +1060,11 @@ try {
   sandbox.location.search = '?tab=tasas&local=1';
   check('?local=1 junto a otros parámetros: ./data/rates.json igualmente', /^\.\/data\/rates\.json\?t=/.test(CT.ratesUrl()));
   sandbox.location.search = '?local=0';
-  check('host remoto + ?local=0 (flag ≠ "1"): producción raw.githubusercontent.com',
-    /^https:\/\/raw\.githubusercontent\.com\/afvelis\/consutasas\/data\/rates\.json\?t=/.test(CT.ratesUrl()));
+  check('host remoto + ?local=0 (flag ≠ "1"): producción pide el snapshot al Worker',
+    /^https:\/\/consutasas-rates-test\.secrfinanzas\.workers\.dev\/rates\.json\?t=/.test(CT.ratesUrl()));
   sandbox.location.search = '';
-  check('host remoto sin flag: producción raw.githubusercontent.com intacta',
-    /^https:\/\/raw\.githubusercontent\.com\/afvelis\/consutasas\/data\/rates\.json\?t=/.test(CT.ratesUrl()));
+  check('host remoto sin flag: producción pide el snapshot al Worker (proxy, sin CDN de raw)',
+    /^https:\/\/consutasas-rates-test\.secrfinanzas\.workers\.dev\/rates\.json\?t=/.test(CT.ratesUrl()));
 
   // getRates() debe fetchear exactamente ratesUrl(): misma URL para Actualizar
   // (CT.onRefreshClick de tasas.js delega a getRates) y el arranque.
@@ -1067,17 +1078,17 @@ try {
     /^\.\/data\/rates\.json\?t=/.test(String(fetchedUrl1)), fetchedUrl1);
   sandbox.fetch = async (url) => { fetchedUrl2 = url; return { ok: true, text: async () => JSON.stringify(FIXTURE) }; };
   await CT.getRates({ force: true });
-  check('getRates sin flag en host remoto: fetch a raw.githubusercontent.com',
-    /^https:\/\/raw\.githubusercontent\.com/.test(String(fetchedUrl2)), fetchedUrl2);
+  check('getRates sin flag en host remoto: fetch al Worker (/rates.json)',
+    /^https:\/\/consutasas-rates-test\.secrfinanzas\.workers\.dev\/rates\.json/.test(String(fetchedUrl2)), fetchedUrl2);
   sandbox.fetch = async () => ({ ok: true, text: async () => JSON.stringify(FIXTURE) });
   sandbox.location.hostname = 'localhost';
 
-  /* ---- ratesUrl siempre GitHub en producción (data branch) ---- */
+  /* ---- ratesUrl siempre el Worker en producción (proxy a api.github.com) ---- */
   sandbox.location.hostname = 'consutasas.example';
   sandbox.location.search = '';
   const urlProd = CT.ratesUrl();
-  check('producción: ratesUrl siempre es raw.githubusercontent.com/data/rates.json',
-    /^https:\/\/raw\.githubusercontent\.com\/afvelis\/consutasas\/data\/rates\.json\?t=/.test(urlProd),
+  check('producción: ratesUrl es el Worker (/rates.json, no raw)',
+    /^https:\/\/consutasas-rates-test\.secrfinanzas\.workers\.dev\/rates\.json\?t=/.test(urlProd),
     urlProd);
   // ?local=1 marca local (no publicado)
   sandbox.location.search = '?local=1';
@@ -1113,7 +1124,7 @@ try {
   CT.S.updateSource = null;
   check('S.rates limpio, updateSource null', CT.S.rates === null && CT.S.updateSource === null);
   const testUrl = CT.ratesUrl();
-  check('ratesUrl en producción (GitHub)', testUrl.indexOf('raw.githubusercontent.com') >= 0, testUrl);
+  check('ratesUrl en producción (Worker)', testUrl.indexOf('workers.dev') >= 0, testUrl);
   check('antes de getRates: readCachedRates() returns null', CT.readCachedRates() === null);
   // For production: the URL determines isLocal. Check that when URL is GitHub, isLocal=false
   // and when URL is ./data/, isLocal=true
@@ -1219,11 +1230,6 @@ try {
     sandbox.document.getElementById('casos-tercero').checked === false &&
     sandbox.document.getElementById('casos-margin').value === '');
 
-  /* ---- index.html: CSP con api.github.com y raw.githubusercontent.com ---- */
-  check('index.html CSP: connect-src incluye raw.githubusercontent.com',
-    /connect-src.*https:\/\/raw\.githubusercontent\.com/.test(indexSrc));
-  check('index.html CSP: connect-src incluye api.github.com',
-    /connect-src.*https:\/\/api\.github\.com/.test(indexSrc));
   check('index.html: tiene bot-status-container', /id="bot-status-container"/.test(indexSrc));
   check('index.html: tiene refresh-label-info', /id="refresh-label-info"/.test(indexSrc));
   check('index.html: panel de escenarios (3b) presente con aria-live polite y comisión editable',
@@ -1328,3 +1334,11 @@ try {
   console.error('error no esperado:', e);
   process.exit(1);
 });
+
+/* Aviso de mantenimiento: la suite llama a CT.registrarCaso() y, si ese registro
+ * no entra en el libro, la línea siguiente hace `st.movements[último]` → undefined
+ * y el TypeError mata el proceso antes de imprimir el resumen. Mientras ese check
+ * falle, TODO lo que viene después de registrarCaso() (histórico, balance, hooks de
+ * tasas.js, layout CSS, sin-inline) no se ejecuta y sus ✓ no salen: no están
+ * pasando, simplemente no corren. Por eso los checks estáticos de index.html
+ * (incluida la CSP) están al principio del archivo, antes de registrarCaso(). */

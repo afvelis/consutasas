@@ -8,6 +8,10 @@
  *  - snapshot fresco (< 15 min) sin `forceTrigger` → solo lectura, sin gastar
  *    un run del bot (`/refresh` no se llama);
  *  - snapshot con ≥ 15 min → dispara y sondea hasta ver un `generatedAt` nuevo;
+ *  - lectura del snapshot: el Worker por defecto; si la lectura del Worker falla
+ *    (red, HTTP no-ok, cuerpo no parseable o un 200 sin `generatedAt`, como el stub
+ *    del Worker) se reintenta UNA vez contra raw y el snapshot adoptado queda con
+ *    `S.updateSource === 'raw-fallback'`;
  *  - `/refresh` 500, `{ok:false}` o red caída → solo lectura + aviso, sin lanzar;
  *  - bot que nunca publica → timeout con aviso, sin excepción y sin dejar el
  *    flag `S.botPolling` activo;
@@ -21,7 +25,7 @@
  *    polling cae a la lectura sin dejar `S.botPolling` activo.
  *
  * Sin red: `fetch` simulado (Worker y rates.json). Los tiempos del sondeo se
- * inyectan con `pollIntervalMs` / `pollTimeoutMs` para no esperar los 5 s / 90 s
+ * inyectan con `pollIntervalMs` / `pollTimeoutMs` para no esperar los 5 s / 180 s
  * reales —y el `setTimeout` del sandbox los comprime, porque el auto-disparo no
  * recibe esos parámetros (los llama la app)—; el test termina siempre (guard de
  * 20 s y process.exit).
@@ -140,13 +144,23 @@ function storageStub() {
 }
 
 // ==================== fetch simulado ====================
-// `state.ratesReply(n)` decide el cuerpo de la n-ésima lectura de rates.json
-// (null → 500); `state.workerReply()` decide la respuesta del Worker.
+// `state.ratesReply(n)` decide el cuerpo de la n-ésima lectura del snapshot
+// (null → 500), tanto si la sirve el Worker como el respaldo raw; `state.workerReply()`
+// decide la respuesta del `POST /refresh`. `state.workerRatesFails` simula un
+// Worker que no puede servir el snapshot (503) para probar el respaldo raw;
+// `state.workerRatesStub` simula el 200 con el scaffold (`generatedAt: null`), que
+// tampoco es un snapshot válido.
+const WORKER_HOST = 'consutasas-rates-test.secrfinanzas.workers.dev';
+const STUB_BODY = JSON.stringify({ generatedAt: null, meta: { source: 'worker-scaffold' } });
 const state = {
-  workerCalls: 0,
+  workerCalls: 0,        // POST /refresh
   workerMethods: [],
   workerUrls: [],
-  ratesCalls: 0,
+  workerRatesCalls: 0,   // GET /rates.json servido por el Worker
+  workerRatesFails: false,
+  workerRatesStub: false,
+  rawCalls: 0,           // GET al respaldo raw.githubusercontent.com
+  ratesCalls: 0,         // lecturas de snapshot servidas (Worker o raw)
   workerReply: null,
   ratesReply: null
 };
@@ -197,12 +211,35 @@ function mockFetch(url, opts) {
     // Estado del último run: 403 para no depender de red ni del rate limit.
     return Promise.resolve({ ok: false, status: 403, json: function () { return Promise.resolve({}); }, text: function () { return Promise.resolve(''); } });
   }
-  if (u.indexOf('consutasas-rates-test.secrfinanzas.workers.dev') >= 0) {
-    state.workerCalls++;
-    state.workerMethods.push((opts && opts.method) || 'GET');
-    state.workerUrls.push(u);
-    return state.workerReply(opts);
+  if (u.indexOf(WORKER_HOST) >= 0) {
+    if (u.indexOf('/refresh') >= 0) {
+      state.workerCalls++;
+      state.workerMethods.push((opts && opts.method) || 'GET');
+      state.workerUrls.push(u);
+      return state.workerReply(opts);
+    }
+    // Lectura del snapshot por el Worker: la fuente por defecto en producción.
+    state.workerRatesCalls++;
+    if (state.workerRatesFails) {
+      return Promise.resolve({ ok: false, status: 503, json: function () { return Promise.resolve({ ok: false }); }, text: function () { return Promise.resolve(''); } });
+    }
+    if (state.workerRatesStub) {
+      // 200 con el scaffold: no cuenta como lectura servida (el respaldo raw
+      // conserva su propia secuencia en `ratesReply`).
+      return Promise.resolve({
+        ok: true, status: 200,
+        text: function () { return Promise.resolve(STUB_BODY); },
+        json: function () { return Promise.resolve(JSON.parse(STUB_BODY)); }
+      });
+    }
+    return ratesPayloadReply();
   }
+  // Respaldo raw: solo se pide si la lectura del Worker falló.
+  state.rawCalls++;
+  return ratesPayloadReply();
+}
+
+function ratesPayloadReply() {
   state.ratesCalls++;
   const body = state.ratesReply(state.ratesCalls);
   if (body == null) {
@@ -271,6 +308,10 @@ function preparar(generado) {
   state.workerCalls = 0;
   state.workerMethods.length = 0;
   state.workerUrls.length = 0;
+  state.workerRatesCalls = 0;
+  state.workerRatesFails = false;
+  state.workerRatesStub = false;
+  state.rawCalls = 0;
   state.ratesCalls = 0;
   state.workerReply = okReply;
   state.ratesReply = function () { return ratesJson(generado); };
@@ -416,10 +457,14 @@ async function main() {
   await caso('termina con aviso, devuelve el último snapshot y limpia botPolling', async () => {
     preparar(GEN_OLD);
     state.ratesReply = function () { return ratesJson(GEN_OLD); };
+    // Ventana por defecto (cuando nadie inyecta `pollTimeoutMs`): 180 s, porque el
+    // ciclo real medido son 37-51 s y 90 s expiraba justo en el borde.
+    assert(/BOT_POLL_TIMEOUT_MS = 180000\b/.test(appSource), 'la ventana por defecto no es 180000 ms');
     const t = Date.now();
     const snap = await CT.refreshWithBot({ forceTrigger: false, source: 'manual', pollIntervalMs: 2, pollTimeoutMs: 40 });
     assert(snap && snap.generatedAt === GEN_OLD, 'generatedAt=' + (snap && snap.generatedAt));
-    assert(avisoQueCoincide(/El bot no publicó en 40 ms/).length === 1, 'avisos=' + JSON.stringify(bannerHistory));
+    assert(avisoQueCoincide(/El bot está tardando más de lo esperado\. Seguirá actualizándose en segundo plano/).length === 1,
+      'avisos=' + JSON.stringify(bannerHistory));
     assert(CT.S.botPolling === false, 'botPolling quedó activo');
     assert(state.ratesCalls > 1, 'lecturas=' + state.ratesCalls);
     assert(Date.now() - t < 5000, 'tardó ' + (Date.now() - t) + ' ms');
@@ -557,7 +602,7 @@ async function main() {
     assert(CT.S.botPolling === false, 'botPolling quedó activo');
     assert(avisoDurantePolling(/Sin cambios/).length === 0,
       'spam de «Sin cambios» durante el polling: ' + JSON.stringify(bannerDurantePolling));
-    assert(avisoQueCoincide(/El bot no publicó en 60 ms/).length === 1,
+    assert(avisoQueCoincide(/El bot está tardando más de lo esperado/).length === 1,
       'aviso de timeout=' + JSON.stringify(bannerHistory));
     // Fuera del polling el aviso sigue vivo: un force manual con el mismo
     // generatedAt sí dice «Sin cambios» (una vez, no por iteración).
@@ -598,6 +643,42 @@ async function main() {
     assert(CT.S.botPolling === false, 'botPolling quedó activo');
     assert(avisoQueCoincide(/No se pudo disparar el bot \(Worker sin respuesta\)/).length === 1,
       'avisos=' + JSON.stringify(bannerHistory));
+  });
+
+  // ============================================================
+  // 15) Worker 503 en la lectura → un reintento contra raw
+  // ============================================================
+  console.log('[Caso 15] lectura del Worker 503 → reintento contra raw (raw-fallback)');
+  await caso('adopta el snapshot de raw y queda con updateSource = raw-fallback', async () => {
+    preparar(GEN_OLD);
+    state.workerRatesFails = true;
+    state.ratesReply = function () { return ratesJson(GEN_NUEVO); }; // lo que publicó el bot
+    await CT.getRates({ force: true, source: 'manual' });
+    assert(state.workerRatesCalls === 1, 'lecturas al Worker=' + state.workerRatesCalls);
+    assert(state.rawCalls === 1, 'reintentos contra raw=' + state.rawCalls);
+    assert(CT.S.rates && CT.S.rates.generatedAt === GEN_NUEVO,
+      'generatedAt=' + (CT.S.rates && CT.S.rates.generatedAt));
+    assert(CT.S.updateSource === 'raw-fallback', 'updateSource=' + CT.S.updateSource);
+    assert(CT.S.fromCache === false, 'fromCache=' + CT.S.fromCache);
+  });
+
+  // ============================================================
+  // 16) El Worker sirve el stub (200 sin generatedAt) durante el sondeo
+  // ============================================================
+  console.log('[Caso 16] el Worker devuelve el stub (generatedAt:null) → no se adopta');
+  await caso('el sondeo reintenta raw y adopta lo publicado, nunca el stub', async () => {
+    preparar(GEN_OLD);
+    state.workerRatesStub = true;
+    state.ratesReply = function () { return ratesJson(GEN_NUEVO); }; // lo que publicó el bot
+    const snap = await CT.refreshWithBot({ forceTrigger: true, source: 'manual', pollIntervalMs: 1, pollTimeoutMs: 2000 });
+    assert(state.workerRatesCalls >= 1, 'lecturas al Worker=' + state.workerRatesCalls);
+    assert(state.rawCalls >= 1, 'reintentos contra raw=' + state.rawCalls);
+    assert(snap && snap.generatedAt === GEN_NUEVO, 'generatedAt=' + (snap && snap.generatedAt));
+    assert(CT.S.rates && CT.S.rates.generatedAt === GEN_NUEVO, 'S.rates=' + (CT.S.rates && CT.S.rates.generatedAt));
+    assert(CT.S.updateSource === 'raw-fallback', 'updateSource=' + CT.S.updateSource);
+    const guardado = storage.getItem(LS_RATES) || '';
+    assert(guardado.indexOf('worker-scaffold') < 0, 'el stub se persistió en ct_rates');
+    assert(guardado.indexOf(GEN_NUEVO) >= 0, 'ct_rates no tiene el snapshot adoptado');
   });
 }
 

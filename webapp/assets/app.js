@@ -4,7 +4,8 @@
  *
  * Regras del snapshot: localhost/127.0.0.1 → ./data/rates.json; con el override
  * ?local=1 el mismo origen se fuerza aunque el host sea remoto (túnel);
- * producción → raw.githubusercontent.com (rama data). Caché `ct_rates` con TTL 5 min; si la
+ * producción → Worker (/rates.json, proxy a la API de GitHub) con
+ * raw.githubusercontent.com (rama data) como respaldo. Caché `ct_rates` con TTL 5 min; si la
  * red falla se muestra la copia guardada indicando su antigüedad — nunca se
  * presenta caché como dato en vivo y nunca se inventa una tasa (null + aviso).
  */
@@ -14,6 +15,7 @@
   const CT = globalThis.CT = globalThis.CT || {};
   CT.parts = {}; // registro de render por pestaña (render lazy)
 
+  // Respaldo de lectura: solo se usa si la lectura por defecto (el Worker) falla.
   const RATE_URL = 'https://raw.githubusercontent.com/afvelis/consutasas/data/rates.json';
   const LS_RATES = 'ct_rates';      // { data, fetchedAt }
   const LS_RATES_PREV = 'ct_rates_prev'; // { data, fetchedAt }
@@ -26,14 +28,19 @@
   const BOT_STATUS_URL = 'https://api.github.com/repos/afvelis/consutasas/actions/workflows/rates.yml/runs?per_page=1';
   const BOT_STATUS_TTL_MS = 5 * 60 * 1000; // ≥ 5 min para no saturar el rate limit de GitHub (60/h sin token)
   const LS_BOT_STATUS = 'ct_bot_status'; // { data, fetchedAt }
-  // Disparo del bot desde la app: el Worker hace workflow_dispatch de rates.yml
-  // con el secret GH_TOKEN, así el navegador nunca ve credenciales.
+  // Fuente de lectura en producción y disparo del bot. El Worker hace de proxy a
+  // api.github.com (`/rates.json`, con `Cache-Control: no-store`): raw queda como
+  // respaldo porque su CDN puede servir hasta 5 min de bytes atrasados y el
+  // navegador no puede saltárselo. El `POST /refresh` también pasa por aquí, con el
+  // secret GH_TOKEN, así el navegador nunca ve credenciales.
   const WORKER_URL = 'https://consutasas-rates-test.secrfinanzas.workers.dev';
   // Solo se dispara con el snapshot mostrado a 15 min o más: un run por minuto
   // saturaría las fuentes (y el mismo umbral de RATES_MAX_AGE_MS).
   const BOT_TRIGGER_MIN_AGE_MS = 15 * 60 * 1000;
   const BOT_POLL_INTERVAL_MS = 5000;
-  const BOT_POLL_TIMEOUT_MS = 90000; // un ciclo completo del workflow tarda 32-45 s
+  // 180 s: el ciclo medido del workflow son 37-51 s y el sondeo arranca en cuanto
+  // el dispatch se acepta; 90 s quedaba justo en el borde y expiraba con runs lentos.
+  const BOT_POLL_TIMEOUT_MS = 180000;
   const BOT_TRIGGER_TIMEOUT_MS = 12000; // POST /refresh: un Worker colgado no retiene el sondeo
 
   const CURRENCY_LABEL = {
@@ -61,7 +68,7 @@
     scDestMode: 'best',           // panel 3e: matriz destino × MAX/BEST/AVG/MIN; default Mejor
     scOriginManual: null,         // tasa manual origen (3e); si está, manda sobre la del sistema
     scDestManual: null,           // tasa manual destino (3e)
-    updateSource: null, // 'manual'|'auto'|'bot'|'cache'|'local'
+    updateSource: null, // 'manual'|'auto'|'bot'|'cache'|'local'|'raw-fallback'
     botStatus: null,    // { status, conclusion, updated_at, html_url } del último run
     botPolling: false,  // hay un polling del bot en curso (ver refreshWithBot)
     botAutoTriggered: false // el auto-disparo de arranque ya corrió en esta carga (ver autoRefreshIfStale)
@@ -564,12 +571,12 @@
   }
 
   function ratesUrl() {
-    // GitHub siempre (data branch). ?local=1 fuerza ./data/ como fallback dev (etiquetado "local (no publicado)").
+    // Worker siempre en producción (proxy a api.github.com). ?local=1 fuerza ./data/ como fallback dev (etiquetado "local (no publicado)").
     const host = (globalThis.location && globalThis.location.hostname) || '';
     if (host === 'localhost' || host === '127.0.0.1' || wantsLocalSnapshot()) {
       return './data/rates.json?t=' + Date.now();
     }
-    return RATE_URL + '?t=' + Date.now();
+    return WORKER_URL + '/rates.json?t=' + Date.now();
   }
   CT.ratesUrl = ratesUrl;
 
@@ -633,6 +640,23 @@
     } catch (e) { return false; }
   }
 
+  // El CDN de raw.githubusercontent.com (y cualquier proxy intermedio) puede cachear
+  // respuestas aunque el archivo cambió: forzar no-cache con header + query param.
+  function withAntiCache(url, isLocal) {
+    if (isLocal) return url;
+    const sep = url.indexOf('?') >= 0 ? '&' : '?';
+    return url + sep + '_=' + Math.random() + '&nocc=' + Date.now();
+  }
+
+  // Una lectura completa del snapshot: red + cuerpo + parseo. Cualquier fallo
+  // (red, HTTP no-ok, JSON inválido) lanza y lo resuelve el llamador.
+  async function fetchSnapshot(url) {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const text = await res.text();
+    return { data: JSON.parse(text), fetchedAt: new Date().toISOString(), rawText: text };
+  }
+
   // getRates(opts): TTL 5 min en `ct_rates`. Con red caída usa la copia guardada y
   // lo dice en el banner y en el badge (nunca caché presentada como en vivo).
   async function getRates(opts) {
@@ -663,20 +687,36 @@
       }
     }
     try {
-      let url = ratesUrl();
+      const url = ratesUrl();
       const isLocal = url.indexOf('./data/rates.json') >= 0;
-      // Cloudflare CDN en raw.githubusercontent.com puede cachear respuestas
-      // aunque el archivo cambió. Forzar no-cache con header + query param.
-      if (!isLocal) {
-        const sep = url.indexOf('?') >= 0 ? '&' : '?';
-        url = url + sep + '_=' + Math.random() + '&nocc=' + Date.now();
+      let rec;
+      let desdeRaw = false;
+      try {
+        rec = await fetchSnapshot(withAntiCache(url, isLocal));
+        // Un 200 sin generatedAt (p.ej. stub del Worker) no es un snapshot válido:
+        // sin este guard `isNewerThan(prev, null)` daría true, el cuerpo se adoptaría
+        // y un visitante sin caché lo persistiría en localStorage. Lanza ANTES de
+        // comparar con `prev`, de `persistRates` y de `applyRates`, y cae en el
+        // reintento a raw.
+        if (!rec || !rec.data || !rec.data.generatedAt) {
+          throw new Error('snapshot sin generatedAt');
+        }
+      } catch (errFuente) {
+        // La lectura por defecto es el Worker; si falla se reintenta UNA vez contra
+        // raw (rama data) antes de dar la lectura por perdida. El snapshot local no
+        // tiene respaldo remoto: su fallo se propaga tal cual.
+        if (isLocal) throw errFuente;
+        rec = await fetchSnapshot(withAntiCache(RATE_URL, false));
+        // Mismo guard en el reintento: si raw tampoco trae snapshot válido, el throw
+        // sale al catch externo, que sirve el caché con el banner honesto.
+        if (!rec || !rec.data || !rec.data.generatedAt) {
+          throw new Error('snapshot sin generatedAt');
+        }
+        desdeRaw = true;
       }
-      const res = await fetch(url, {
-        cache: 'no-store'
-      });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const text = await res.text();
-      const rec = { data: JSON.parse(text), fetchedAt: new Date().toISOString(), rawText: text };
+      // `raw-fallback` manda sobre la etiqueta genérica: el badge debe decir de
+      // dónde salió el snapshot que se está mostrando.
+      const origen = desdeRaw ? 'raw-fallback' : null;
       const prevGen = S.rates && S.rates.generatedAt;
       // Mismo criterio que persistRates: un `generatedAt` en memoria ilegible o en el
       // futuro (reloj adelantado) se trata como ausente. Si se comparara, `isNewerThan`
@@ -689,15 +729,15 @@
         // dejaría el caché envenenado con datos viejos.
         // Solo banner "Sin cambios" con force y fuera del sondeo del bot: durante
         // el polling el snapshot que aún no cambió es lo normal y esperado, y
-        // avisar en cada iteración (5 s, hasta 90 s) tapa el aviso del disparo.
+        // avisar en cada iteración (5 s, hasta 180 s) tapa el aviso del disparo.
         if (force && !S.botPolling) banner('warn', 'Sin cambios (último ' + hhmmFromIso(rec.data.generatedAt) + ' UTC).');
         S.fromCache = false;
-        S.updateSource = source || (isLocal ? 'local' : 'bot');
+        S.updateSource = origen || source || (isLocal ? 'local' : 'bot');
         updateBadge();
         return S.rates;
       }
       S.fromCache = false;
-      const src = source || (isLocal ? 'local' : 'bot');
+      const src = origen || source || (isLocal ? 'local' : 'bot');
       persistRates(rec);
       applyRates(rec, src);
       banner();
@@ -812,8 +852,7 @@
           const gen = S.rates && S.rates.generatedAt;
           if (gen && gen !== genAntes) return S.rates; // el bot ya publicó
         }
-        banner('warn', 'El bot no publicó en ' + (timeoutMs >= 1000 ? Math.round(timeoutMs / 1000) + ' s' : timeoutMs + ' ms') +
-          '. Se muestra lo último disponible…');
+        banner('warn', 'El bot está tardando más de lo esperado. Seguirá actualizándose en segundo plano…');
         return S.rates;
       } finally {
         S.botPolling = false;

@@ -505,11 +505,13 @@
 
   // ==================== Botones Actualizar / Forzar bot (spinner + feedback) ====================
 
-  // Cota superior del bloqueo visual: el polling del bot puede durar hasta 90 s
-  // (BOT_POLL_TIMEOUT_MS en app.js), así que el antiguo debounce de 8 s sube a
-  // 100 s. El bloqueo se libera al terminar (éxito, error o timeout) y el
-  // watchdog garantiza que una promesa colgada no deje los botones muertos.
-  const BOT_UI_DEBOUNCE_MS = 100 * 1000;
+  // Cota superior del bloqueo visual: DEBE ser mayor que BOT_POLL_TIMEOUT_MS
+  // (180 s, en app.js) para que el watchdog no libere los botones antes de que el
+  // sondeo termine — si lo hiciera, el contador volvería a «Actualizar» y el
+  // usuario creería que ya terminó. 190 s = 180 s de sondeo + 10 s de margen. El
+  // bloqueo se libera al terminar (éxito, error o timeout) y este valor solo cubre
+  // el caso de una promesa colgada: si cambia el sondeo, súbelo con él.
+  const BOT_UI_DEBOUNCE_MS = 190 * 1000;
   let botUiBusy = false; // hay un refresco en curso: las pulsaciones se ignoran
 
   function botButtons() {

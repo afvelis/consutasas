@@ -1,16 +1,18 @@
 # rates-worker (scaffold)
 
 Scaffold de Cloudflare Worker para `consutasas-rates` (v0.1.0).
-**No es producción**: endpoints informativos sin datos reales, sin secretos. Las peticiones de `/debug/sources` hacen fetch a 4 URLs fijas externas (BCV, dolarapi, frankfurter) con fines de diagnóstico, sin usar esos datos como fuente productiva.
+**No es producción de tasas**: no calcula tasas, solo sirve el snapshot que publica el bot. `GET /rates.json` es un proxy de lectura del snapshot publicado en la rama `data`, y `/refresh` dispara el workflow que lo publica. Las peticiones de `/debug/sources` hacen fetch a 4 URLs fijas externas (BCV, dolarapi, frankfurter) con fines de diagnóstico, sin usar esos datos como fuente productiva.
+
+Motivo del proxy: el navegador no puede saltarse el CDN de `raw.githubusercontent.com` (hasta 5 min de bytes atrasados); el Worker lee con `Cache-Control: no-store` y responde igual, así la app ve el snapshot vigente.
 
 ## Endpoints
 
 - `GET /health` → `{ok:true, service:'consutasas-rates', version:'0.1.0', now:<ISO>}`
-- `GET /rates.json` → scaffold `{schema:'consutasas/rates.v1', meta:{schemaVersion:2, source:'worker-scaffold'}, ...}`
+- `GET /rates.json` → proxy de lectura del snapshot. Primero `GET https://api.github.com/repos/afvelis/consutasas/contents/rates.json?ref=data` con `Accept: application/vnd.github.raw` (contenido crudo, sin base64) y `Authorization: Bearer <GH_TOKEN>` si el secret existe; si esa lectura falla (sin token, 4xx/5xx, red o timeout de 10 s) reintenta `https://raw.githubusercontent.com/afvelis/consutasas/data/rates.json` sin caché. Devuelve el cuerpo tal cual con `Content-Type: application/json; charset=utf-8`, `Cache-Control: no-store` y `X-Consutasas-Source: github-contents|raw-fallback`; si ambos orígenes fallan responde 503 `{ok:false, error:'rates_unavailable'}`. Nunca refleja el token.
 - `GET /debug/sources` → diagnóstico de las 4 fuentes fijas (`bcv`, `dolarapi-dolares`, `dolarapi-euros`, `frankfurter-eur-usd`), con `ok`, `status`, `ms`, `preview` (primeros 300 chars) y error por cada una. Timeout de 8s por fuente (incluye la lectura del body). No expone secretos ni URLs controladas por el usuario.
 - `GET /debug/p2p` → diagnóstico de 4 pruebas fijas P2P en VES (`binance-buy`, `binance-sell`, `bybit-buy`, `bybit-sell`), mismas métricas y timeout de 8s que `/debug/sources`. Payloads cablados desde `scripts/build_rates.py` (Binance: POST JSON `tradeType` BUY/SELL; Bybit: POST form-urlencoded `side` "1"/"0", page 1, rows/size 20). Sin parámetros de usuario.
 - `GET /debug/gh` → diagnóstico de alcanzabilidad de `api.github.com` desde el Worker, con 2 pruebas fijas: `gh-repo` (`GET https://api.github.com/repos/afvelis/consutasas`, esperado 200) y `gh-dispatch-probe` (`POST .../actions/workflows/rates.yml/dispatches` **sin token**, esperado 401). Mismas métricas y timeout de 8s que `/debug/sources`. No usa secretos.
-- `POST /refresh` → dispara `workflow_dispatch` del workflow `rates.yml` (ref `main`) en `afvelis/consutasas` y responde `{ok:true, dispatched:true, status:204}` si GitHub acepta el dispatch, o `{ok:false, status:<n>, error:<texto>}` si falla (sin status de GitHub — red/timeout — responde 502). **Requiere el secret `GH_TOKEN`** en el Worker: un fine-grained PAT con permiso `Actions: write` sobre el repo `afvelis/consutasas`. Sin el secret responde 500 `{ok:false, error:'missing_secret', ...}`.
+- `POST /refresh` → dispara `workflow_dispatch` del workflow `rates.yml` (ref `main`) en `afvelis/consutasas` y responde `{ok:true, dispatched:true, status:204}` si GitHub acepta el dispatch, o `{ok:false, status:<n>, error:<texto>}` si falla (sin status de GitHub — red/timeout — responde 502). **Dedupe**: antes consulta `runs?per_page=1`; si el último run está en `queued`, `in_progress`, `requested`, `waiting` o `pending` no dispara y responde `{ok:true, skipped:'en curso', run_status:<status>, run_id:<id>}` (200), porque ese run ya publica el ciclo que se espera. **Requiere el secret `GH_TOKEN`** en el Worker: un fine-grained PAT con permiso `Actions: write` sobre el repo `afvelis/consutasas`. Sin el secret responde 500 `{ok:false, error:'missing_secret', ...}`.
 - `OPTIONS *` → 204 (CORS preflight, permite `GET, POST`)
 - Cualquier otra ruta → 404 JSON
 
@@ -51,4 +53,6 @@ curl -s https://consutasas-rates-test.<tu-subdominio>.workers.dev/rates.json
 
 Motivo del interruptor: Cloudflare Workers no alcanza Binance (403 WAF) ni BCV (526 SSL), pero sí `dolarapi`/`frankfurter`/`api.github.com`; el build real de tasas corre en GitHub Actions, que sí alcanza las fuentes.
 
-Este worker **no debe considerarse producción**: no sirve datos reales de tasas y sus únicas conexiones externas son diagnósticas vía `/debug/sources`, `/debug/p2p` y `/debug/gh` (URLs fijas calcadas de `scripts/build_rates.py` y de `api.github.com`), sin integrar esas respuestas como datos productivos, y sin estar conectado a KV ni cron.
+Este worker **no calcula tasas**: sirve (`/rates.json`) y dispara (`/refresh`) el snapshot que publica el workflow de GitHub Actions; sus otras conexiones externas son diagnósticas vía `/debug/sources`, `/debug/p2p` y `/debug/gh` (URLs fijas calcadas de `scripts/build_rates.py` y de `api.github.com`), sin integrar esas respuestas como datos productivos, y sin estar conectado a KV ni cron.
+
+Test local (sin red, `fetch` stubbeado): `node workers/rates-worker/test/worker-tests.js`.

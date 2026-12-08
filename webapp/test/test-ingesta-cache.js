@@ -8,6 +8,9 @@
  *    (o el que está en memoria) es inválido o está en el futuro (reloj adelantado).
  *  - P2-3: dejar la regresión cubierta con casos sobre el flujo real `getRates`,
  *    con `fetch` simulado y `localStorage` simulado.
+ * Y el hallazgo P1: un 200 sin `generatedAt` (stub del Worker) no es un snapshot
+ * válido — no se adopta, no se persiste y solo sirve para reintentar raw (casos 13
+ * y 14).
  *
  * Los casos reproducen lo que vive el usuario: `init()` pre-aplica el caché a
  * `S.rates` y luego llama `refreshRates(false)`, así que el snapshot en memoria
@@ -31,6 +34,9 @@ const engine = require(path.join(__dirname, '../assets/engine.js'));
 const GEN_OLD = '2026-12-07T04:08:14Z';
 const GEN_NEW = new Date(Date.now() - 60 * 1000).toISOString();
 const GEN_CORRUPTO = 'no-es-fecha';
+// Cuerpo del scaffold del Worker sin publicar: un 200 con `generatedAt: null`
+// (el mismo stub que vigila build.sh con process.exit(3)).
+const STUB = { generatedAt: null, meta: { source: 'worker-scaffold' } };
 const LS_RATES = 'ct_rates';
 const LS_RATES_PREV = 'ct_rates_prev';
 const MIN = 60 * 1000;
@@ -115,9 +121,11 @@ function storageStub() {
 }
 
 // ==================== Sandbox con fetch simulado ====================
-// `fetchState.body` es lo que devuelve la próxima petición de rates.json; las
-// peticiones al estado del bot (api.github.com) se contestan 403 para no depender
-// de red ni ensuciar el contador de rates.
+// `fetchState.body` es lo que devuelve la próxima petición de rates.json al
+// Worker (la fuente primaria); `fetchState.rawBody` lo que devuelve el respaldo
+// raw, que solo se pide si la lectura del Worker falla (null = también falla).
+// Las peticiones al estado del bot (api.github.com) se contestan 403 para no
+// depender de red ni ensuciar el contador de rates.
 var appSource = fs.readFileSync(path.join(__dirname, '../assets/app.js'), 'utf8');
 
 function mockFetch(fetchState, url) {
@@ -130,11 +138,13 @@ function mockFetch(fetchState, url) {
       text: function () { return Promise.resolve(''); }
     });
   }
+  var esRaw = u.indexOf('raw.githubusercontent.com') >= 0;
   fetchState.ratesCalls++;
-  if (fetchState.body == null) {
+  if (esRaw) fetchState.rawCalls++;
+  var body = esRaw ? fetchState.rawBody : fetchState.body;
+  if (body == null) {
     return Promise.resolve({ ok: false, status: 500, text: function () { return Promise.resolve(''); } });
   }
-  var body = fetchState.body;
   return Promise.resolve({
     ok: true, status: 200,
     text: function () { return Promise.resolve(body); },
@@ -144,14 +154,21 @@ function mockFetch(fetchState, url) {
 
 /**
  * Crea un contexto vm nuevo con app.js cargado (equivale a abrir la webapp).
- * @param {{cacheRaw?: string, body?: string}} opts `cacheRaw` = contenido previo de
- *   `ct_rates` (recarga de página); `body` = respuesta de rates.json.
+ * @param {{cacheRaw?: string, body?: string, rawBody?: string}} opts `cacheRaw` =
+ *   contenido previo de `ct_rates` (recarga de página); `body` = respuesta del
+ *   Worker a rates.json; `rawBody` = respuesta del respaldo raw.
  */
 function crearSandbox(opts) {
   opts = opts || {};
   var storage = storageStub();
   if (opts.cacheRaw != null) storage.setItem(LS_RATES, opts.cacheRaw);
-  var fetchState = { body: opts.body != null ? opts.body : null, ratesCalls: 0, botCalls: 0 };
+  var fetchState = {
+    body: opts.body != null ? opts.body : null,
+    rawBody: opts.rawBody != null ? opts.rawBody : null,
+    ratesCalls: 0,
+    rawCalls: 0,
+    botCalls: 0
+  };
 
   var sandbox = {
     console: console,
@@ -186,6 +203,18 @@ function crearSandbox(opts) {
 
 function esperar(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
+// Espera acotada a que se cumpla una condición (los flujos de init() no devuelven
+// promesa). Devuelve false al agotar el plazo: el caso lo reporta como ✗ en vez de
+// abortar el archivo entero.
+async function esperarHasta(cond, ms) {
+  var t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) return false;
+    await esperar(20);
+  }
+  return true;
+}
+
 // Espera a que init() complete su descarga inicial (S.fx armado) y a que la
 // petición de estado del bot ya haya salido.
 async function esperarInit(env) {
@@ -219,7 +248,9 @@ function limpiarEstado(env) {
   env.storage.removeItem(LS_RATES_PREV);
   env.storage.__failSet = false;
   env.fetchState.body = null;
+  env.fetchState.rawBody = null;
   env.fetchState.ratesCalls = 0;
+  env.fetchState.rawCalls = 0;
   env.sandbox.CT.S.rates = null;
   env.sandbox.CT.S.fx = null;
   env.sandbox.CT.S.fetchedAt = null;
@@ -486,6 +517,71 @@ async function main() {
     test('recarga con ct_rates futuro: el snapshot en memoria es GEN_NEW', function () {
       assert(env12.sandbox.CT.S.rates && env12.sandbox.CT.S.rates.generatedAt === GEN_NEW,
         'S.rates=' + (env12.sandbox.CT.S.rates && env12.sandbox.CT.S.rates.generatedAt));
+    });
+  })();
+
+  // ============================================================
+  // 13) P1: un 200 sin generatedAt (stub del Worker) no se adopta
+  // ============================================================
+  console.log('[Caso 13] Worker 200 con el stub (generatedAt:null) · raw cae → caché intacto');
+  await (async function () {
+    limpiarEstado(env);
+    var fetchedAtPrevio = new Date(Date.now() - 10 * MIN).toISOString();
+    sembrarCache(env, GEN_OLD, fetchedAtPrevio);
+    preAplicarCache(env);
+    env.fetchState.body = JSON.stringify(STUB); // el Worker sirve el scaffold
+    env.fetchState.rawBody = null;              // y raw tampoco responde
+    await CT.getRates({ force: true });
+    var cache = leerCache(env);
+    test('el stub no se adopta: se reintenta UNA vez contra raw', function () {
+      assert(env.fetchState.ratesCalls === 2, 'lecturas=' + env.fetchState.ratesCalls);
+      assert(env.fetchState.rawCalls === 1, 'reintentos a raw=' + env.fetchState.rawCalls);
+    });
+    test('con raw caído se sirve el caché previo (fromCache honesto)', function () {
+      assert(CT.S.rates && CT.S.rates.generatedAt === GEN_OLD, 'S.rates=' + (CT.S.rates && CT.S.rates.generatedAt));
+      assert(CT.S.fromCache === true, 'fromCache=' + CT.S.fromCache);
+    });
+    test('el caché no se contamina con el stub', function () {
+      assert(cache && cache.data.generatedAt === GEN_OLD, 'generatedAt=' + (cache && cache.data.generatedAt));
+      assert(cache.fetchedAt === fetchedAtPrevio, 'fetchedAt=' + (cache && cache.fetchedAt));
+      assert(env.storage.getItem(LS_RATES).indexOf('worker-scaffold') < 0, 'el stub llegó a ct_rates');
+    });
+
+    // Visitante sin caché (sandbox nuevo): el stub tampoco debe quedar guardado
+    // ni mostrado — este es el caso en que antes se persistía en localStorage.
+    var envSinCache = crearSandbox({ body: JSON.stringify(STUB) });
+    var reintentoRaw = await esperarHasta(function () { return envSinCache.fetchState.rawCalls >= 1; }, 5000);
+    await esperar(40);
+    test('sin caché previo el stub no se persiste ni se muestra', function () {
+      assert(reintentoRaw, 'no se reintentó raw: el stub se adoptó');
+      assert(envSinCache.storage.getItem(LS_RATES) == null,
+        'ct_rates=' + envSinCache.storage.getItem(LS_RATES));
+      assert(envSinCache.sandbox.CT.S.rates == null,
+        'S.rates=' + (envSinCache.sandbox.CT.S.rates && envSinCache.sandbox.CT.S.rates.generatedAt));
+    });
+  })();
+
+  // ============================================================
+  // 14) P1: sin generatedAt en el Worker, raw sí trae el snapshot bueno
+  // ============================================================
+  console.log('[Caso 14] Worker 200 sin generatedAt · raw sirve GEN_NEW → se adopta de raw');
+  await (async function () {
+    limpiarEstado(env);
+    sembrarCache(env, GEN_OLD, new Date(Date.now() - 10 * MIN).toISOString());
+    preAplicarCache(env);
+    env.fetchState.body = JSON.stringify(STUB);
+    env.fetchState.rawBody = ratesJson(GEN_NEW);
+    await CT.getRates({ force: true });
+    var cache = leerCache(env);
+    test('el snapshot bueno de raw se adopta como raw-fallback', function () {
+      assert(CT.S.rates && CT.S.rates.generatedAt === GEN_NEW, 'S.rates=' + (CT.S.rates && CT.S.rates.generatedAt));
+      assert(CT.S.updateSource === 'raw-fallback', 'updateSource=' + CT.S.updateSource);
+      assert(CT.S.fromCache === false, 'fromCache=' + CT.S.fromCache);
+    });
+    test('un solo reintento a raw y el caché adopta GEN_NEW (nunca el stub)', function () {
+      assert(env.fetchState.rawCalls === 1, 'reintentos a raw=' + env.fetchState.rawCalls);
+      assert(cache && cache.data.generatedAt === GEN_NEW, 'generatedAt=' + (cache && cache.data.generatedAt));
+      assert(env.storage.getItem(LS_RATES).indexOf('worker-scaffold') < 0, 'el stub llegó a ct_rates');
     });
   })();
 }
