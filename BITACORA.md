@@ -164,3 +164,33 @@
     agresivo para uso on-demand; 2 fallos pre-existentes en `ui-tests.js`
     (`P0 registrarCaso…`, `operación registrada en el libro`) y 1 en
     `tasas-tests.js` (`3g matriz` cuenta `<tr>` anidados).
+- [2026-12-08] Cierre de la etapa "tasas frescas bajo demanda" sin deuda pendiente.
+  · Bug de producto encontrado y corregido: el modal de confirmación poblaba inputs
+    type=number con fmtEN() ('26,784.00'); el navegador deja el campo VACÍO, así que
+    para todo importe >= 1.000 los campos 'Cliente deposita' y 'Tú entregas' salían
+    en blanco y se confirmaba a ciegas; además parseFloat('26,784.00'.replace(',','.'))
+    daba 26.78. Ahora numInput() (punto decimal, sin miles) + parseNumInput()
+    (tolera 26,784.00 / 26.784,00 / 26784.00) y confirmarOperacion rechaza no-finitos
+    y montos <= 0.
+  · Deuda de tests cerrada: '3g matriz' contaba todas las <tr><td> (el render había
+    añadido 3 filas VES) -> cuenta solo filas fiat + checks nuevos de VES BCV/
+    Binance/EUR; test-confirm-recalc colgaba (exit 124, falso verde) -> stub de
+    setInterval + exit incondicional; ui-tests moría por TypeError al llamar
+    registrarCaso() sin confirmar el modal de 2 pasos y por scrollIntoView
+    inexistente -> desbloqueada, de 118 checks ejecutados a 222, sin relajar nada.
+  · Gate de calidad: webapp/test/run-all.js (10 suites, 855 checks) + .github/
+    workflows/ci.yml en cada push y PR. Deploy de Pages ya no puede publicar si el
+    build rompe.
+  · Frescura: badge con umbrales de uso on-demand (Reciente < 20 min, Aceptable
+    20-59, Desactualizado >= 60) + tooltip con el criterio.
+  · Worker: POST /refresh endurecido con allowlist de Origin/Referer (403
+    forbidden_origin) y throttle por IP con Cache API (30 s, fail-open total).
+    Despliegue del Worker por CI (.github/workflows/worker-deploy.yml con
+    wrangler@3) usando los secrets CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID:
+    se elimina el copiar/pegar por dashboard, que permitía deriva entre repo y
+    producción. Verificado en producción: 403 sin Origin y con Origin ajeno, 200
+    con el origen del sitio, throttled en < 30 s.
+  · Limitación conocida: el disparo desde local solo funciona en localhost:8080 /
+    127.0.0.1:8080 (allowlist); en otro puerto da 403 y la app cae a solo-lectura.
+  · Deuda restante (opcional, no bloquea desarrollo): test E2E de navegador
+    (Playwright) que cubriría el modal y el sondeo de tasas de punta a punta.
