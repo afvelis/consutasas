@@ -12,7 +12,9 @@
  * `node webapp/test/ui-tests.js`.
  * 3b/3e: panel de escenarios en Casos (8 botones por lado con aria-pressed:
  * Máximo/Mejor/Promedio/Mínimo — la matriz 3e — en cualquier par, default Mejor;
- * Mejor se evalúa a 40 USD equivalentes (min/price ≤ 40 ≤ max/price, disp ≥ 40);
+ * Mejor se evalúa con la escalera 40…1.280 US$ eq por lado: se toma el primer
+ * tramo con anuncios ejecutables (min/price ≤ ref ≤ max/price, disp ≥ ref) y el
+ * chip declara el tramo usado;
  * Máximo = 3g: el mayor precio de TODOS los anuncios del lado (ya no el tercer
  * anuncio por plataforma); Promedio = media aritmética de todos los anuncios;
  * Mínimo = el menor precio de todos — MAX ≥ AVG ≥ MIN por construcción;), comisión editable
@@ -425,9 +427,11 @@ try {
     (escDestHtml.match(/<span class="sc-rate">—<\/span>/g) || []).length === 4 &&
     escOriginHtml.indexOf('3,50') < 0 && escDestHtml.indexOf('1.100,00') < 0 &&
     escOriginHtml.indexOf('btn-sc') >= 0, escOriginHtml.slice(0, 600));
-  check('3f: aria-label de los 8 botones nombra el lado y avisa que no hay tasa del libro (compra PEN / venta VES)',
-    (escOriginHtml.match(/aria-label="[^\"]*compra PEN sin tasa del libro"/g) || []).length === 4 &&
-    (escDestHtml.match(/aria-label="[^\"]*venta VES sin tasa del libro"/g) || []).length === 4 &&
+  check('3f: aria-label de los 8 botones nombra el lado sin tasa del libro y el de Mejor añade la causa',
+    (escOriginHtml.match(/aria-label="[^\"]*compra PEN sin tasa del libro"/g) || []).length === 3 &&
+    (escDestHtml.match(/aria-label="[^\"]*venta VES sin tasa del libro"/g) || []).length === 3 &&
+    (escOriginHtml.match(/aria-label="Mejor — compra PEN sin tasa del libro · sin anuncio ejecutable hasta 1\.280 US\$"/g) || []).length === 1 &&
+    (escDestHtml.match(/aria-label="Mejor — venta VES sin tasa del libro · sin anuncio ejecutable hasta 1\.280 US\$"/g) || []).length === 1 &&
     /aria-label="Mejor — compra PEN/.test(escOriginHtml) && /aria-label="Máximo — venta VES/.test(escDestHtml),
     escDestHtml.slice(0, 600));
   const escOut1 = sandbox.document.getElementById('casos-escenario').innerHTML;
@@ -458,9 +462,9 @@ try {
     escOut1.slice(0, 900));
 
   // Cambio de modo recalcula: snapshot temporal con ads de precio. Criterio
-  // conservador de Mejor (3g): compra = MAYOR ejecutable a 40 US$ eq, venta =
-  // MENOR ejecutable. El extremo del libro no es ejecutable en cada lado
-  // (compra 3,80 con min 200 > 40×3,80; venta 1.070 con max 5.000 < 40×1.070)
+  // conservador de Mejor (3g): compra = MAYOR ejecutable del primer tramo (aquí
+  // 40 US$ eq), venta = MENOR ejecutable. El extremo del libro no es ejecutable en
+  // cada lado (compra 3,80 con min 200 > 40×3,80; venta 1.070 con max 5.000 < 40×1.070)
   // para que BEST ≠ MAX/MIN sí sea distinguible: compra best 3,75 < max 3,80 ·
   // venta best 1.080 > min 1.070.
   const ratesSinAds = CT.S.rates, fxSinAds = CT.S.fx;
@@ -629,7 +633,7 @@ try {
   CT.S.fx = engine.buildFx(ratesAdsNoVes);
   CT.renderTab('casos');
   const escBestNV = sandbox.document.getElementById('casos-escenario').innerHTML;
-  check('3c: Mejor conservador (default) compra COP = 4.030,00 (MAYOR price ejecutable a 40 US$ eq del libro) y venta PEN = 3,40 (MENOR)',
+  check('3c: Mejor conservador (default) compra COP = 4.030,00 (MAYOR price ejecutable del primer tramo, 40 US$ eq) y venta PEN = 3,40 (MENOR)',
     /4\.030,00/.test(escBestNV) && /3,40/.test(escBestNV) && escBestNV.indexOf('4.040,00') < 0, escBestNV.slice(0, 400));
   check('3g/3c: setEscenarioModo(origin, max): compra COP = 4.030,00 — el MAYOR price de todos (sin agrupar por plataforma) — y sin 2%',
     CT.setEscenarioModo('origin', 'max') === true &&
@@ -692,8 +696,8 @@ try {
     { price: 3.5, min: 1, max: 1000000, available: 1000000, platform: 'binance' },
     { price: 3.75, min: 1, max: 1000000, available: 1000000, platform: 'binance' }
   ] };
-  // Venta VES: el anuncio existe pero su min (9.000.000 Bs) no cubre los 40 US$
-  // equivalentes (40 × 1.100 = 44.000) → Mejor del destino = null.
+  // Venta VES: el anuncio existe pero ningún tramo de la escalera alcanza el min
+  // de 9.000.000 Bs (1.280 × 1.100 = 1.408.000) → Mejor del destino = null.
   ratesAsim.pairs.VES.ads = { venta: [{ price: 1100, min: 9000000, max: 900000000, available: 1000000, platform: 'binance' }] };
   CT.S.rates = ratesAsim;
   CT.S.fx = engine.buildFx(ratesAsim);
@@ -703,19 +707,58 @@ try {
     (escAsim.match(/Sin anuncio ejecutable para/g) || []).length === 1 &&
     /Sin anuncio ejecutable para venta de VES \(el libro no cubre el monto\): se usa la media del snapshot 1\.100,00\./.test(escAsim) &&
     !/Sin anuncio ejecutable para compra de PEN/.test(escAsim), escAsim.slice(0, 900));
-  check('H4: la compra usada es la del LIBRO (3,75), no la media FX (3,50)',
-    /Tasa compra usada \(origen\)<\/span><span class="v num">3,75 PEN \/ US\$<\/span>/.test(escAsim) &&
-    !/Tasa compra usada \(origen\)<\/span><span class="v num">3,50 PEN \/ US\$<\/span>/.test(escAsim),
+  check('H4: la compra usada es la del LIBRO (3,75 · Mejor a 40 US$), no la media FX (3,50)',
+    /Tasa compra usada \(origen\)<\/span><span class="v num">3,75 PEN \/ US\$ · Mejor a 40 US\$<\/span>/.test(escAsim) &&
+    !/Tasa compra usada \(origen\)<\/span><span class="v num">3,50/.test(escAsim),
     escAsim.slice(0, 400));
   const escDestAsim = sandbox.document.getElementById('casos-esc-dest').innerHTML;
   const escOriginAsim = sandbox.document.getElementById('casos-esc-origin').innerHTML;
   check('H5: el chip del modo sin tasa (Mejor venta) muestra — y los modos con libro su tasa',
     /data-sc-mode="best"[^>]*>Mejor <span class="sc-rate">—<\/span>/.test(escDestAsim) &&
     (escDestAsim.match(/<span class="sc-rate">1\.100,00<\/span>/g) || []).length === 3, escDestAsim);
+  // B5: sin ningún tramo de la escalera con ejecutables el chip sigue en '—' y
+  // el title/aria-label dicen el motivo (no se inventa una tasa).
+  check('B5: «Mejor» venta sin tramo ejecutable hasta 1.280 US$ → chip — con el motivo en title y aria-label',
+    /data-sc-mode="best"[^>]*title="Mejor — sin anuncio ejecutable hasta 1\.280 US\$"/.test(escDestAsim) &&
+    /aria-label="Mejor — venta VES sin tasa del libro · sin anuncio ejecutable hasta 1\.280 US\$"/.test(escDestAsim),
+    escDestAsim.slice(0, 700));
   check('H5: los chips del origen (libro completo) siguen mostrando precio: Mejor/Máximo 3,75 y Promedio 3,625',
     (escOriginAsim.match(/<span class="sc-rate">3,75<\/span>/g) || []).length === 2 &&
     /<span class="sc-rate">3,625<\/span>/.test(escOriginAsim) &&
     /<span class="sc-rate">3,50<\/span>/.test(escOriginAsim), escOriginAsim);
+
+  /* ---- B5 (P2): «Mejor» se evalúa con la escalera 40…1.280 US$ por lado ----
+   * Libro VES venta con mins de 330.000/340.000 Bs y precios ~1.090: ningún tramo por
+   * debajo de 320 tiene anuncios ejecutables (160 × 1.090 = 174.400 < 330.000),
+   * así que el chip de «Mejor» deja de ser '—' y declara su tramo. */
+  const ratesB5 = JSON.parse(JSON.stringify(ratesSinAds));
+  ratesB5.pairs.PEN.ads = { compra: [
+    { price: 3.5, min: 1, max: 1000000, available: 1000000, platform: 'binance' },
+    { price: 3.75, min: 1, max: 1000000, available: 1000000, platform: 'binance' }
+  ] };
+  ratesB5.pairs.VES.ads = { venta: [
+    { price: 1090, min: 330000, max: 4000000, available: 1000, platform: 'binance' },
+    { price: 1085, min: 340000, max: 4000000, available: 900, platform: 'binance' }
+  ] };
+  CT.S.rates = ratesB5;
+  CT.S.fx = engine.buildFx(ratesB5);
+  CT.renderTab('casos');
+  const escDestB5 = sandbox.document.getElementById('casos-esc-dest').innerHTML;
+  const escB5 = sandbox.document.getElementById('casos-escenario').innerHTML;
+  check('B5: el chip de «Mejor» venta VES ya no es «—»: 1.085,00 (menor precio ejecutable a 320)',
+    /data-sc-mode="best"[^>]*>Mejor <span class="sc-rate">1\.085,00<\/span>/.test(escDestB5) &&
+    escDestB5.indexOf('<span class="sc-rate">—</span>') < 0, escDestB5);
+  check('B5: el title del chip de «Mejor» venta incluye «· ref 320 US$»',
+    /data-sc-mode="best"[^>]*title="Mejor — 1\.085,00 · ref 320 US\$"/.test(escDestB5), escDestB5.slice(0, 500));
+  check('B5: el aria-label del chip de «Mejor» venta también declara el tramo (ref 320 US$)',
+    /aria-label="Mejor — venta VES 1\.085,00 VES\/US\$ · ref 320 US\$"/.test(escDestB5), escDestB5.slice(0, 500));
+  check('B5: la fila «Tasa venta usada (destino)» añade · Mejor a 320 US$ junto a la fuente',
+    /Tasa venta usada \(destino\)<\/span><span class="v num">1\.085,00 VES \/ US\$ · Mejor a 320 US\$<\/span>/.test(escB5),
+    escB5.slice(0, 500));
+  check('B5: la escalera es por lado — la compra (PEN) se queda en su primer tramo (ref 40 US$)',
+    /title="Mejor — 3,75 · ref 40 US\$"/.test(sandbox.document.getElementById('casos-esc-origin').innerHTML) &&
+    /3,75 PEN \/ US\$ · Mejor a 40 US\$/.test(escB5),
+    sandbox.document.getElementById('casos-esc-origin').innerHTML.slice(0, 500));
   CT.S.rates = ratesSinAds;
   CT.S.fx = fxSinAds;
 
@@ -983,11 +1026,12 @@ try {
   check('3e P2 aviso (espejo origen): sin manual → vuelven los 2 avisos de media FX',
     (sandbox.document.getElementById('casos-escenario').innerHTML.match(/Sin anuncio ejecutable para/g) || []).length === 2);
 
-  /* ---- 3e: Mejor se evalúa a 40 US$ equivalentes (independiente del monto) ---- */
+  /* ---- 3e: Mejor se evalúa en el primer tramo de la escalera (aquí 40 US$ eq),
+   * independiente del monto del caso ---- */
   const ratesBest40 = JSON.parse(JSON.stringify(ratesSinAds));
-  // Criterio conservador (3g): BEST compra = MAYOR precio EJECUTABLE a 40 US$ eq
+  // Criterio conservador (3g): BEST compra = MAYOR precio EJECUTABLE del tramo 40 US$ eq
   // (disponible ≥ 40): elige 3,50; 3,40 sigue ejecutable; 3,30 no (disp 30 < 40).
-  // Independiente del monto del caso: 100 o 500 PEN dan la misma tasa a 40 US$ eq.
+  // Independiente del monto del caso: 100 o 500 PEN dan la misma tasa (el tramo no depende del monto).
   ratesBest40.pairs.PEN.ads = {
     compra: [
       { price: 3.30, min: 0, max: 100000000, available: 30, platform: 'binance' },
@@ -999,13 +1043,13 @@ try {
   CT.S.fx = engine.buildFx(ratesBest40);
   CT.renderTab('casos');
   const esc40 = sandbox.document.getElementById('casos-escenario').innerHTML;
-  check('3g: BEST conservador con monto 100 PEN = MAYOR precio ejecutable a 40 US$ eq (compra 3,50; MAX sin filtro = 3,50 aquí) → 29.228,57',
+  check('3g: BEST conservador con monto 100 PEN = MAYOR precio ejecutable del tramo 40 US$ eq (compra 3,50; MAX sin filtro = 3,50 aquí) → 29.228,57',
     /3,50 PEN \/ US\$/.test(esc40) && esc40.indexOf('3,30') < 0 &&
     esc40.indexOf('29.228,57') >= 0, esc40.slice(0, 600));
   sandbox.document.getElementById('casos-monto').value = '500';
   CT.renderResultado(); CT.renderEscenario();
   const esc40b = sandbox.document.getElementById('casos-escenario').innerHTML;
-  check('3g: BEST es independiente del monto del caso (500 PEN → sigue compra 3,50 a 40 US$ eq)',
+  check('3g: BEST es independiente del monto del caso (500 PEN → sigue compra 3,50 en el tramo 40 US$ eq)',
     /3,50 PEN \/ US\$/.test(esc40b) && esc40b.indexOf('3,30') < 0, esc40b.slice(0, 600));
   sandbox.document.getElementById('casos-monto').value = '100';
   CT.S.rates = ratesSinAds;

@@ -528,9 +528,10 @@
   //  - Mínimo (min): 3g — el MENOR price de TODOS los anuncios del lado.
   //  - Promedio (average): 3g — media aritmética de TODOS los anuncios del lado
   //    (MAX ≥ AVG ≥ MIN por construcción).
-  //  - Mejor (best): precio EJECUTABLE conservador del libro a 40 USD
-  //    equivalentes (mayor en compra / menor en venta); queda entre Mínimo y
-  //    Máximo (cerca de MAX en compra, cerca de MIN en venta).
+  //  - Mejor (best): precio EJECUTABLE conservador del libro en el primer tramo
+  //    de la escalera 40…1.280 US$ que tenga anuncios (mayor en compra / menor
+  //    en venta); queda entre Mínimo y Máximo (cerca de MAX en compra, cerca de
+  //    MIN en venta).
   // 2% VES eliminado (3e): sin descuento de seguridad por modo. La seguridad
   // ahora es la tasa manual: si el usuario la activa, manda y se muestra el
   // factor de seguridad = (sistema − manual)/sistema × 100.
@@ -1001,7 +1002,8 @@
       { id: 'min', label: 'Mínimo' }
     ];
   }
-  // Default por lado: Mejor (precio conservador a 40 USD eq). Máximo/Promedio/Mínimo elegibles.
+  // Default por lado: Mejor (precio conservador de la escalera de referencias).
+  // Máximo/Promedio/Mínimo elegibles.
   function scDefaultMode(pair) {
     return 'best';
   }
@@ -1390,11 +1392,12 @@
   CT.setEscenarioModo = setEscenarioModo;
 
   // Tasa lateral por modo para los botones del panel (3f): la MISMA matriz
-  // Máximo/Mejor/Promedio/Mínimo de la pestaña Tasas evaluada a 40 US$ eq
-  // (compra origen / venta destino). Solo se pinta una tasa del LIBRO: cuando el
-  // modo no tiene tasa para ese lado (libro sin anuncio ejecutable o libro
-  // vacío → el motor devuelve la media FX con source 'media(...)'), el chip
-  // muestra '—' y no se disfraza la media de precio de anuncio.
+  // Máximo/Mejor/Promedio/Mínimo de la pestaña Tasas (compra origen / venta
+  // destino). Solo se pinta una tasa del LIBRO: cuando el modo no tiene tasa
+  // para ese lado (libro sin anuncio ejecutable o libro vacío → el motor
+  // devuelve la media FX con source 'media(...)'), el chip muestra '—' y no se
+  // disfraza la media de precio de anuncio. `refs` lleva, por lado, el tramo de
+  // la escalera que usó «Mejor» (P2) para el title/aria-label del chip.
   function escLateralRates(pair, origin, dest) {
     if (!pair || !globalThis.CTEngine || !S.fx || !S.ledger) return null;
     const scn = globalThis.CTEngine.rateScenarios(
@@ -1417,14 +1420,31 @@
         dest: (typeof rd === 'number' && Number.isFinite(rd)) ? fmt(rd, Math.abs(rd) >= 1000 ? 2 : 4) : null
       };
     });
-    return out;
+    const best = scn && scn.best;
+    const refOf = function (side) {
+      if (!best) return null;
+      const ref = side === 'origin' ? best.originRefUsd : best.destRefUsd;
+      return (typeof ref === 'number' && Number.isFinite(ref)) ? ref : null;
+    };
+    return { rates: out, refs: { origin: refOf('origin'), dest: refOf('dest') } };
+  }
+
+  // Tramo superior de la escalera de «Mejor» (misma escalera del motor, P2):
+  // el motivo del chip sin tasa es «no hay anuncio ejecutable hasta ese monto».
+  function bestRefTopUsd() {
+    const ladder = globalThis.CTEngine && globalThis.CTEngine.BEST_REF_LADDER;
+    if (!Array.isArray(ladder) || !ladder.length) return null;
+    const top = ladder[ladder.length - 1];
+    return (typeof top === 'number' && Number.isFinite(top)) ? top : null;
   }
 
   function renderEscenarioButtons() {
     const scPair = pairOfKey(S.pairKey);
     const modes = scModesFor(scPair);
     const c = currenciesInPlay();
-    const rates = (c && scPair) ? escLateralRates(scPair, c.currencyIn, c.currencyOut) : null;
+    const lateral = (c && scPair) ? escLateralRates(scPair, c.currencyIn, c.currencyOut) : null;
+    const rates = lateral && lateral.rates;
+    const refs = lateral && lateral.refs;
     [['origin', 'casos-esc-origin'], ['dest', 'casos-esc-dest']].forEach(function (row) {
       const side = row[0], cont = el(row[1]);
       if (!cont) return;
@@ -1442,12 +1462,24 @@
         // botón (compacto) y completa en el aria-label. Sin tasa del libro para
         // ese lado el chip muestra '—' (nunca la media FX disfrazada de anuncio).
         const chip = lr || '—';
+        // P2: «Mejor» declara el tramo de la escalera que usó (por lado).
+        const refUsd = (m.id === 'best' && refs) ? refs[side] : null;
+        const refNote = (lr && refUsd != null) ? '· ref ' + fmt(refUsd, 0) + ' US$' : null;
+        // P2: «Mejor» sin tasa dice la causa — ningún tramo de la escalera tiene
+        // anuncio ejecutable en ese lado (libro vacío o libro que no cubre).
+        const topUsd = (m.id === 'best' && !lr) ? bestRefTopUsd() : null;
+        const noRung = topUsd != null ? 'sin anuncio ejecutable hasta ' + fmt(topUsd, 0) + ' US$' : null;
         const sideLabel = !c ? null : (side === 'origin'
           ? 'compra ' + c.currencyIn + (lr ? ' ' + lr + ' ' + c.currencyIn + '/US$' : ' sin tasa del libro')
           : 'venta ' + c.currencyOut + (lr ? ' ' + lr + ' ' + c.currencyOut + '/US$' : ' sin tasa del libro'));
-        const aria = sideLabel ? m.label + ' — ' + sideLabel : null;
+        let aria = sideLabel ? m.label + ' — ' + sideLabel : null;
+        if (aria && refNote) aria += ' ' + refNote;
+        if (aria && noRung) aria += ' · ' + noRung;
+        const title = refNote ? m.label + ' — ' + lr + ' ' + refNote
+          : (noRung ? m.label + ' — ' + noRung : null);
         return '<button type="button" class="btn btn-small btn-sc' + (on ? ' mode-active' : '') +
           '" data-sc-side="' + side + '" data-sc-mode="' + m.id + '" aria-pressed="' + (on ? 'true' : 'false') + '"' +
+          (title ? ' title="' + esc(title) + '"' : '') +
           (aria ? ' aria-label="' + esc(aria) + '"' : '') + '>' +
           esc(m.label) + ' <span class="sc-rate">' + esc(chip) + '</span></button>';
       }).join(' ');
@@ -1505,6 +1537,11 @@
       if (src.indexOf('media(') === 0) return ' · media FX (sin anuncios)';
       return '';
     };
+    // Tramo de la escalera de «Mejor» por lado (P2): solo si el lado lo usó.
+    const refSourceLabel = function (side) {
+      const ref = q.rateInfo[side + 'RefUsd'];
+      return (typeof ref === 'number' && Number.isFinite(ref)) ? ' · Mejor a ' + fmt(ref, 0) + ' US$' : '';
+    };
     // Factor de seguridad por lado (3e): % aplicado vs la tasa del sistema;
     // positivo = descuento manual, negativo = recargo. Sin manual → sistema.
     const factorLabel = function (side) {
@@ -1513,8 +1550,8 @@
         fmt(q.rateInfo[side + 'SystemRate'], 4) + ' → manual ' + fmt(q.rateInfo[side + 'ManualRate'], 4) + ')';
     };
     const rows = [
-      ['Tasa compra usada (origen)', fmt(q.rateInfo.originRate, 4) + ' ' + esc(c.currencyIn) + ' / US$' + rateSourceLabel(q.rateInfo.originSource)],
-      ['Tasa venta usada (destino)', fmt(q.rateInfo.destRate, 4) + ' ' + esc(c.currencyOut) + ' / US$' + rateSourceLabel(q.rateInfo.destSource)],
+      ['Tasa compra usada (origen)', fmt(q.rateInfo.originRate, 4) + ' ' + esc(c.currencyIn) + ' / US$' + rateSourceLabel(q.rateInfo.originSource) + refSourceLabel('origin')],
+      ['Tasa venta usada (destino)', fmt(q.rateInfo.destRate, 4) + ' ' + esc(c.currencyOut) + ' / US$' + rateSourceLabel(q.rateInfo.destSource) + refSourceLabel('dest')],
       ['Factor de seguridad (origen)', factorLabel('origin')],
       ['Factor de seguridad (destino)', factorLabel('dest')],
       ['Comisión', fmt(q.commissionPct, 2) + ' %'],

@@ -412,10 +412,29 @@
 
   // ==================== Motor de escenarios de tasa (panel) ====================
 
-  /* BEST se evalúa a un monto de referencia fijo de 40 USD equivalentes (3e,
-   * decisión supervisada): min/price ≤ 40 ≤ max/price y available ≥ 40. La tasa
-   * BEST queda estable e independiente del monto del caso, igual para la matriz. */
-  var BEST_REF_USD = 40;
+  /* Escalera de referencias en USD equivalentes de BEST (P2, decisión
+   * supervisada): min/price ≤ ref ≤ max/price y available ≥ ref. Cada lado
+   * recorre la escalera por su cuenta y se queda con el primer tramo que tenga
+   * al menos un anuncio ejecutable a ese monto, así que la tasa queda estable e
+   * independiente del monto del caso (igual para el panel y la matriz). Si
+   * ningún tramo tiene anuncios ejecutables el lado se queda sin tasa (null). */
+  var BEST_REF_LADDER = [40, 80, 160, 320, 640, 1280];
+
+  /* Primer tramo de la escalera con al menos un anuncio ejecutable a ese monto.
+   * `side` ('compra'|'venta') no interviene en el filtro —min ≤ ref·price ≤ max
+   * y available ≥ ref valen igual en ambos lados— y se recibe para coherencia
+   * con adRateAt, que es quien elige el precio dentro del tramo (compra = MAYOR
+   * ejecutable, venta = MENOR ejecutable).
+   * Devuelve { refUsd, adsArr } o null si ningún tramo tiene anuncios. */
+  function bestRefFor(ads, side) {
+    var list = Array.isArray(ads) ? ads : [];
+    for (var i = 0; i < BEST_REF_LADDER.length; i++) {
+      var refUsd = BEST_REF_LADDER[i];
+      var adsArr = adsExecutable(list, refUsd);
+      if (adsArr.length) return { refUsd: refUsd, adsArr: adsArr };
+    }
+    return null;
+  }
 
   /* Anuncios ejecutables para un monto USD dado: min ≤ amt·price ≤ max y
    * available ≥ amt. En 3g solo BEST usa este filtro: MAX/MIN/AVG toman TODOS
@@ -440,8 +459,9 @@
 
   /* Busca la tasa de un anuncio para fiat/side dado un amountUsd.
  * 3g — semántica MAX/MIN/AVG sobre TODOS los anuncios del lado (sin filtro):
- *   mode='best' → precio EJECUTABLE conservador a la referencia fija 40 USD
- *   (BEST_REF_USD): min ≤ 40·price ≤ max y available ≥ 40. Criterio
+ *   mode='best' → precio EJECUTABLE conservador en el primer tramo de
+ *   BEST_REF_LADDER con anuncios (bestRefFor): min ≤ ref·price ≤ max y
+ *   available ≥ ref. Criterio
  *   conservador (decisión del usuario tras 3g): compra = MAYOR price
  *   ejecutable (se asume pagar más); venta = MENOR price ejecutable (se
  *   asume recibir menos); el monto del caso no afecta (decisión 3e).
@@ -453,8 +473,11 @@
  *   MAX de la lista es el mayor, como en el Excel/Python del usuario (antes, 3e
  *   usaba el tercer anuncio por plataforma, definición rechazada).
  * Libro vacío → media FX de unitsPerUsdCompra/Venta del fiat (fallback con
- * source 'media(...)'); libro con prices no utilizables → null (el panel cae a
- * la media con aviso). Devuelve {rate, ad, source, mode, adsCount?} o null.
+ * source 'media(...)'); libro con prices no utilizables o sin ningún tramo de
+ * la escalera ejecutable → null (el panel cae a la media con aviso).
+ * Devuelve {rate, ad, source, mode, adsCount?, refUsd?} o null; `refUsd` es el
+ * tramo de la escalera usado y solo lo trae BEST (el source no cambia:
+ * 'ad_best_<side>').
  * `rate` es en unitsPerUsd (compra) o (venta).
  * `ads` = array de {price, min, max, available, platform} o null (usa media FX).
  * Sin agrupado por plataforma ni avisos: MAX ≥ AVG ≥ MIN por construcción. */
@@ -474,19 +497,22 @@
       return { rate: r, ad: null, source: 'media(' + fiat + '/' + side + ')', mode: mode, adsCount: 0 };
     }
 
-    // best (sin cambios en 3g): es el ÚNICO modo con filtro de ejecutabilidad,
-    // y se evalúa a la referencia fija de 40 USD equivalentes (decisión 3e).
+    // best: ÚNICO modo con filtro de ejecutabilidad; la referencia es el primer
+    // tramo de la escalera del lado con anuncios (bestRefFor), no el monto del
+    // caso. Sin ningún tramo ejecutable el lado no tiene tasa.
     if (mode === 'best') {
-      var adsArr = adsExecutable(origAds, BEST_REF_USD);
-      if (adsArr.length) {
+      var refInfo = bestRefFor(origAds, side);
+      if (refInfo) {
         var bestAd = null, bestRate = null;
-        for (var i = 0; i < adsArr.length; i++) {
-          var p = finitePositive(adsArr[i] && adsArr[i].price);
+        for (var i = 0; i < refInfo.adsArr.length; i++) {
+          var p = finitePositive(refInfo.adsArr[i] && refInfo.adsArr[i].price);
           if (p == null) continue;
           var better = bestAd == null || (side === 'compra' ? p > bestRate : p < bestRate);
-          if (better) { bestAd = adsArr[i]; bestRate = p; }
+          if (better) { bestAd = refInfo.adsArr[i]; bestRate = p; }
         }
-        if (bestAd != null) return { rate: bestRate, ad: bestAd, source: 'ad_best_' + side, mode: mode };
+        if (bestAd != null) {
+          return { rate: bestRate, ad: bestAd, source: 'ad_best_' + side, mode: mode, refUsd: refInfo.refUsd };
+        }
       }
       if (origAds.length === 0) return mediaFx();
       return null;
@@ -544,7 +570,8 @@
    * Devuelve { best: { originRate, destRate, originAd, destAd }, average: {...},
    * min: {...}, max: {...} } — 3g: max/average/min sobre TODOS los anuncios
    * del lado (max = mayor price, min = menor, average = media de todos, sin
-   * filtro ni avisos); best se mantiene ejecutable a 40 USD eq con criterio
+   * filtro ni avisos); best se mantiene ejecutable al primer tramo de la
+   * escalera del lado (BEST_REF_LADDER: 40…1280 US$) con criterio
    * conservador (compra = mayor ejecutable, venta = menor ejecutable) y queda
    * SIEMPRE entre Mínimo y Máximo en ambos lados.
    * Cada modo se materializa POR LADO: si un lado no tiene tasa, el otro
@@ -553,7 +580,9 @@
    * Los cuatro modos propagan originSource/destSource ('ad_<mode>_<side>' o
    * 'media(<fiat>/<side>)'); `average` además propaga originAdsCount/
    * destAdsCount y su originAd/destAd es null (el promedio no es un anuncio
-   * único).
+   * único). `best` propaga además el tramo de la escalera usado por lado
+   * (originRefUsd/destRefUsd, tomados del resultado de adRateAt); el lado que se
+   * queda sin tasa no lleva el campo.
    * `pair` = ['A','B'], `direction` = 'AB' | 'BA'.
    * `rateMode` indica qué side usar (compra/venta).
    * El 2% VES ya no existe (3e): sin safety por modo en ningún lado.
@@ -601,18 +630,22 @@
       adsA = adsB = [];
     }
 
-    // best (evaluado a 40 USD equivalentes: ver BEST_REF_USD en adRateAt)
+    // best (primer tramo de la escalera con anuncios, POR LADO: el origen puede
+    // quedar en 40 US$ y el destino en 320). El tramo viaja en el resultado de
+    // adRateAt (refUsd) y solo existe cuando el lado tiene tasa.
     var aBestO = adRateAt(fx, curA, originSide, amount, 'best', adsA);
     var aBestD = adRateAt(fx, curB, destSide, amount, 'best', adsB);
     if (aBestO) {
       scenarios.best.originRate = aBestO.rate;
       scenarios.best.originAd = aBestO;
       scenarios.best.originSource = aBestO.source;
+      scenarios.best.originRefUsd = aBestO.refUsd;
     }
     if (aBestD) {
       scenarios.best.destRate = aBestD.rate;
       scenarios.best.destAd = aBestD;
       scenarios.best.destSource = aBestD.source;
+      scenarios.best.destRefUsd = aBestD.refUsd;
     }
     // average (media de TODOS los anuncios del lado)
     var aAvgO = adRateAt(fx, curA, originSide, amount, 'average', adsA);
@@ -781,7 +814,7 @@
     var target = reversed ? num(req.target) : null;
 
     function rateInfo(collect) {
-      return {
+      var info = {
         originScenarios: scenarios,
         destScenarios: scenarios,
         adUsed: originManual != null ? null : sOrig.originAd,
@@ -803,6 +836,16 @@
         profitCommission: collect.profit,
         profitSafety: collect.profitSafety
       };
+      // Tramo de la escalera de BEST por lado (P2): solo viaja cuando el lado lo
+      // usó de verdad (mismo patrón defensivo que adUsed: con tasa manual el
+      // lado no lo expone). Los demás modos no lo llevan.
+      if (originManual == null && sOrig.originAd && sOrig.originAd.refUsd != null) {
+        info.originRefUsd = sOrig.originAd.refUsd;
+      }
+      if (destManual == null && sDest.destAd && sDest.destAd.refUsd != null) {
+        info.destRefUsd = sDest.destAd.refUsd;
+      }
+      return info;
     }
 
     // marketRate: cross (dest/origen) del mejor escenario (siempre sistema)
@@ -1146,6 +1189,9 @@
         originSecurityFactor: q.rateInfo.originSecurityFactor, destSecurityFactor: q.rateInfo.destSecurityFactor,
         adUsed: q.rateInfo.adUsed
       };
+      // Tramo de la escalera de BEST (P2): al movimiento solo si existió.
+      if (q.rateInfo.originRefUsd != null) caseMeta.rateInfo.originRefUsd = q.rateInfo.originRefUsd;
+      if (q.rateInfo.destRefUsd != null) caseMeta.rateInfo.destRefUsd = q.rateInfo.destRefUsd;
     }
     var mv = {
       date: req.date, type: 'operation',
@@ -1464,6 +1510,8 @@
     buildFx: buildFx,
     fxWarnings: fxWarnings,
     walkBook: walkBook,
+    BEST_REF_LADDER: BEST_REF_LADDER,
+    bestRefFor: bestRefFor,
     adRateAt: adRateAt,
     rateScenarios: rateScenarios,
     caseQuoteScenario: caseQuoteScenario,

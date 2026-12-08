@@ -307,3 +307,32 @@
     neto 10,125.
   · Gate: `webapp/test/run-all.js` → 11 suites · 988 ✓ · 0 ✗ (antes 11 suites ·
     965 ✓; engine-tests 354 y ui-tests 257 checks).
+- [2026-12-08] BLOQUE B5 — «Mejor» con escalera de referencia (P2): el precio
+  ejecutable ya no se evalúa a un monto fijo, sino en el primer tramo del lado
+  que tenga anuncios.
+  · Causa: `BEST_REF_USD = 40` fijo frente a tickets mínimos del libro de
+    105.000 Bs ≈ 96 US$ en VES venta → **0/20 anuncios ejecutables** (40 × 1.095
+    = 43.800 < 105.000) → `best` null en ese lado → el chip mostraba «—»
+    (correcto desde T6, pero inútil: el modo por DEFECTO se quedaba sin precio).
+  · Solución (P2): `BEST_REF_LADDER = [40, 80, 160, 320, 640, 1.280]` US$ eq y
+    `bestRefFor(ads, side)` recorren la escalera POR LADO y se quedan con el
+    primer tramo con al menos un anuncio ejecutable (`adsExecutable`: min ≤
+    ref·price ≤ max y available ≥ ref); dentro del tramo se mantiene el criterio
+    conservador (compra = MAYOR price, venta = MENOR). Sin ningún tramo
+    ejecutable el lado sigue sin tasa (null, nunca la media disfrazada de
+    anuncio) y los otros modos (MAX/MIN/AVG) no cambian: siguen sin filtro.
+  · `refUsd` viaja con la tasa usada (`adRateAt` → `best.origin/destRefUsd` →
+    `rateInfo.origin/destRefUsd` → `meta.case.rateInfo`) y solo lo llevan «Mejor»
+    y los lados sin tasa manual: la matriz y el chip declaran el tramo («ref 320
+    US$») y, cuando no hay ninguno, el chip dice el motivo («sin anuncio
+    ejecutable hasta 1.280 US$»). MAX/MIN/AVG y la tasa manual no exponen el
+    campo.
+  · Medido en el caso de la captura (100.000 COP → VES, comisión 8,5 %, VES
+    venta con mins de 105.000 Bs): antes el destino caía a la media (entrega
+    28.596,99) y el chip de Mejor era «—»; ahora el tramo del destino es 160
+    (80 × 1.095,79 = 87.663 < 105.000; 160 × 1.095,79 = 175.326 ≥ 105.000) y
+    Mejor entrega 28.663,41 (+66,42 Bs a favor), con la compra COP en su propio
+    tramo (40). Reproducido con el fixture de 20 anuncios: `refUsd` 40/160 y
+    entrega 28.642,80 frente a 27.988,85 con la referencia fija.
+  · Gate: `webapp/test/run-all.js` → 11 suites · 1010 ✓ · 0 ✗ (antes 11 suites ·
+    988 ✓; engine-tests 370 y ui-tests 263 checks).

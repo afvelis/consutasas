@@ -498,16 +498,18 @@ var adsVentaInline = [
   { price: 3.84, min: 8, max: 8000, available: 800, platform: 'bybit' }
 ];
 
-// best (criterio conservador): precio ejecutable a 40 USD equivalentes —
+// best (criterio conservador): precio ejecutable en el primer tramo de la
+// escalera de referencias (aquí 40 USD eq, el primero con anuncios) —
 // compra = MAYOR price ejecutable (pagar más, conservador); venta = MENOR (recibir menos)
 var arB = engine.adRateAt(FX, 'PEN', 'compra', 10, 'best', adsCompraInline);
 check('adRateAt best compra: rate = 3.75 (MAYOR price ejecutable, criterio conservador; = MAX aquí)', arB.rate === 3.75);
 check('adRateAt best compra: source ad_best_compra', arB.source === 'ad_best_compra');
 check('adRateAt best compra: ad price 3.75', arB.ad && arB.ad.price === 3.75);
+check('adRateAt best compra: refUsd = 40 (primer tramo de la escalera con ejecutables)', arB.refUsd === 40);
 var arV = engine.adRateAt(FX, 'PEN', 'venta', 10, 'best', adsVentaInline);
 check('adRateAt best venta: rate = 3.70 (MENOR price ejecutable, criterio conservador; = MIN aquí)', arV.rate === 3.70);
 check('adRateAt best venta: source ad_best_venta', arV.source === 'ad_best_venta');
-// BEST ≠ extremo cuando el ad extremo no es ejecutable a 40 US$ eq:
+// BEST ≠ extremo cuando el ad extremo no es ejecutable en el tramo 40 US$ eq:
 // compra con top 3.80 de min 200 (40×3.80 = 152 < 200) → best = 3.75, sin filtro MAX = 3.80.
 var arBNear = engine.adRateAt(FX, 'PEN', 'compra', 10, 'best', adsCompraInline.concat([
   { price: 3.80, min: 200, max: 999999, available: 999999, platform: 'bybit' }
@@ -515,15 +517,14 @@ var arBNear = engine.adRateAt(FX, 'PEN', 'compra', 10, 'best', adsCompraInline.c
 check('adRateAt best compra cerca de MAX (no igual): top no ejecutable → best 3.75 < MAX sin filtro 3.80',
   arBNear.rate === 3.75 && engine.adRateAt(FX, 'PEN', 'compra', 10, 'max', adsCompraInline.concat([{ price: 3.80, min: 200, max: 999999, available: 999999, platform: 'bybit' }])).rate === 3.80);
 
-// 3e: BEST usa un monto de referencia FIJO de 40 USD equivalentes (min/price…max/price):
-// un ad con min 100 es ejecutable a 40 USD (40×3.60 = 144 ≥ 100) aunque a 10 no lo sería.
-check('adRateAt best: min 100 sigue fuera a 10 USD pero entra a 40 USD (decisión 3e)',
-  engine.adRateAt(FX, 'PEN', 'compra', 10, 'best', [{ price: 3.60, min: 100, max: 500000, available: 5000 }]) == null ||
-  engine.adRateAt(FX, 'PEN', 'compra', 10, 'best', [{ price: 3.60, min: 100, max: 500000, available: 5000 }]).rate === 3.60);
+// 3e + P2: BEST evalúa la ESCALERA de referencias (40, 80, 160, 320, 640, 1.280
+// US$ eq): se toma el primer tramo con algún anuncio ejecutable.
 var arB40 = engine.adRateAt(FX, 'PEN', 'compra', 10, 'best', [{ price: 3.60, min: 100, max: 500000, available: 5000 }]);
-check('adRateAt best: monto fijo 40 USD eq → min 100 es ejecutable (rate 3.60)', arB40 != null && arB40.rate === 3.60);
-check('adRateAt best: min 200 fuera incluso a 40 USD (40×3.60 = 144 < 200)',
-  engine.adRateAt(FX, 'PEN', 'compra', 10, 'best', [{ price: 3.60, min: 200, max: 500000, available: 5000 }]) === null);
+check('adRateAt best: monto del primer tramo 40 US$ eq → min 100 es ejecutable (rate 3.60, refUsd 40)',
+  arB40 != null && arB40.rate === 3.60 && arB40.refUsd === 40);
+var arB80 = engine.adRateAt(FX, 'PEN', 'compra', 10, 'best', [{ price: 3.60, min: 200, max: 500000, available: 5000 }]);
+check('adRateAt best: min 200 no entra a 40 US$ (144 < 200) pero sí al tramo 80 (288 ≥ 200) → rate 3.60, refUsd 80',
+  arB80 != null && arB80.rate === 3.60 && arB80.refUsd === 80, JSON.stringify(arB80));
 
 // average (3g): media aritmética de TODOS los anuncios del lado (ya NO media FX)
 var arA = engine.adRateAt(FX, 'PEN', 'compra', 10, 'average', adsCompraInline);
@@ -562,8 +563,8 @@ check('adRateAt max compra: sin warnings aunque ninguna plataforma tenga 3 anunc
   arMax2.warnings === undefined, JSON.stringify(arMax2));
 
 // 3g — INVARIANTE fundamental: MAX ≥ AVG ≥ MIN en ambos lados, y BEST queda
-// entre Mínimo y Máximo (BEST compra = menor ejecutable a 40 US$ eq; BEST
-// venta = mayor ejecutable).
+// entre Mínimo y Máximo (BEST compra = MAYOR ejecutable del tramo; BEST
+// venta = MENOR ejecutable del tramo — aquí el tramo es 40 US$ eq).
 var minC = engine.adRateAt(FX, 'PEN', 'compra', 10, 'min', adsCompraInline).rate;
 var avgC = engine.adRateAt(FX, 'PEN', 'compra', 10, 'average', adsCompraInline).rate;
 var maxC = engine.adRateAt(FX, 'PEN', 'compra', 10, 'max', adsCompraInline).rate;
@@ -734,8 +735,9 @@ check('A3: la tasa mostrada se distingue dentro del rango que antes colapsaba (0
 check('caseQuoteScenario PEN→COP Máximo: delivered = 107.666,67 (5%, máximo/máximo con venta 4250)',
   qMaxCop.delivered === 107666.67, String(qMaxCop.delivered));
 
-// Best/Best: criterio conservador a 40 USD eq — compra = MAYOR ejecutable (3.75),
-// venta = MENOR ejecutable (4190): BEST queda cerca de MAX (compra) y cerca de MIN (venta).
+// Best/Best: criterio conservador en el primer tramo de la escalera (40 USD eq
+// aquí, todos los mins son 5) — compra = MAYOR ejecutable (3.75), venta = MENOR
+// ejecutable (4190): BEST queda cerca de MAX (compra) y cerca de MIN (venta).
 var qBestCop = engine.caseQuoteScenario(S, fxCopAds, {
   pair: ['PEN', 'COP'], direction: 'AB', deposit: 100,
   originMode: 'best', destMode: 'best', commissionPct: 0.05, terceroOn: false
@@ -824,9 +826,10 @@ check('caseQuoteScenario max PEN→COP (compra): originRate = mayor price de tod
 console.log('\n[14f] T4/T5 — escenarios POR LADO (H3/H4): un lado con anuncio ejecutable y el otro sin ninguno');
 /* Fixture asimétrico VES/COP (reproduce la captura de H3/H4): COP compra con
  * libro (15 anuncios a 3.498 ejecutables a 40 US$ eq + 5 a 3.520 que no lo son)
- * y VES venta con 20 anuncios cuyo min (550.200 Bs) no cubre los ~42.800 Bs de
- * 40 US$ eq → adRateAt best del destino = null. Medias FX del snapshot: compra
- * COP 3.568,6246 y venta VES 1.070. */
+ * y VES venta con 20 anuncios cuyo min (1.500.000 Bs) queda por encima del
+ * tramo superior de la escalera de «Mejor» (1.280 × 1.089 ≈ 1.393.920 Bs) →
+ * adRateAt best del destino = null. Medias FX del snapshot: compra COP
+ * 3.568,6246 y venta VES 1.070. */
 var fxAsim = engine.buildFx({
   fixture: true,
   pairs: { COP: { compra: 3568.6246, venta: 3620 }, VES: { compra: 43000, venta: 1070 } },
@@ -837,7 +840,7 @@ for (var ai = 0; ai < 20; ai++) {
   adsCopAsim.push(ai < 15
     ? { price: 3498, min: 5, max: 9000000, available: 5000, platform: 'binance' }
     : { price: 3520, min: 900000, max: 9000000, available: 5000, platform: 'bybit' }); // min 900.000 > 40×3.520 → no ejecutable
-  adsVesAsim.push({ price: 1070 + ai, min: 550200, max: 900000000, available: 100000, platform: ai % 2 ? 'binance' : 'bybit' });
+  adsVesAsim.push({ price: 1070 + ai, min: 1500000, max: 900000000, available: 100000, platform: ai % 2 ? 'binance' : 'bybit' });
 }
 fxAsim.pairs = { COP: { ads: adsCopAsim }, VES: { ads: adsVesAsim } };
 var scAsim = engine.rateScenarios(S, fxAsim, ['VES', 'COP'], 'BA', 10, 'compra');
@@ -889,7 +892,7 @@ var fxAsimEspejo = engine.buildFx({
   eurRef: { fixture: true, source: 'frankfurter', usdToEur: 0.9 }
 });
 fxAsimEspejo.pairs = {
-  VES: { ads: [{ price: 43000, min: 5000000, max: 900000000, available: 100000 }] }, // 40×43.000 < min 5.000.000 → no ejecutable
+  VES: { ads: [{ price: 43000, min: 60000000, max: 900000000, available: 100000 }] }, // 1.280 × 43.000 = 55.040.000 < min → ningún tramo ejecuta
   COP: { ads: [
     { price: 3620, min: 5, max: 9000000, available: 5000 },
     { price: 3590, min: 5, max: 9000000, available: 5000 }
@@ -905,6 +908,110 @@ check('T5 espejo: origen sin anuncio → media(VES/compra) y el destino conserva
   JSON.stringify([qAsimEspejo.rateInfo.originSource, qAsimEspejo.rateInfo.destSource]));
 check('T5 espejo: entrega COP 7.680,93 con la venta del libro (3.590), no la media',
   qAsimEspejo.delivered === 7680.93, String(qAsimEspejo.delivered));
+
+console.log('\n[14g] B5 — «Mejor» evaluado con la escalera de referencias (P2), por lado');
+check('B5: BEST_REF_LADDER = [40, 80, 160, 320, 640, 1280] US$',
+  JSON.stringify(engine.BEST_REF_LADDER) === JSON.stringify([40, 80, 160, 320, 640, 1280]),
+  JSON.stringify(engine.BEST_REF_LADDER));
+
+// Libro tipo VES venta (precios ~1.090 Bs/US$, mins ≥ 105.000 Bs): ningún tramo
+// por debajo de 320 tiene ejecutables —160 × 1.095 = 175.200 < min de todos— y a
+// 320 entran los tres (320 × 1.085 = 347.200 ≥ 340.000 es el más ajustado).
+var adsVesVenta320 = [
+  { price: 1090, min: 330000, max: 4000000, available: 1000, platform: 'binance' },
+  { price: 1085, min: 340000, max: 4000000, available: 900, platform: 'binance' },
+  { price: 1095, min: 345000, max: 4000000, available: 1200, platform: 'bybit' }
+];
+var arVes320 = engine.adRateAt(FX, 'VES', 'venta', 100, 'best', adsVesVenta320);
+check('B5 VES venta: best existe con refUsd = 320 (el primer tramo con anuncios ejecutables)',
+  arVes320 != null && arVes320.refUsd === 320, JSON.stringify(arVes320));
+check('B5 VES venta: tasa = MENOR precio ejecutable a 320 (1.085) y dentro de [1.085, 1.095] del lado',
+  arVes320.rate === 1085 && arVes320.rate >= 1085 && arVes320.rate <= 1095, String(arVes320.rate));
+check('B5 VES venta: source sigue siendo ad_best_venta y mode best (el tramo va en refUsd)',
+  arVes320.source === 'ad_best_venta' && arVes320.mode === 'best' && arVes320.ad && arVes320.ad.price === 1085);
+
+// Libro tipo COP compra con tickets desde 33.600 COP: el primer tramo (40) ya
+// tiene ejecutables (40 × 4.000 = 160.000 ≥ 33.600) → best compra = MAYOR (4.010).
+var adsCopCompra40 = [
+  { price: 4000, min: 33600, max: 336000, available: 500, platform: 'binance' },
+  { price: 4010, min: 33600, max: 336000, available: 500, platform: 'binance' }
+];
+var arCop40 = engine.adRateAt(FX, 'COP', 'compra', 100, 'best', adsCopCompra40);
+check('B5 COP compra: refUsd = 40 (primer tramo con ejecutables) y mayor precio ejecutable 4.010',
+  arCop40 != null && arCop40.refUsd === 40 && arCop40.rate === 4010, JSON.stringify(arCop40));
+
+// Ningún tramo sirve: el min del libro supera el tramo superior (1.280 × 1.090 =
+// 1.395.200 < 1.500.000) → best null (sin tasa: no se inventa una media aquí).
+var adsSinTramo = [{ price: 1090, min: 1500000, max: 900000000, available: 100000, platform: 'binance' }];
+check('B5 sin tramo: best = null cuando todos los min quedan por encima de 1.280 US$ eq',
+  engine.adRateAt(FX, 'VES', 'venta', 100, 'best', adsSinTramo) === null);
+check('B5 sin tramo: max/min/average NO cambian (siguen sin filtro de ticket)',
+  engine.adRateAt(FX, 'VES', 'venta', 100, 'max', adsSinTramo).rate === 1090 &&
+  engine.adRateAt(FX, 'VES', 'venta', 100, 'min', adsSinTramo).rate === 1090 &&
+  engine.adRateAt(FX, 'VES', 'venta', 100, 'average', adsSinTramo).rate === 1090);
+check('B5 sin tramo: libro vacío sigue cayendo a la media FX (no es el caso anterior)',
+  engine.adRateAt(FX, 'VES', 'venta', 100, 'best', []).source === 'media(VES/venta)');
+
+// Escalera POR LADO en la MISMA cotización: origen con libro fácil (ref 40) y
+// destino difícil (venta COP desde 1.300.000 COP: 160 × 4.190 = 670.400 no
+// alcanza, 320 × 4.190 = 1.340.800 sí) → ref 40 / ref 320.
+var fxEscalera = engine.buildFx({
+  fixture: true,
+  pairs: { PEN: { compra: 3.5, venta: 3.7 }, COP: { compra: 4000, venta: 4200 } },
+  eurRef: { fixture: true, source: 'frankfurter', usdToEur: 0.9 }
+});
+fxEscalera.pairs = {
+  PEN: { ads: adsCompraInline },
+  COP: { ads: [{ price: 4190, min: 1300000, max: 90000000, available: 5000, platform: 'binance' }] }
+};
+var scEscalera = engine.rateScenarios(S, fxEscalera, ['PEN', 'COP'], 'AB', 100, 'compra');
+check('B5 escalera por lado: originRefUsd 40 y destRefUsd 320 en la misma cotización',
+  scEscalera.best.originRefUsd === 40 && scEscalera.best.destRefUsd === 320,
+  JSON.stringify([scEscalera.best.originRefUsd, scEscalera.best.destRefUsd]));
+check('B5 escalera por lado: compra 3.75 (mayor ejecutable a 40) y venta 4.190 (menor a 320)',
+  scEscalera.best.originRate === 3.75 && scEscalera.best.destRate === 4190, JSON.stringify(scEscalera.best));
+check('B5: max/min/average no llevan refUsd (solo BEST usa la escalera)',
+  scEscalera.max.originRefUsd === undefined && scEscalera.min.destRefUsd === undefined &&
+  scEscalera.average.originRefUsd === undefined && scEscalera.average.destRefUsd === undefined);
+
+var qEscalera = engine.caseQuoteScenario(S, fxEscalera, {
+  pair: ['PEN', 'COP'], direction: 'AB', deposit: 100,
+  originMode: 'best', destMode: 'best', commissionPct: 0.05, terceroOn: false
+});
+check('B5 caseQuoteScenario: rateInfo.originRefUsd 40 y destRefUsd 320 (escalera por lado)',
+  qEscalera.rateInfo.originRefUsd === 40 && qEscalera.rateInfo.destRefUsd === 320,
+  JSON.stringify([qEscalera.rateInfo.originRefUsd, qEscalera.rateInfo.destRefUsd]));
+check('B5 caseQuoteScenario: la forma actual del rateInfo no se rompe (source/adUsed/modos intactos)',
+  qEscalera.rateInfo.originSource === 'ad_best_compra' && qEscalera.rateInfo.destSource === 'ad_best_venta' &&
+  qEscalera.rateInfo.adUsed && qEscalera.rateInfo.adUsed.refUsd === 40 &&
+  qEscalera.rateInfo.originRate === 3.75 && qEscalera.rateInfo.destRate === 4190, JSON.stringify(qEscalera.rateInfo.adUsed));
+var qEscaleraMax = engine.caseQuoteScenario(S, fxEscalera, {
+  pair: ['PEN', 'COP'], direction: 'AB', deposit: 100,
+  originMode: 'max', destMode: 'min', commissionPct: 0.05, terceroOn: false
+});
+check('B5 caseQuoteScenario: con max/min el rateInfo no expone refUsd',
+  qEscaleraMax.rateInfo.originRefUsd === undefined && qEscaleraMax.rateInfo.destRefUsd === undefined);
+
+// El tramo llega al movimiento registrado (auditoría del caso).
+var stEscalera = engine.createInitialState();
+var execEscalera = engine.executeCase(stEscalera, fxEscalera, {
+  pair: ['PEN', 'COP'], direction: 'AB', deposit: 100,
+  originMode: 'best', destMode: 'best', commissionPct: 0.05, terceroOn: false,
+  date: '2026-02-09', depositAccount: 'peru', deliverAccount: 'colombia'
+});
+check('B5 executeCase: meta.case.rateInfo lleva originRefUsd 40 y destRefUsd 320 del quote',
+  execEscalera.ok === true &&
+  execEscalera.movement.meta.case.rateInfo.originRefUsd === 40 &&
+  execEscalera.movement.meta.case.rateInfo.destRefUsd === 320,
+  JSON.stringify(execEscalera.movement && execEscalera.movement.meta.case.rateInfo));
+var execEscaleraMax = engine.executeCase(engine.createInitialState(), fxEscalera, {
+  pair: ['PEN', 'COP'], direction: 'AB', deposit: 100,
+  originMode: 'max', destMode: 'max', commissionPct: 0.05, terceroOn: false,
+  date: '2026-02-09', depositAccount: 'peru', deliverAccount: 'colombia'
+});
+check('B5 executeCase: sin escalera el movimiento no inventa originRefUsd/destRefUsd',
+  execEscaleraMax.movement.meta.case.rateInfo.originRefUsd === undefined &&
+  execEscaleraMax.movement.meta.case.rateInfo.destRefUsd === undefined);
 
 console.log('\n[15] caseQuoteScenario — tasas manuales (3e): factor de seguridad por lado');
 // Manual origen 3.60 vs sistema (Máximo) 3.75 → factor = (3.75 − 3.60)/3.75 × 100 = 4 % (descuento)
@@ -1021,7 +1128,7 @@ check('caseQuoteScenario reverse: profitSafety = deposit × (marketRate − quot
   Math.abs(qRev.rateInfo.profitSafety - (qRev.deposit * (qRev.rateInfo.marketRate - qRev.rateInfo.quotedRate))) < 0.01);
 check('caseQuoteScenario reverse: effectiveRate = delivered / deposit calculado',
   Math.abs(qRev.rateInfo.effectiveRate - (qRev.delivered / qRev.deposit)) < 0.01);
-// reverse+ads: bootstrap media FX → primera/segunda pasada; BEST a 40 USD eq hace
+// reverse+ads: bootstrap media FX → primera/segunda pasada; BEST en el tramo 40 US$ eq hace
 // ejecutable el ad (40×3.5845 = 143.38 ≥ min 100) incluso en la primera pasada.
 var fxAd = engine.buildFx({
   fixture: true,
@@ -1036,7 +1143,7 @@ var qRevAd = engine.caseQuoteScenario(Spen, fxAd, {
   target: 47771.43
 });
 check('caseQuoteScenario reverse+ads: ok === true', qRevAd.ok === true);
-check('caseQuoteScenario reverse+ads: rateInfo.adUsed.ad.price === 3.5845 (BEST a 40 USD eq, 3e)',
+check('caseQuoteScenario reverse+ads: rateInfo.adUsed.ad.price === 3.5845 (BEST con el tramo 40 US$ eq, refUsd 40)',
   qRevAd.rateInfo.adUsed != null && qRevAd.rateInfo.adUsed.ad.price === 3.5845);
 check('caseQuoteScenario reverse+ads: deposit ≈ 165,68 PEN', Math.abs(qRevAd.deposit - 165.68) < 0.5, String(qRevAd.deposit));
 check('caseQuoteScenario reverse+ads: effectiveRate = delivered/deposit',
