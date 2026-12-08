@@ -530,7 +530,13 @@
     const btn = el(isForce ? 'btn-force-bot' : 'btn-refresh');
     if (!btn || btn.disabled || botUiBusy) return;
     botUiBusy = true;
-    const base = isForce ? 'Forzando bot…' : 'Actualizando…';
+    // Clic mientras ya hay un sondeo en vuelo (auto-disparo al abrir o un clic
+    // previo): refreshWithBot reutiliza esa promesa, así que el contador de
+    // segundos describiría un sondeo que no empezó con este clic. Sin `unido`
+    // todo sigue igual que siempre (contador incluido).
+    const unido = typeof CT.botPollInFlight === 'function' && CT.botPollInFlight();
+    const base = unido ? 'Actualizando en segundo plano…'
+      : (isForce ? 'Forzando bot…' : 'Actualizando…');
     const labelRefresh = el('btn-refresh-label');
     const btnForce = el('btn-force-bot');
     const btns = botButtons();
@@ -541,7 +547,9 @@
 
     function paint() {
       const segundos = Math.floor((Date.now() - t0) / 1000);
-      const txt = botLabel(base, segundos);
+      // Unido a un sondeo ajeno no hay contador: importa que siga en curso, no
+      // cuánto lleva desde este clic.
+      const txt = unido ? base : botLabel(base, segundos);
       if (isForce) { if (btnForce) btnForce.textContent = txt; }
       else if (labelRefresh) labelRefresh.textContent = txt;
     }

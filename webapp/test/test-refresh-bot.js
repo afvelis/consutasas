@@ -22,7 +22,10 @@
  *  - el sondeo no spamea el banner «Sin cambios» (solo se avisa fuera del
  *    polling: durante el sondeo que el snapshot aún no cambió es lo esperado);
  *  - `/refresh` colgado → `triggerBot` aborta con «Worker sin respuesta» y el
- *    polling cae a la lectura sin dejar `S.botPolling` activo.
+ *    polling cae a la lectura sin dejar `S.botPolling` activo;
+ *  - clic en «Actualizar» con un sondeo ya en vuelo → la etiqueta dice «en
+ *    segundo plano» (sin contador), no se abre un segundo `/refresh` y
+ *    `CT.botPollInFlight()` refleja el vuelo.
  *
  * Sin red: `fetch` simulado (Worker y rates.json). Los tiempos del sondeo se
  * inyectan con `pollIntervalMs` / `pollTimeoutMs` para no esperar los 5 s / 180 s
@@ -37,6 +40,10 @@ const path = require('path');
 
 const engine = require(path.join(__dirname, '../assets/engine.js'));
 const appSource = fs.readFileSync(path.join(__dirname, '../assets/app.js'), 'utf8');
+// Dueño de la etiqueta de los botones Actualizar / Forzar bot: se carga solo en
+// el caso 17 (clic sobre un sondeo ya en vuelo), al final, para no cambiar el
+// entorno del resto de casos.
+const tasasSource = fs.readFileSync(path.join(__dirname, '../assets/tasas.js'), 'utf8');
 
 // ==================== CONSTANTES ====================
 const MIN = 60 * 1000;
@@ -679,6 +686,33 @@ async function main() {
     const guardado = storage.getItem(LS_RATES) || '';
     assert(guardado.indexOf('worker-scaffold') < 0, 'el stub se persistió en ct_rates');
     assert(guardado.indexOf(GEN_NUEVO) >= 0, 'ct_rates no tiene el snapshot adoptado');
+  });
+
+  // ============================================================
+  // 17) Clic en «Actualizar» con un sondeo ya en vuelo
+  // ============================================================
+  console.log('[Caso 17] clic del botón con un sondeo en curso → «en segundo plano»');
+  vm.runInContext(tasasSource, ctx, { filename: 'tasas.js' }); // dueño de la etiqueta
+  await caso('etiqueta «en segundo plano», un solo /refresh y botPollInFlight fiel', async () => {
+    preparar(GEN_OLD);
+    state.ratesReply = function () { return ratesJson(GEN_OLD); }; // el bot no publica → timeout
+    // Sondeo en vuelo, como el que deja abierto el auto-disparo al arrancar.
+    const enVuelo = CT.refreshWithBot({ forceTrigger: true, source: 'auto', pollIntervalMs: 5, pollTimeoutMs: 100 });
+    assert(CT.botPollInFlight() === true, 'botPollInFlight() = false con el sondeo en vuelo');
+    const refsAntes = state.workerCalls;
+    const label = docStub.getElementById('btn-refresh-label');
+    label.textContent = '';
+    const click = (docStub.getElementById('btn-refresh').handlers.click || [])[0];
+    assert(typeof click === 'function', 'btn-refresh sin handler de click (bindRefresh)');
+    click(); // handler real del botón: delega en CT.onRefreshClick → botRefresh
+    assert(/en segundo plano/.test(label.textContent),
+      'etiqueta con el sondeo ajeno en curso=' + JSON.stringify(label.textContent));
+    assert(state.workerCalls === refsAntes, 'el clic abrió un segundo /refresh: ' + state.workerCalls);
+    await enVuelo;
+    await esperar(30); // margen para el cierre visual de botRefresh
+    assert(state.workerCalls === 1, '/refresh llamado ' + state.workerCalls + ' veces');
+    assert(CT.botPollInFlight() === false, 'botPollInFlight() quedó true tras el timeout');
+    assert(label.textContent === 'Actualizar', 'etiqueta final=' + JSON.stringify(label.textContent));
   });
 }
 

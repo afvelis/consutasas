@@ -865,6 +865,16 @@
   CT.refreshWithBot = refreshWithBot;
 
   /**
+   * Sondeo en curso, o no: la UI lo consulta antes de arrancar un refresco para
+   * no presentar como propio un sondeo que ya venía corriendo (auto-disparo o
+   * clic previo). `botPollRun` está asignado solo mientras dura ese sondeo y se
+   * resetea en su `finally` (éxito, error y timeout).
+   * @returns {boolean} true si hay un sondeo del bot en curso (propio o auto).
+   */
+  function botPollInFlight() { return !!botPollRun; }
+  CT.botPollInFlight = botPollInFlight;
+
+  /**
    * Auto-disparo on-demand: si al abrir la app el snapshot ya tiene >= 15 min
    * (`BOT_TRIGGER_MIN_AGE_MS`), se lanza el bot en segundo plano (una sola vez
    * por carga) para que el usuario vea tasas frescas sin pulsar nada. No bloquea
