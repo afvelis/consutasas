@@ -221,3 +221,22 @@
     VES/COP 100.000 (3.500/1.070, 8 %) → diezmo 0,172 / neto 1,548 · PEN→VES
     3.700 → diezmo 5,55 / neto 49,95.
   · Gate: `webapp/test/run-all.js` → 10 suites · 871 ✓ · 0 ✗ (antes 864 ✓).
+- [2026-12-08] BLOQUE B2a — motor de importes fijos (§9 ancla + variable).
+  · Nuevo camino `deliveredFixed` en `caseQuoteScenario`: el ANCLA es el depósito
+    (no se recotiza) y la VARIABLE es la entrega fijada por el usuario; se usan los
+    dos importes tal cual: `grossUsd = depósito / Rin`, `profit = round2(depósito /
+    Rin − entrega / Rout)`, `base = max(profit, 0)`, `tercero = round2(base × 0,25)`,
+    `diezmo = round3((base − tercero) × 0,10)`, `neto = round3(profit − diezmo −
+    tercero)`, `effectiveRate = entrega / depósito` sin redondear. Marca
+    `fixedAmounts: true` y deja `scenario.ancla = 'deposit'`, `variableEditada = true`.
+  · `commissionUsd` y `retainedUsd` se exponen CRUDOS (sin redondear):
+    `commissionUsd = grossUsd × c`, `retainedUsd = profit − commissionUsd`. Medido en
+    VES/COP 100.000 con 3.500/1.070 y 8 %: entrega 28.000 → profit 2,4 / tercero 0,6 /
+    diezmo 0,18 / neto 1,62 / commissionUsd 2,2857142857 / retainedUsd 0,1142857143.
+  · `executeCase` propaga `ancla`, `variableEditada`, `commissionUsd` y `retainedUsd`
+    a `meta.case` solo cuando vienen del camino fijo; sin `deliveredFixed` nada
+    cambia (VES/COP 100.000 → entrega 28.125,71, sin esos campos).
+  · Suite nueva `webapp/test/test-casos-importes-fijos.js` (56 checks) + verificación
+    independiente en /tmp con las cinco entregas (28.000 · 28.125,71 · 28.300 ·
+    30.571,43 · 32.000): 87/87 identidades PASA.
+  · Gate: `webapp/test/run-all.js` → 11 suites · 927 ✓ · 0 ✗ (antes 10 suites · 871 ✓).

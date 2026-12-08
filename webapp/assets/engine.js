@@ -664,6 +664,8 @@
    *   destManualRate   – tasa manual destino; si llega (>0), esa es la base del lado.
    *   commissionPct – reemplaza settings.commissionDefault/COP (default: undefined).
    *   terceroOn    – true/false (default: settings.tercero > 0).
+   *   deliveredFixed – VARIABLE fijada (§9, ancla = depósito): si llega > 0, la
+   *                    entrega se toma tal cual y el depósito NO se recotiza.
    *
    * Fórmulas (3e): SIN 2% VES — el safety por modo desapareció; la seguridad
    * ahora es la tasa manual. Tasa base = escenario del sistema por modo;
@@ -784,6 +786,46 @@
     var mBest = scenarios.best;
     var marketRate = (mBest && mBest.destRate && mBest.originRate)
       ? mBest.destRate / mBest.originRate : rateDest;
+
+    // §9 ancla + variable: el depósito es el ancla y la ENTREGA viene fijada por
+    // el usuario. Se usan los dos importes tal cual (sin recotizar el ancla) y
+    // los rates vigentes del escenario/manual; req.target no interviene.
+    var deliveredFixed = finitePositive(num(req.deliveredFixed));
+    if (deliveredFixed != null) {
+      var grossUsdFix = depositVal / rateOrigin;
+      var netUsdFix = deliveredFixed / rateDest;
+      var profitFix = round2(grossUsdFix - netUsdFix);
+      var baseFix = Math.max(profitFix, 0);
+      var terceroFix = terceroOn ? round2(baseFix * settings.tercero) : 0;
+      var diezmoFix = round3((baseFix - terceroFix) * settings.diezmo);
+      var quotedRateFix = rateDest / rateOrigin;
+      var effectiveRateFix = deliveredFixed / depositVal;
+      var commissionUsdFix = grossUsdFix * commPct; // crudo, sin redondear
+      var retainedUsdFix = profitFix - commissionUsdFix; // crudo
+
+      return {
+        ok: true, kind: 'scenario', pair: pair.slice(), direction: dir,
+        currencyIn: origin, currencyOut: dest,
+        deposit: depositVal, delivered: deliveredFixed, grossUsd: grossUsdFix,
+        commission: commPct, commissionPct: round2(commPct * 100),
+        overridden: false, reversed: false, referencial: (origin === 'EUR' || dest === 'EUR'),
+        fixedAmounts: true, commissionUsd: commissionUsdFix, retainedUsd: retainedUsdFix,
+        grossProfit: profitFix, profitUsd: profitFix, base: baseFix, diezmo: diezmoFix, tercero: terceroFix,
+        neto: round3(profitFix - diezmoFix - terceroFix),
+        scenario: {
+          originMode: originMode, destMode: destMode,
+          originManualRate: originManual, destManualRate: destManual,
+          ancla: 'deposit', variableEditada: true
+        },
+        rateInfo: rateInfo({
+          quotedRate: quotedRateFix,
+          effectiveRate: effectiveRateFix,
+          marketRate: marketRate,
+          profit: profitFix,
+          profitSafety: round2(depositVal * (marketRate - quotedRateFix))
+        })
+      };
+    }
 
     if (reversed && target != null && target > 0) {
       // INVERSO: target fijado — primera pasada (con depositVal = referenceAmountUsd)
@@ -1061,6 +1103,11 @@
       // el 2% por modo ya no existe. rateInfo guarda manual/factor/source.
       caseMeta.originManualRate = q.scenario.originManualRate;
       caseMeta.destManualRate = q.scenario.destManualRate;
+      // §9: ancla + variable y descomposición de la plusvalía (solo si vienen).
+      if (q.scenario.ancla != null) caseMeta.ancla = q.scenario.ancla;
+      if (q.scenario.variableEditada != null) caseMeta.variableEditada = q.scenario.variableEditada;
+      if (q.commissionUsd != null) caseMeta.commissionUsd = q.commissionUsd;
+      if (q.retainedUsd != null) caseMeta.retainedUsd = q.retainedUsd;
       caseMeta.effectiveRate = q.rateInfo.effectiveRate;
       caseMeta.rateInfo = {
         originRate: q.rateInfo.originRate, destRate: q.rateInfo.destRate,
