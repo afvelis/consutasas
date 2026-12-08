@@ -214,3 +214,10 @@
   · Gate: `webapp/test/run-all.js` → 10 suites · 864 ✓ · 0 ✗ (antes 855 ✓). Los
     asserts tocados solo cambian de valor esperado (diezmo, neto, pasivos, tasa
     efectiva); se añaden checks nuevos que fijan la cascada y el no-redondeo.
+- [2026-12-08] BLOQUE B1.1 — precisión fiscal: `tercero` sigue en 2 decimales.
+  · `diezmo = round3((base − tercero) × 0,10)` y `neto = round3(profit − diezmo −
+    tercero)` en las cuatro ramas del motor (escenario inverso y forward, Zelle y par
+    fiat). Casos: Zelle 320→305 → tercero 3,75 / diezmo 1,125 / neto 10,125 ·
+    VES/COP 100.000 (3.500/1.070, 8 %) → diezmo 0,172 / neto 1,548 · PEN→VES
+    3.700 → diezmo 5,55 / neto 49,95.
+  · Gate: `webapp/test/run-all.js` → 10 suites · 871 ✓ · 0 ✗ (antes 864 ✓).

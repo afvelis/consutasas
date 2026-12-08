@@ -806,7 +806,7 @@
       var profit = round2(grossUsd - netUsd2);
       var base = Math.max(profit, 0);
       var tercero = terceroOn ? round2(base * settings.tercero) : 0;
-      var diezmo = round2((base - tercero) * settings.diezmo);
+      var diezmo = round3((base - tercero) * settings.diezmo);
       var quotedRateRev = rateDest / rateOrigin;
 
       return {
@@ -816,7 +816,7 @@
         commission: commPct, commissionPct: round2(commPct * 100),
         overridden: false, reversed: true, referencial: (origin === 'EUR' || dest === 'EUR'),
         grossProfit: profit, profitUsd: profit, base: base, diezmo: diezmo, tercero: tercero,
-        neto: round2(profit - diezmo - tercero),
+        neto: round3(profit - diezmo - tercero),
         scenario: {
           originMode: originMode, destMode: destMode,
           originManualRate: originManual, destManualRate: destManual
@@ -848,7 +848,7 @@
     var profitF = round2(grossUsdF - netUsdF);
     var baseF = Math.max(profitF, 0);
     var terceroF = terceroOn ? round2(baseF * settings.tercero) : 0;
-    var diezmoF = round2((baseF - terceroF) * settings.diezmo);
+    var diezmoF = round3((baseF - terceroF) * settings.diezmo);
     var quotedRateF = rateDest / rateOrigin;
 
     return {
@@ -858,7 +858,7 @@
       commission: commPct, commissionPct: round2(commPct * 100),
       overridden: false, reversed: false, referencial: (origin === 'EUR' || dest === 'EUR'),
       grossProfit: profitF, profitUsd: profitF, base: baseF, diezmo: diezmoF, tercero: terceroF,
-      neto: round2(profitF - diezmoF - terceroF),
+      neto: round3(profitF - diezmoF - terceroF),
       scenario: {
         originMode: originMode, destMode: destMode,
         originManualRate: originManual, destManualRate: destManual,
@@ -882,6 +882,7 @@
   }
 
   function round2(x) { return Math.round(x * 100) / 100; }
+  function round3(x) { return Math.round(x * 1000) / 1000; }
 
   /* El par debe estar en settings.pairs o settings.customPairs (no dirigido:
    * sirve en ambas direcciones). Los pares con EUR son casos referenciales
@@ -944,7 +945,7 @@
       var profit = round2(deposit - delivered);
       var base = Math.max(profit, 0);
       var tercero = round2(base * settings.tercero);
-      var diezmo = round2((base - tercero) * settings.diezmo);
+      var diezmo = round3((base - tercero) * settings.diezmo);
       var rawProfit = deposit - delivered;
       var rawBase = Math.max(rawProfit, 0);
       var rawTercero = rawBase * settings.tercero;
@@ -955,7 +956,7 @@
         commission: 0, commissionPct: 0, marginPct: deposit > 0 ? round2(profit / deposit * 100) : null,
         overridden: overridden, reversed: reverse, referencial: false,
         grossProfit: profit, profitUsd: profit, base: base, diezmo: diezmo, tercero: tercero,
-        neto: round2(profit - diezmo - tercero),
+        neto: round3(profit - diezmo - tercero),
         raw: { profit: rawProfit, tercero: rawTercero, diezmo: (rawBase - rawTercero) * settings.diezmo },
         rateInfo: { source: 'override/margen Zelle' }
       };
@@ -1000,7 +1001,7 @@
     var profit = round2(profitUnrounded);
     var base = Math.max(profit, 0);
     var tercero = round2(base * settings.tercero);
-    var diezmo = round2((base - tercero) * settings.diezmo);
+    var diezmo = round3((base - tercero) * settings.diezmo);
     var rawTerceroPair = baseRaw * settings.tercero;
     return {
       ok: true, kind: 'pair', pair: pair.slice(), direction: dir,
@@ -1009,7 +1010,7 @@
       commission: commission, commissionPct: round2(commission * 100),
       overridden: false, reversed: reverse, referencial: referencial,
       grossProfit: profit, profitUsd: profit, base: base, diezmo: diezmo, tercero: tercero,
-      neto: round2(profit - diezmo - tercero),
+      neto: round3(profit - diezmo - tercero),
       raw: { profit: profitUnrounded, tercero: rawTerceroPair, diezmo: (baseRaw - rawTerceroPair) * settings.diezmo },
       rateInfo: {
         unitsPerUsdIn: usd1, unitsPerUsdOut: usd2,

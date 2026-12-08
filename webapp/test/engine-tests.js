@@ -1,8 +1,8 @@
 /* Pruebas del motor ConsuTasas v2 — Node puro, sin DOM ni red: `node test/engine-tests.js`.
  * Cubre la especificación: fórmulas (7% / 8% COP, USD/USD 320→305, EUR referencial),
  * casos PEN→VES / VES→COP con fixture explícito (fixture:true), ledger Zelle
- * 320→305 (plusvalía 15, tercero 3.75, diezmo 1.13, neto 10.12 —cascada A2:
- * diezmo sobre base − tercero—), transferencia,
+ * 320→305 (plusvalía 15, tercero 3.75, diezmo 1.125, neto 10.125 —cascada A2:
+ * diezmo sobre base − tercero; B1.1: diezmo/neto a 3 decimales—), transferencia,
  * retiro, aporte, exchange, cadena de hashes con detección de alteración,
  * balance, import/export y cierre de periodo. Las aserciones de números EXACTOS
  * corren contra webapp/test/fixtures/rates-frozen.json (snapshot congelado);
@@ -91,10 +91,26 @@ near('delivered VES = 1.081.457,14', qA.delivered, 1081457.14, 1e-9);
 near('plusvalía = 7% de grossUsd = 74', qA.profitUsd, 74, 1e-9);
 near('diezmo 10% del remanente tras tercero = 5.55', qA.diezmo, 5.55, 1e-9);
 near('tercero 25% = 18.5', qA.tercero, 18.5, 1e-9);
-check('diezmo = round2((base − tercero) × 0,10), NO 10 % de la base (A1)',
-  qA.diezmo === Math.round((qA.base - qA.tercero) * 0.1 * 100) / 100 &&
-  qA.diezmo !== Math.round(qA.base * 0.1 * 100) / 100);
+check('diezmo = round3((base − tercero) × 0,10), NO 10 % de la base (A1)',
+  qA.diezmo === Math.round((qA.base - qA.tercero) * 0.1 * 1000) / 1000 &&
+  qA.diezmo !== Math.round(qA.base * 0.1 * 1000) / 1000);
 near('neto = 74 − 5.55 − 18.5 = 49.95', qA.neto, 49.95, 1e-9);
+check('B1.1 PEN→VES: neto === round3(profit − diezmo − tercero) exacto (rama par fiat)',
+  qA.neto === Math.round((qA.profitUsd - qA.diezmo - qA.tercero) * 1000) / 1000);
+/* B1.1: VES/COP 100.000 COP con compra 3.500 / venta 1.070 manuales y comisión
+ * 8 % (rama forward de caseQuoteScenario). Plusvalía 2,29 (2 dec, A4) → tercero
+ * 0,57 (2 dec) → diezmo round3(1,72 × 0,10) = 0,172 y neto 1,548 (3 dec). */
+const qCopPrec = engine.caseQuoteScenario(S, FX, {
+  pair: ['VES', 'COP'], direction: 'BA', deposit: 100000,
+  originMode: 'best', destMode: 'best', originManualRate: 3500, destManualRate: 1070, commissionPct: 0.08
+});
+check('B1.1 COP→VES 100.000 @3.500/1.070/8 %: profitUsd 2.29 y base 2.29',
+  qCopPrec.profitUsd === 2.29 && qCopPrec.base === 2.29, String(qCopPrec.profitUsd));
+check('B1.1 COP→VES: tercero 0.57 se queda en 2 decimales', qCopPrec.tercero === 0.57, String(qCopPrec.tercero));
+check('B1.1 COP→VES: diezmo 0.172 (3 decimales, no 0.17)', qCopPrec.diezmo === 0.172, String(qCopPrec.diezmo));
+check('B1.1 COP→VES: neto 1.548 (3 decimales)', qCopPrec.neto === 1.548, String(qCopPrec.neto));
+check('B1.1 COP→VES: neto === round3(profit − diezmo − tercero) exacto (rama escenario forward)',
+  qCopPrec.neto === Math.round((qCopPrec.profitUsd - qCopPrec.diezmo - qCopPrec.tercero) * 1000) / 1000);
 check('rateInfo.rateInPerOut con compra(A): venta(B)/compra(A) = 1100/3.5', Math.abs(qA.rateInfo.rateInPerOut - 1100 / 3.5) < 1e-12);
 check('rateInfo.unitsPerUsdIn = compra(PEN)', qA.rateInfo.unitsPerUsdIn === 3.5 && qA.rateInfo.unitsPerUsdOut === 1100);
 // VES → COP (AB) con depósito COP: comisión 8%. (AB de [COP,CLP] = cliente deposita COP)
@@ -108,13 +124,16 @@ check('CLP→COP (sale COP): comisión 7%, no 8%', qCOPout.commission === 0.07);
 const qZ = engine.caseQuote(S, FX, { pair: ['USD', 'USD'], deposit: 320, deliveredOverride: 305 });
 check('Zelle override 320→305', qZ.ok && qZ.delivered === 305 && qZ.overridden === true);
 check('Zelle: plusvalía 15', qZ.profitUsd === 15 && qZ.base === 15);
-check('Zelle: tercero 3.75, diezmo 1.13 (round2 de 10 % de 11,25) y neto 10.12', qZ.tercero === 3.75 && qZ.diezmo === 1.13 && qZ.neto === 10.12);
+check('Zelle: tercero 3.75, diezmo 1.125 (round3 de 10 % de 11,25) y neto 10.125', qZ.tercero === 3.75 && qZ.diezmo === 1.125 && qZ.neto === 10.125);
 // A2: la cascada de A1 también manda en Zelle. El crudo de la cascada es
-// 15 → T 3,75 → D 1,125 → 10,125; los montos del libro van a 2 dec (A4): D 1,13 / neto 10,12.
-check('Zelle A2: diezmo = round2((base − tercero) × 0,10) y raw crudo 1,125',
-  qZ.diezmo === Math.round((qZ.base - qZ.tercero) * 0.1 * 100) / 100 &&
+// 15 → T 3,75 → D 1,125 → 10,125; B1.1: diezmo y neto van a 3 dec (no 1,13 / 10,12).
+check('Zelle A2: diezmo = round3((base − tercero) × 0,10) y raw crudo 1,125',
+  qZ.diezmo === Math.round((qZ.base - qZ.tercero) * 0.1 * 1000) / 1000 &&
+  qZ.diezmo !== Math.round((qZ.base - qZ.tercero) * 0.1 * 100) / 100 &&
   Math.abs(qZ.raw.tercero - 3.75) < 1e-9 && Math.abs(qZ.raw.diezmo - 1.125) < 1e-9,
   JSON.stringify(qZ.raw));
+check('B1.1 Zelle: neto === round3(profit − diezmo − tercero) exacto (rama USD/USD)',
+  qZ.neto === Math.round((qZ.profitUsd - qZ.diezmo - qZ.tercero) * 1000) / 1000);
 const qZd = engine.caseQuote(S, FX, { pair: ['USD', 'USD'], deposit: 1000 });
 check('Zelle margen 7% por defecto: 1000→930', qZd.delivered === 930 && qZd.profitUsd === 70);
 check('Zelle override > depósito rechazado', engine.caseQuote(S, FX, { pair: ['USD', 'USD'], deposit: 100, deliveredOverride: 101 }).ok === false);
@@ -150,9 +169,9 @@ check('COP→VES 100.000 COP @8% → 28411.48 VES', spec2.ok && spec2.delivered 
 // VES→COP, 25.000 Bs @7% → 71.538,49 COP (compra VES 1098.2057, venta COP 3379.0956)
 const spec3 = engine.caseQuote(S, FXreal, { pair: ['VES', 'COP'], direction: 'AB', deposit: 25000 });
 check('VES→COP 25.000 Bs @7% → 71538.49 COP', spec3.ok && spec3.delivered === 71538.49 && spec3.commission === 0.07, String(spec3.delivered));
-check('USD/USD 320→305 se mantiene con 15/3.75/1.13/10.12 (cascada A2)', (() => {
+check('USD/USD 320→305 se mantiene con 15/3.75/1.125/10.125 (cascada A2 + B1.1)', (() => {
   const q = engine.caseQuote(S, FXreal, { pair: ['USD', 'USD'], deposit: 320, deliveredOverride: 305 });
-  return q.delivered === 305 && q.profitUsd === 15 && q.tercero === 3.75 && q.diezmo === 1.13 && q.neto === 10.12;
+  return q.delivered === 305 && q.profitUsd === 15 && q.tercero === 3.75 && q.diezmo === 1.125 && q.neto === 10.125;
 })());
 
 console.log('\n[3c] Modo INVERSO: target fijado, depósito deducido (fixture congelado)');
