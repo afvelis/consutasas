@@ -47,7 +47,8 @@ const sandbox = {
   FileReader: class { readAsText() { if (this.onload) this.onload(); } },
   sessionStorage: stor(), localStorage: stor(), TextEncoder, crypto, Intl,
   fetch: () => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(rates)) }),
-  Date, setTimeout, clearTimeout, setInterval, JSON, Math, CTEngine: engine
+  Date, setTimeout, clearTimeout, JSON, Math, CTEngine: engine,
+  setInterval: function () { return 0; } // sin auto-refresh de 60 s en el test (no mantiene vivo el event loop)
 };
 sandbox.globalThis = sandbox; sandbox.self = sandbox;
 
@@ -225,5 +226,5 @@ const caseQuoteScenario = engine.caseQuoteScenario;
   });
 
   console.log(`\n===== RESULTADO: ${passed}/${passed + failed} OK, ${failed} fallidas =====`);
-  if (failed > 0) process.exit(1);
+  process.exit(failed ? 1 : 0);
 })();

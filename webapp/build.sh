@@ -9,8 +9,13 @@ cd "$(dirname "$0")"
 rm -rf dist
 mkdir -p dist/assets dist/data
 
-# JS del núcleo: minificar + ofuscar nombres internos, con cache-busting
-npx --yes terser assets/app.js -c -m -o dist/assets/app.min.js
+# JS del núcleo: minificar + ofuscar nombres internos, con cache-busting.
+# Versión de terser FIJADA a propósito (no `terser` ni `terser@5`): con un rango
+# npx resuelve la última versión en cada build, y un cambio de minor cambia el
+# minificado → cambia JS_HASH y `dist/` deja de ser reproducible entre builds
+# (y entre máquinas/CI). 5.51.4 es la versión que resolvía `terser` al fijarla;
+# subirla es un cambio deliberado que también renueva el cache-busting.
+npx --yes terser@5.51.4 assets/app.js -c -m -o dist/assets/app.min.js
 JS_HASH=$(md5sum dist/assets/app.min.js | awk '{print $1}')
 cp dist/assets/app.min.js "dist/assets/app.min.${JS_HASH}.js"
 rm -f dist/assets/app.min.js

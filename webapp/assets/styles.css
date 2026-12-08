@@ -175,6 +175,9 @@ body.phone-mode .card {
   color: var(--text);
   font-size: 0.95rem;
   font-weight: 600;
+  /* Etiquetas largas («Actualizando en segundo plano…») envuelven en ≤320 px al
+   * encogerse el botón; sin nowrap (desbordaría) se aprieta el interlineado. */
+  line-height: 1.15;
   text-decoration: none;
   cursor: pointer;
 }

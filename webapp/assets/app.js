@@ -98,14 +98,52 @@
     if (dec === 4) return NF4.format(v);
     return NF2.format(v);
   }
-  // fmtEN: mismo que fmt pero con separador PUNTO (para inputs type=number)
+  // fmtEN: mismo que fmt pero con separador de MILES en-US ("26,784.00"). NO sirve
+  // para poblar un <input type="number"> (el navegador lo rechaza y deja el campo
+  // vacío): para eso está numInput().
   function fmtEN(v, dec) {
     if (v == null || typeof v !== 'number' || !Number.isFinite(v)) return '—';
     if (dec === 0) return NF0_EN.format(v);
     if (dec === 4) return NF4_EN.format(v);
     return NF2_EN.format(v);
   }
+  /**
+   * Valor para poblar un <input type="number">: punto decimal, sin separador de
+   * miles (fmtEN produce "26,784.00", que el navegador rechaza y deja el campo vacío).
+   * @param {number} n
+   * @param {number} [dec=2]
+   * @returns {string}
+   */
+  function numInput(n, dec = 2) {
+    return Number.isFinite(n) ? Number(n).toFixed(dec) : '';
+  }
+
+  /**
+   * Parsea el valor de un input numérico tolerando separadores de miles y coma
+   * decimal (es-VE o en-US). Devuelve NaN si no hay número utilizable.
+   * @param {string} raw
+   * @returns {number}
+   */
+  function parseNumInput(raw) {
+    const s = String(raw == null ? '' : raw).trim();
+    if (!s) return NaN;
+    let t = s.replace(/\s|%/g, '');
+    const tieneComa = t.includes(',');
+    const tienePunto = t.includes('.');
+    if (tieneComa && tienePunto) {
+      // el último separador es el decimal
+      t = t.lastIndexOf(',') > t.lastIndexOf('.')
+        ? t.replace(/\./g, '').replace(',', '.')
+        : t.replace(/,/g, '');
+    } else if (tieneComa) {
+      t = t.replace(',', '.');
+    }
+    return Number(t);
+  }
+
   CT.fmt = fmt;
+  CT.numInput = numInput;
+  CT.parseNumInput = parseNumInput;
 
   // ==================== Fórmula EXACTA de Operaciones ====================
   // Modelo exacto (corrige bugs del TotalizadorRemesasV5):
@@ -187,6 +225,17 @@
     return Math.max(0, (Date.now() - t) / 60000);
   }
 
+  // Antigüedad relativa del último run: «hace 3 min», «hace 2 h», «hace <1 min».
+  // El estado se cachea (`BOT_STATUS_TTL_MS`) y una hora absoluta vieja parece un
+  // fallo; la hora UTC exacta se conserva en el tooltip del badge.
+  function relAgeLabel(iso) {
+    const min = ageMin(iso);
+    if (min == null) return null;
+    if (min < 1) return 'hace <1 min';
+    if (min < 60) return 'hace ' + Math.floor(min) + ' min';
+    return 'hace ' + Math.floor(min / 60) + ' h';
+  }
+
   function hhmmFromIso(iso) {
     const d = new Date(iso);
     if (isNaN(d.getTime())) return null;
@@ -253,8 +302,13 @@
     const bs = S.botStatus;
     const statusCls = (bs.conclusion === 'success') ? 'badge-ok' : (bs.conclusion === 'failure' ? 'badge-bad' : 'badge-warn');
     const statusLabel = (bs.conclusion === 'success') ? 'Éxito' : (bs.conclusion === 'failure' ? 'Fallo' : (bs.status || bs.conclusion || '—'));
-    cont.innerHTML = '<span class="badge ' + statusCls + '">Bot: ' + esc(statusLabel) + '</span>' +
-      (bs.updated_at ? ' · ' + esc(hhmmFromIso(bs.updated_at)) + ' UTC' : '') +
+    const utc = bs.updated_at ? hhmmFromIso(bs.updated_at) : null;
+    const title = bs.updated_at ? ' title="Último run: ' + esc(bs.updated_at) + ' (UTC)"' : '';
+    // Run terminado → antigüedad relativa. Run en curso → se mantiene el texto
+    // actual con la hora absoluta (no hay «updated_at» final que envejecer).
+    const rel = (bs.conclusion && bs.updated_at) ? relAgeLabel(bs.updated_at) : null;
+    cont.innerHTML = '<span class="badge ' + statusCls + '"' + title + '>Bot: ' + esc(statusLabel) + '</span>' +
+      (rel ? ' · ' + esc(rel) : (utc ? ' · ' + esc(utc) + ' UTC' : '')) +
       (bs.html_url ? ' · <a href="' + esc(bs.html_url) + '" target="_blank" rel="noopener">ver</a>' : '');
   }
   CT.renderBotStatus = renderBotStatus;
@@ -1869,14 +1923,14 @@
     const isReversed = reverse || confirmField === 'delivered';
     if (isReversed) {
       // Para modo inverso: target se fija, deposit se calcula
-      const targetVal = confirmField === 'delivered' ? parseFloat(confirmValue) : _lastQuote ? _lastQuote.delivered : null;
-      if (targetVal == null || targetVal <= 0) return null;
+      const targetVal = confirmField === 'delivered' ? parseNumInput(confirmValue) : _lastQuote ? _lastQuote.delivered : null;
+      if (!Number.isFinite(targetVal) || targetVal <= 0) return null;
       req.target = targetVal;
       req.reversed = true;
     } else {
       // Modo forward: deposit se fija, delivered se calcula
-      const depositVal = confirmField === 'deposit' ? parseFloat(confirmValue) : _lastQuote ? _lastQuote.deposit : null;
-      if (depositVal == null || depositVal <= 0) return null;
+      const depositVal = confirmField === 'deposit' ? parseNumInput(confirmValue) : _lastQuote ? _lastQuote.deposit : null;
+      if (!Number.isFinite(depositVal) || depositVal <= 0) return null;
       req.deposit = depositVal;
     }
 
@@ -1898,8 +1952,9 @@
     const deliveredInput = el('confirm-delivered');
     if (!depositInput || !deliveredInput) { toast('ERROR: inputs not found!'); return; }
 
-    depositInput.value = fmtEN(q.deposit, 2);
-    deliveredInput.value = fmtEN(q.delivered, 2);
+    // numInput (no fmtEN): un <input type="number"> rechaza "26,784.00" y queda vacío.
+    depositInput.value = numInput(q.deposit, 2);
+    deliveredInput.value = numInput(q.delivered, 2);
 
     renderConfirmBreakdown(q, c);
 
@@ -1990,7 +2045,7 @@
           lastDeposit = inp.value;
           lastDelivered = '';
           // Recalcular delivered: deposit fijo, delivered se calcula
-          const nv = parseFloat(inp.value.replace(',', '.'));
+          const nv = parseNumInput(inp.value);
           if (!Number.isFinite(nv) || nv <= 0) { if (msg) msg.textContent = 'Monto inválido.'; return; }
           const rq = recalcQuote('deposit', nv);
           if (!rq || !rq.ok) {
@@ -1998,13 +2053,13 @@
             return;
           }
           lastDelivered = String(rq.delivered);
-          deliveredInput.value = fmtEN(rq.delivered, 2);
+          deliveredInput.value = numInput(rq.delivered, 2);
           renderConfirmBreakdown(rq, c);
         } else if (id === 'confirm-delivered' && inp.value !== lastDelivered) {
           lastDelivered = inp.value;
           lastDeposit = '';
           // Recalcular deposit: target fijo, deposit se calcula (reversed)
-          const nv = parseFloat(inp.value.replace(',', '.'));
+          const nv = parseNumInput(inp.value);
           if (!Number.isFinite(nv) || nv <= 0) { if (msg) msg.textContent = 'Monto inválido.'; return; }
           const rq = recalcQuote('delivered', nv);
           if (!rq || !rq.ok) {
@@ -2012,7 +2067,7 @@
             return;
           }
           lastDeposit = String(rq.deposit);
-          depositInput.value = fmtEN(rq.deposit, 2);
+          depositInput.value = numInput(rq.deposit, 2);
           renderConfirmBreakdown(rq, c);
         }
       });
@@ -2038,8 +2093,16 @@
     // El motor de escenarios necesita: si deposit cambió → modo forward;
     // si delivered cambió → modo reverse. Usar la lógica de recalc para obtener
     // un quote válido y luego construir el request con esos valores.
-    const finalDeposit = parseFloat(String(depositInput.value).replace(',', '.'));
-    const finalDelivered = parseFloat(String(deliveredInput.value).replace(',', '.'));
+    const finalDeposit = parseNumInput(depositInput.value);
+    const finalDelivered = parseNumInput(deliveredInput.value);
+    // ≤ 0 también se rechaza: recalcQuote() lo rechaza, pero el request llegaría
+    // al motor y recotizaría con el monto de referencia → se registraría un
+    // movimiento con importes distintos a los mostrados en el diálogo.
+    if (!Number.isFinite(finalDeposit) || finalDeposit <= 0 ||
+        !Number.isFinite(finalDelivered) || finalDelivered <= 0) {
+      toast('Monto del diálogo inválido: «Cliente deposita» y «Tú entregas» deben ser mayores que cero.');
+      return;
+    }
 
     // Determinar qué campo es el primario (el que el usuario modificó)
     // Si ambos son iguales al original, usar la dirección del modo actual

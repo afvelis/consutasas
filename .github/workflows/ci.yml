@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Syntax check
+        run: |
+          node --check webapp/assets/app.js
+          node --check webapp/assets/tasas.js
+          node --check webapp/assets/engine.js
+          node --check workers/rates-worker/src/index.js
+
+      - name: Test suites
+        run: node webapp/test/run-all.js
+
+      - name: Build webapp
+        run: |
+          cd webapp
+          bash build.sh
+
+      - name: Build artifact exists
+        run: |
+          test -f webapp/dist/index.html
+          test -f webapp/dist/data/rates.json
+          ls -la webapp/dist/assets/

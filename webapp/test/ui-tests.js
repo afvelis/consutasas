@@ -96,7 +96,11 @@ function makeEl(id) {
     getAttribute(k) { return attrs[k] || null; },
     addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
     querySelectorAll() { return []; },
-    appendChild() {}, remove() {}, click() {}, reset() {}, focus() {}
+    appendChild() {}, remove() {}, click() {}, reset() {}, focus() {},
+    // showConfirmDialog hace dialog.scrollIntoView({behavior:'smooth'}) al abrir
+    // el modal de 2 pasos; sin este método el try/catch de registrarCaso se
+    // tragaba el error y la operación nunca llegaba al libro.
+    scrollIntoView() {}
   };
   el.__listeners = listeners;
   el.__attrs = attrs;
@@ -182,6 +186,20 @@ try {
   check('espera snapshot y ledger', await until(() => CT.S.fx && CT.S.ledger));
   check('snapshot en vivo (no caché)', CT.S.fromCache === false);
   check('tab inicial = casos (por sessionStorage vacío)', CT.S.tab === 'casos');
+
+  /* El registro es un modal de 2 pasos (commit 7239014): CT.registrarCaso()
+   * solo ABRE #dialog-confirm-op; el movimiento se anexa al confirmar.
+   * confirmar() dispara los listeners reales de #confirm-ok (los que bindea
+   * bindConfirmDialog) y solo actúa si el modal está abierto: sin esa guarda
+   * una cotización vieja en _lastQuote podría registrarse por error.
+   * Devuelve true si el modal se cerró tras confirmar. */
+  function confirmar(sandbox) {
+    const dialog = sandbox.document.getElementById('dialog-confirm-op');
+    const listeners = sandbox.document.getElementById('confirm-ok').__listeners['click'] || [];
+    if (dialog.hidden !== false || listeners.length === 0) return false;
+    listeners.forEach(fn => fn());
+    return dialog.hidden === true;
+  }
 
   /* ---- index.html: CSP con el Worker, api.github.com y raw.githubusercontent.com ----
    * Comprobaciones estáticas sobre el archivo servido: van al principio, antes de
@@ -426,6 +444,7 @@ try {
   sandbox.document.getElementById('casos-cuenta-out').value = 'efectivo-ves';
   sandbox.document.getElementById('casos-obs').value = 'prueba ads best';
   CT.registrarCaso();
+  confirmar(sandbox); // modal de 2 pasos: el movimiento se anexa al confirmar
   const mvAds = stAds.movements[stAds.movements.length - 1];
   check('P0: registrarCaso usa el mismo quote que el desglose repintado (out = delivered 26.784,00)',
     mvAds != null && mvAds.in.amount === 100 && mvAds.in.currency === 'PEN' &&
@@ -871,6 +890,7 @@ try {
   sandbox.document.getElementById('casos-cuenta-out').value = 'efectivo-ves';
   sandbox.document.getElementById('casos-obs').value = 'prueba smoke';
   CT.registrarCaso();
+  confirmar(sandbox);
   check('operación registrada en el libro (append-only)', st.movements.length === movsBefore + 1);
   const mv = st.movements[st.movements.length - 1];
   check('movimiento: type operation, in PEN 3700 en cuenta, out VES entregado en cuenta',
@@ -890,6 +910,16 @@ try {
     mv.meta.case.rateInfo.originSystemRate === 3.5 && mv.meta.case.rateInfo.destSystemRate === 1100 &&
     mv.meta.case.rateInfo.originSource === 'media(PEN/compra)' && mv.meta.case.rateInfo.destSource === 'media(VES/venta)',
     JSON.stringify(mv.meta.case && mv.meta.case.rateInfo));
+
+  /* ---- modal de confirmación: cancelar no registra nada ---- */
+  const movsBeforeCancel = st.movements.length;
+  CT.registrarCaso();
+  const dlgCancel = sandbox.document.getElementById('dialog-confirm-op');
+  const modalAbierto = dlgCancel.hidden === false;
+  (sandbox.document.getElementById('confirm-cancel').__listeners['click'] || []).forEach(fn => fn());
+  check('modal de confirmación: cancelar no appende movimiento (y cierra el diálogo)',
+    modalAbierto && st.movements.length === movsBeforeCancel && dlgCancel.hidden === true,
+    'modalAbierto=' + modalAbierto + ' movs=' + st.movements.length + '/' + movsBeforeCancel + ' hidden=' + dlgCancel.hidden);
 
   /* ---- histórico ---- */
   CT.parts.historico();
@@ -964,6 +994,7 @@ try {
   sandbox.document.getElementById('casos-cuenta-out').value = 'efectivo-ves';
   sandbox.document.getElementById('casos-obs').value = 'prueba inversa';
   CT.registrarCaso();
+  confirmar(sandbox);
   check('registro inverso en el libro (append-only)', st.movements.length === movsBeforeRev + 1);
   const mvRev = st.movements[st.movements.length - 1];
   check('3e movimiento inverso: in PEN 3.700,00, out VES 1.081.457,14',
@@ -991,6 +1022,7 @@ try {
   sandbox.document.getElementById('casos-cuenta-out').value = 'zelle';
   sandbox.document.getElementById('casos-obs').value = '';
   CT.registrarCaso();
+  confirmar(sandbox);
   check('registro Zelle inverso: in USD 327,96, out USD 305', st.movements.length === movsBeforeZ + 1 && (() => {
     const m = st.movements[st.movements.length - 1];
     return m.in.currency === 'USD' && Math.abs(m.in.amount - 327.96) < 0.01 &&
@@ -1335,10 +1367,9 @@ try {
   process.exit(1);
 });
 
-/* Aviso de mantenimiento: la suite llama a CT.registrarCaso() y, si ese registro
- * no entra en el libro, la línea siguiente hace `st.movements[último]` → undefined
- * y el TypeError mata el proceso antes de imprimir el resumen. Mientras ese check
- * falle, TODO lo que viene después de registrarCaso() (histórico, balance, hooks de
- * tasas.js, layout CSS, sin-inline) no se ejecuta y sus ✓ no salen: no están
- * pasando, simplemente no corren. Por eso los checks estáticos de index.html
- * (incluida la CSP) están al principio del archivo, antes de registrarCaso(). */
+/* Aviso de mantenimiento: cada registro es un modal de 2 pasos —
+ * CT.registrarCaso() abre #dialog-confirm-op y confirmar() dispara #confirm-ok.
+ * Si esa confirmación no entra en el libro, la línea siguiente hace
+ * `st.movements[último]` → undefined y el TypeError mataría el proceso antes de
+ * imprimir el resumen. Por eso los checks estáticos de index.html (incluida la
+ * CSP) están al principio del archivo, antes del primer registro. */

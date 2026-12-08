@@ -30,7 +30,7 @@ Método de desarrollo **guía-paso-a-paso** donde:
 | **Estado testing** | Tasas ✅ / Casos ✅ / Cuentas ✅ (Task 4/5) — en progreso: Balance / Histórico (Task 5/5) |
 | **Cambios sin commit** | Ninguno al abrir la sesión (árbol limpio). El cierre deja `BITACORA.md` y `PROTOCOLO-CONSUTASAS.md` modificados para commit del supervisor |
 | **Tests (medidos 2026-12-07)** | 43/43 OK (`webapp/test/run-tests.js`) · 41/41 OK (`test-casos-calculos.js`) · 23/23 OK (`test-confirm-recalc.js`) · 21/21 OK (`test-ingesta-cache.js`) · 18/18 OK (`test-refresh-bot.js`) |
-| **Tests con fallos pre-existentes** | `ui-tests.js`: 115 OK, 2 fallos (`P0: registrarCaso…`, `operación registrada en el libro`) + TypeError al final · `tasas-tests.js`: 98/99 (falla `3g matriz` por contar `<tr>` anidados) |
+| **Tests con fallos pre-existentes** | Ninguno: `ui-tests.js` 222/222 (el registro pasó a modal de 2 pasos y el DOM simulado no implementaba `scrollIntoView`, el `try/catch` se tragaba el error y el `TypeError` posterior cortaba la suite) · `tasas-tests.js` 101/101. La nota anterior («`3g matriz` por contar `<tr>` anidados») era falsa: **no hay `<tr>` anidados**; el render añade 3 filas VES (`<tr><td>VES BCV/Binance/EUR</td>`) y el check contaba todas las `<tr><td>` |
 | **Problemas pendientes** | Cloudflare ✅ · Task 5/5 (Balance / Histórico) sin validar pantalla-pantalla · umbral de frescura del badge (10 min) agresivo para uso on-demand |
 | **Bloqueos** | Ninguno |
 
@@ -116,10 +116,16 @@ Cada pestaña se valida en orden. **No se avanza hasta que el usuario confirme.*
 Antes de reportar "listo", **TODOS** estos tests deben pasar:
 
 ```bash
-cd webapp && node test/run-tests.js
+node webapp/test/run-all.js
 ```
 
-**Debe salir:** `===== RESULTADO: X/X pruebas OK, 0 fallidas =====`
+**Debe salir:** `TOTAL: 10 suites · 840 ✓ · 0 ✗ · 0 fallidas` y **exit code 0**.
+
+`run-all.js` es **el runner**: descubre todas las suites `webapp/test/*.js` más la
+del Worker, corre cada una en su propio proceso (timeout 120 s) y agrega los
+checks. `webapp/test/run-tests.js` es **una** de esas suites, no el runner:
+correrla sola **no** es criterio de aceptación. El mismo comando es lo que
+ejecuta el CI (`.github/workflows/ci.yml`) en cada push y pull request.
 
 ### Tests manuales obligatorios
 
@@ -153,7 +159,8 @@ consutasas/
 │   ├── dist/            ← Producción minificada (artifact de GitHub Pages)
 │   ├── build.sh         ← Script de build (descarga rates.json de la rama `data`)
 │   └── test/
-│       └── run-tests.js ← Suite de tests
+│       ├── run-all.js   ← Runner único de la batería Node (lo ejecuta el CI)
+│       └── run-tests.js ← Suite de tests (una de las que corre el runner)
 ├── scripts/
 │   ├── build_rates.py   ← Bot script (NO tocar)
 │   └── verificar-arranque.py ← Healthcheck del arranque
@@ -163,6 +170,7 @@ consutasas/
 ├── workers/
 │   └── rates-worker/    ← Cloudflare Worker: `POST /refresh` dispara `rates.yml` (secret `GH_TOKEN`); NO fetchea tasas porque Binance/BCV bloquean sus IPs
 └── .github/workflows/
+    ├── ci.yml           ← CI: `node --check` + `node webapp/test/run-all.js` + `build.sh`
     ├── rates.yml        ← Schedule bot */15 (NO tocar)
     └── deploy-pages.yml ← Publica webapp/dist en GitHub Pages vía Actions
 ```
@@ -237,7 +245,8 @@ node test/run-tests.js      # ¿Pasaron todos?
 
 Cuando TODOS estos checks sean ✅ → se declara el proyecto listo.
 
-- [ ] Tests automáticos: `node test/run-tests.js` → X/X OK
+- [ ] Tests automáticos: `node webapp/test/run-all.js` → 10 suites, 840 ✓, 0 ✗ (exit 0)
+- [ ] CI en verde (`.github/workflows/ci.yml`)
 - [ ] Tests manuales: los 7 de §4 pasan
 - [ ] Badge frescura funciona (verde tras actualizar)
 - [ ] Botón "Actualizar" hace fetch real (200 OK, no 304)
@@ -251,5 +260,5 @@ Cuando TODOS estos checks sean ✅ → se declara el proyecto listo.
 
 ---
 
-> **Última actualización de este documento:** 2026-12-07  
+> **Última actualización de este documento:** 2026-12-08  
 > **Próxima tarea:** Task 5/5 — Pestaña Balance / Histórico (validación pantalla-pantalla: totales del patrimonio, ledger append-only, reversas)

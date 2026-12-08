@@ -333,8 +333,10 @@ function makeSandbox(payload) {
     /matriz-side btn-primary" data-matriz-side="compra" aria-pressed="true">Compra<\/button>/.test(matrizHtml) &&
     /matriz-side" data-matriz-side="venta" aria-pressed="false">Venta<\/button>/.test(matrizHtml),
     matrizHtml.slice(0, 800));
-  check('3g matriz: filas exactas PEN/USD, COP/USD, CLP/USD, MXN/USD (4 filas, orden lateral, sin cruces)',
-    (matrizHtml.match(/<tr><td>/g) || []).length === 4 &&
+  // Solo filas fiat: el render añade 3 filas VES (BCV/Binance/EUR) y su etiqueta
+  // no lleva «/USD», así que el conteo se ancla al patrón `<FIAT>/USD`.
+  check('3g matriz: filas fiat exactas PEN/USD, COP/USD, CLP/USD, MXN/USD (4 filas, orden lateral, sin cruces)',
+    (matrizHtml.match(/<tr><td>[A-Z]+\/USD<\/td>/g) || []).length === 4 &&
     matrizHtml.indexOf('<tr><td>PEN/USD</td>') >= 0 && matrizHtml.indexOf('<tr><td>COP/USD</td>') >= 0 &&
     matrizHtml.indexOf('<tr><td>CLP/USD</td>') >= 0 && matrizHtml.indexOf('<tr><td>MXN/USD</td>') >= 0 &&
     matrizHtml.indexOf('<tr><td>PEN/USD</td>') < matrizHtml.indexOf('<tr><td>COP/USD</td>') &&
@@ -425,6 +427,30 @@ function makeSandbox(payload) {
   CT.S.rates = savedRatesMatriz;
   CT.S.fx = savedFxMatriz;
   CT.renderTab('tasas');
+
+  /* ---- 3g matriz: filas VES (BCV / Binance / EUR) ----
+   * Se pintan con el snapshot completo (FIXTURE), que trae sources.bcv.samples
+   * (usd 919,8227 · eur 1.011,179) y pairs.VES.porPlataforma.binance (compra
+   * 1.092,3601); MATFIX no los tiene y por eso pinta «—» / omite Binance. ----*/
+  (matrizBtn.__listeners['click'] || []).forEach(fn => fn()); // abre la matriz con CT.S.rates = FIXTURE
+  const matrizVes = htmlLog['ta-matriz'];
+  const filaVesDe = label => (matrizVes.match(new RegExp('<tr><td>' + label + '</td>([\\s\\S]*?)</tr>')) || [])[1] || '';
+  check('3g matriz: filas VES BCV, VES Binance y VES EUR presentes y después de MXN/USD',
+    matrizVes.indexOf('<tr><td>VES BCV</td>') > matrizVes.indexOf('<tr><td>MXN/USD</td>') &&
+    matrizVes.indexOf('<tr><td>VES Binance</td>') > matrizVes.indexOf('<tr><td>MXN/USD</td>') &&
+    matrizVes.indexOf('<tr><td>VES EUR</td>') > matrizVes.indexOf('<tr><td>MXN/USD</td>') &&
+    matrizVes.indexOf('<tr><td>VES BCV</td>') > 0 &&
+    matrizVes.indexOf('<tr><td>VES Binance</td>') > 0 &&
+    matrizVes.indexOf('<tr><td>VES EUR</td>') > 0,
+    matrizVes.slice(matrizVes.indexOf('<tr><td>MXN/USD</td>'), matrizVes.indexOf('</tbody>')));
+  check('3g matriz: VES BCV = 919,8227 (sources.bcv.samples.usd) · VES Binance = 1.092,3601 (porPlataforma.binance.compra) · VES EUR = 1.011,179 (samples.eur)',
+    cellsOf(filaVesDe('VES BCV')).length === 4 && cellsOf(filaVesDe('VES BCV')).every(v => v === 919.8227) &&
+    cellsOf(filaVesDe('VES Binance')).length === 4 && cellsOf(filaVesDe('VES Binance')).every(v => v === 1092.3601) &&
+    cellsOf(filaVesDe('VES EUR')).length === 4 && cellsOf(filaVesDe('VES EUR')).every(v => v === 1011.179),
+    'BCV=' + JSON.stringify(cellsOf(filaVesDe('VES BCV'))) +
+    ' Binance=' + JSON.stringify(cellsOf(filaVesDe('VES Binance'))) +
+    ' EUR=' + JSON.stringify(cellsOf(filaVesDe('VES EUR'))));
+  (matrizBtn.__listeners['click'] || []).forEach(fn => fn()); // cierra la matriz (estado previo)
 
   /* ---- EUR referencial ---- */
   const eur = htmlLog['ta-eurref'];
