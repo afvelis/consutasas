@@ -1105,9 +1105,12 @@
     if (inSel) inSel.value = '';
     const outSel = el('casos-cuenta-out');
     if (outSel) outSel.value = '';
-    // Limpiar casilla de tercero (tercero off por defecto)
+    // Limpiar casilla de tercero (tercero off por defecto) y el nombre que la
+    // acompaña: sin esto el nombre viejo viajaría al registro del par nuevo.
     const tercero = el('casos-tercero');
     if (tercero) tercero.checked = false;
+    terceroNombre = '';
+    pintarTerceroNombre('');
     // Limpiar margen Zelle
     const marginEl = el('casos-margin');
     if (marginEl) marginEl.value = '';
@@ -1845,6 +1848,35 @@
     return q;
   }
 
+  /* Nombre de quien manda el trade con tercero (#casos-tercero-nombre): se anexa
+   * al texto de la casilla y viaja a req.terceroNombre al registrar. */
+  function pintarTerceroNombre(texto) {
+    const span = el('casos-tercero-nombre');
+    if (span) span.textContent = texto;
+  }
+
+  /* Modal pequeño «¿A nombre de quién?»: mismo patrón de overlay que
+   * showConfirmDialog/hideConfirmDialog. El 25 % ya está aplicado al marcar la
+   * casilla; el modal solo recoge el nombre y «Cancelar» desmarca y revierte. */
+  function abrirDialogPersona() {
+    const dialog = el('dialog-persona');
+    const input = el('persona-nombre');
+    if (input) input.value = terceroNombre || 'Chiqui';
+    if (dialog) dialog.hidden = false;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.add('active');
+    document.body.classList.add('modal-open');
+    if (input && input.focus) input.focus();
+  }
+
+  function cerrarDialogPersona() {
+    const dialog = el('dialog-persona');
+    if (dialog) dialog.hidden = true;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+    document.body.classList.remove('modal-open');
+  }
+
   // Input del desglose que originó el evento (delegación en el contenedor).
   function casoInputDe(ev) {
     const t = ev && ev.target;
@@ -2131,7 +2163,45 @@
       // sin repintar el desglose (los inputs y el foco se conservan). Es estado
       // de FORMULARIO: no se persiste en ct_caso, así que vuelve desmarcada al
       // recargar o al cambiar de par (selectPair la limpia).
-      tercero.addEventListener('change', aplicarTerceroOn);
+      // C: marcar la casilla significa «este trade TIENE tercero»: el 25 % se
+      // aplica YA y el desglose queda al día mientras el modal está abierto; el
+      // modal (#dialog-persona) solo recoge A QUIÉN va el trade.
+      tercero.addEventListener('change', function () {
+        if (!tercero.checked) {
+          terceroNombre = '';
+          pintarTerceroNombre('');
+          cerrarDialogPersona(); // sin check no hay a quién nombrar: el modal no debe quedar abierto
+          aplicarTerceroOn();
+          return;
+        }
+        terceroNombre = 'Chiqui'; // valor por defecto, válido aunque no se toque el modal
+        pintarTerceroNombre(' · ' + terceroNombre);
+        aplicarTerceroOn();
+        abrirDialogPersona();
+      });
+    }
+    const personaOk = el('persona-ok');
+    if (personaOk && !personaOk.dataset.bound) {
+      personaOk.dataset.bound = '1';
+      personaOk.addEventListener('click', function () {
+        const input = el('persona-nombre');
+        terceroNombre = ((input && input.value) || '').trim() || 'Chiqui';
+        pintarTerceroNombre(' · ' + terceroNombre);
+        cerrarDialogPersona();
+        aplicarTerceroOn();
+      });
+    }
+    const personaCancel = el('persona-cancel');
+    if (personaCancel && !personaCancel.dataset.bound) {
+      personaCancel.dataset.bound = '1';
+      personaCancel.addEventListener('click', function () {
+        const box = el('casos-tercero');
+        if (box) box.checked = false;
+        terceroNombre = '';
+        pintarTerceroNombre('');
+        cerrarDialogPersona();
+        aplicarTerceroOn();
+      });
     }
     const obs = el('casos-obs');
     if (obs && !obs.dataset.bound) {
@@ -2213,6 +2283,10 @@
   var _lastQuote = null; // quote actual para recalcular
   var _confirmOrigin = null; // currencyIn original
   var _confirmDest = null; // currencyOut original
+  // Nombre de quien manda el trade cuando la casilla «Tercero» está marcada
+  // (#dialog-persona, por defecto Chiqui). Es estado de FORMULARIO, como
+  // terceroOn(): no se persiste; el nombre viaja al movimiento registrado.
+  var terceroNombre = '';
 
   /**
    * Recalcula la cotización desde los valores del panel de escenarios,
@@ -2238,7 +2312,9 @@
       destMode: S.scDestMode,
       originManualRate: S.scOriginManual || undefined,
       destManualRate: S.scDestManual || undefined,
-      terceroOn: terceroOn()
+      terceroOn: terceroOn(),
+      // El quote que se recalcula aquí alimenta el registro: mismo nombre.
+      terceroNombre: terceroOn() ? (terceroNombre || 'Chiqui') : ''
     };
     const comision = parseFloat(el('casos-esc-comision') && el('casos-esc-comision').value);
     if (Number.isFinite(comision) && comision >= 0 && comision <= 100) req.commissionPct = comision / 100;
@@ -2535,6 +2611,10 @@
       fx = scenarioFx(c.currencyIn, c.currencyOut);
     }
 
+    // Nombre de quien manda el trade (C): viaja al meta.case del movimiento.
+    // Sin casilla marcada no hay tercero y el nombre no se guarda.
+    req.terceroNombre = terceroOn() ? (terceroNombre || 'Chiqui') : '';
+
     try {
       const r = globalThis.CTEngine.executeCase(execState, fx, req);
       globalThis.CTEngine.save(S.ledger);
@@ -2786,6 +2866,7 @@
     el('contrib-tasa').value = '';
     el('contrib-fecha').value = todayISO();
     el('contrib-msg').textContent = '';
+    showCapitalModal(); // el sub-diálogo vive dentro de #dialog-capital-wrap: primero se abre el wrap
     showDialog('dialog-contrib');
   }
 
@@ -2804,6 +2885,7 @@
     el('flujo-msg').textContent = '';
     // Actualizar cuentas origen (las que tienen saldo positivo)
     actualizarOrigenFlujo(currency);
+    showCapitalModal(); // el sub-diálogo vive dentro de #dialog-capital-wrap: primero se abre el wrap
     showDialog('dialog-flujo-interno');
   }
 
@@ -2914,6 +2996,29 @@
 
   function hideAllDialogs() {
     showDialog(null);
+  }
+
+  /* Modal amplio «Movimientos de capital» (#dialog-capital-wrap, fuera de <main>
+   * junto a #dialog-confirm-op). Mismo patrón de overlay que
+   * showConfirmDialog/hideConfirmDialog; los 4 sub-diálogos siguen abriéndose
+   * dentro del wrapper con showDialog(). */
+  function showCapitalModal() {
+    var wrap = el('dialog-capital-wrap');
+    if (!wrap) return;
+    hideAllDialogs(); // se entra sin ningún sub-diálogo abierto
+    wrap.hidden = false;
+    var overlay = el('modal-overlay');
+    if (overlay) overlay.classList.add('active');
+    document.body.classList.add('modal-open');
+  }
+
+  function hideCapitalModal() {
+    hideAllDialogs(); // al reabrir no debe aparecer un sub-diálogo con datos viejos
+    var wrap = el('dialog-capital-wrap');
+    if (wrap) wrap.hidden = true;
+    var overlay = el('modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+    document.body.classList.remove('modal-open');
   }
 
   function fillAccountSelect(selId, currency) {
@@ -3206,6 +3311,18 @@
 
   function bindCapitalForms() {
     var eng = globalThis.CTEngine;
+
+    // ---- Modal de capital: abrir/cerrar ----
+    var btnCapital = el('btn-capital');
+    if (btnCapital && !btnCapital.dataset.bound) {
+      btnCapital.dataset.bound = '1';
+      btnCapital.addEventListener('click', showCapitalModal);
+    }
+    var btnCapitalClose = el('btn-capital-close');
+    if (btnCapitalClose && !btnCapitalClose.dataset.bound) {
+      btnCapitalClose.dataset.bound = '1';
+      btnCapitalClose.addEventListener('click', hideCapitalModal);
+    }
 
     // ---- Botones rápidos ----
     var btnContrib = el('btn-contrib');
@@ -3805,7 +3922,8 @@
         const caseInfo = m.meta && m.meta.case
           ? '<div class="rowline"><span class="name">Caso</span><span class="val num">' +
             esc((m.meta.case.pair || []).join('/') + ' ' + (m.meta.case.direction || '') +
-              ' · plusvalía ' + fmt(m.meta.case.profitUsd, 2) + ' · neto ' + fmt(m.meta.case.neto, 2)) + '</span></div>'
+              ' · plusvalía ' + fmt(m.meta.case.profitUsd, 2) + ' · neto ' + fmt(m.meta.case.neto, 2) +
+              (m.meta.case.terceroNombre ? ' · tercero: ' + m.meta.case.terceroNombre : '')) + '</span></div>'
           : '';
         return '<div class="opcard" data-mv-seq="' + esc(m.seq) + '"><div class="ophead">' +
           '<span class="pair num">#' + esc(m.seq) + ' · ' + esc(m.date || 'sin fecha') + ' · ' + esc(tipoLabel(m.type)) + '</span>' +

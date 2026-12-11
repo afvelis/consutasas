@@ -1169,6 +1169,9 @@
       raw: q.raw,
       rateAtIn: rateIn, rateAtOut: rateOut
     };
+    // Nombre de quien manda el trade con tercero (lo aporta la UI; el motor no
+    // lo calcula ni lo usa: solo se conserva en el movimiento registrado).
+    if (req.terceroNombre) caseMeta.terceroNombre = req.terceroNombre;
     if (scenario) {
       // Registro guiado por el quote del panel: modos elegidos, tasa efectiva y
       // rateInfo del escenario quedan en el movimiento (deposit/delivered son

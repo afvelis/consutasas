@@ -70,7 +70,7 @@
 
         <label class="checkline">
           <input id="casos-tercero" type="checkbox">
-          <span>Tercero (25 % de la base)</span>
+          <span>Tercero (25 % de la base)<span id="casos-tercero-nombre" class="muted"></span></span>
         </label>
 
         <label for="casos-obs">Observación (opcional)</label>
@@ -114,155 +114,31 @@
 
     <!-- ============ 2) CUENTAS ============ -->
     <section id="tab-cuentas" class="tab" aria-label="Cuentas" hidden>
+      <!-- Los 4 formularios de capital viven fuera de <main> (#dialog-capital-wrap),
+           para que el overlay no los atenúe: desde aquí solo se abre el modal. -->
+      <div class="card">
+        <h2>Capital</h2>
+        <button type="button" id="btn-capital" class="btn btn-primary btn-big">Movimientos de capital</button>
+      </div>
       <div id="cuentas-avisos"></div>
       <div id="cuentas-lista" aria-label="Tarjetas de cuentas"></div>
 
       <!-- Panel de alertas de cuentas negativas -->
       <div id="alertas-panel" class="card alerts-panel"></div>
 
-      <!-- Acciones rápidas de capital -->
       <div class="card">
-        <h2>Movimientos de capital</h2>
-        <div class="actions">
-          <button type="button" id="btn-contrib" class="btn btn-small btn-add">+ Contribuir capital</button>
-          <button type="button" id="btn-withdraw" class="btn btn-small btn-warning">− Retirar capital</button>
-          <button type="button" id="btn-convert" class="btn btn-small">⇄ Convertir / Transferir</button>
-          <button type="button" id="btn-flujo" class="btn btn-small">🔄 Flujo interno</button>
-        </div>
-      </div>
-
-      <!-- Dialog: Contribuir capital -->
-      <div class="card dialog-capital" id="dialog-contrib" hidden>
-        <h2>Contribuir capital</h2>
-        <form id="form-contrib" novalidate>
-          <label for="contrib-cuenta">Cuenta destino</label>
-          <select id="contrib-cuenta" disabled></select>
-          <label for="contrib-monto">Monto</label>
-          <input id="contrib-monto" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00" required>
-          <label for="contrib-origen">Origen / fuente (justificación)</label>
-          <input id="contrib-origen" type="text" maxlength="200" autocomplete="off" placeholder="Binance P2P, transferencia desde Panamá…">
-          <label for="contrib-tasa">Tasa de compra (opcional, para historización del capital)</label>
-          <input id="contrib-tasa" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="Ej: 38,50">
-          <label for="contrib-fecha">Fecha</label>
-          <input id="contrib-fecha" type="date" autocomplete="off">
-          <button type="submit" class="btn btn-primary btn-big">Registrar contribución</button>
-          <button type="button" id="contrib-cancel" class="btn btn-big">Cancelar</button>
-          <p class="muted hint" id="contrib-msg"></p>
-        </form>
-      </div>
-
-      <!-- Dialog: Retirar capital -->
-      <div class="card dialog-capital" id="dialog-withdraw" hidden>
-        <h2>Retirar capital</h2>
-        <form id="form-withdraw" novalidate>
-          <label for="withdraw-cuenta">Cuenta origen</label>
-          <select id="withdraw-cuenta" disabled></select>
-          <label for="withdraw-monto">Monto</label>
-          <input id="withdraw-monto" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00" required>
-          <div id="withdraw-saldo-info" class="muted hint"></div>
-          <label for="withdraw-destino">Destino (justificación)</label>
-          <input id="withdraw-destino" type="text" maxlength="200" autocomplete="off" placeholder="gasto personal, pago a tercero…">
-          <label for="withdraw-tasa">Tasa (opcional, para historización del capital)</label>
-          <input id="withdraw-tasa" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="Ej: 38,50">
-          <label for="withdraw-fecha">Fecha</label>
-          <input id="withdraw-fecha" type="date" autocomplete="off">
-          <button type="submit" class="btn btn-warning btn-big">Registrar retiro</button>
-          <button type="button" id="withdraw-cancel" class="btn btn-big">Cancelar</button>
-          <p class="muted hint" id="withdraw-msg"></p>
-        </form>
-      </div>
-
-      <!-- Dialog: Convertir / Transferir entre cuentas -->
-      <div class="card dialog-capital" id="dialog-convert" hidden>
-        <h2>Convertir / Transferir entre cuentas</h2>
-        <form id="form-convert" novalidate>
-          <div class="form2col">
-            <div>
-              <label for="convert-cuenta-from">Cuenta origen</label>
-              <select id="convert-cuenta-from" disabled></select>
-            </div>
-            <div>
-              <label for="convert-cuenta-to">Cuenta destino</label>
-              <select id="convert-cuenta-to" disabled></select>
-            </div>
-          </div>
-          <div id="convert-currency-info" class="muted hint"></div>
-          <label for="convert-monto-from">Monto origen</label>
-          <input id="convert-monto-from" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00" required>
-          <label for="convert-tasa">Tasa (monto entregado por monto origen, ej: 38,50 VES por 1 USDT)</label>
-          <input id="convert-tasa" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="Ej: 38,50">
-          <label for="convert-monto-to">Monto entregado</label>
-          <input id="convert-monto-to" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="Auto-calculado o manual">
-          <label for="convert-nota">Justificación</label>
-          <input id="convert-nota" type="text" maxlength="200" autocomplete="off" placeholder="Convirtiendo para cubrir caso del 25/11…">
-          <label for="convert-fecha">Fecha</label>
-          <input id="convert-fecha" type="date" autocomplete="off">
-          <button type="submit" class="btn btn-primary btn-big">Registrar conversión</button>
-          <button type="button" id="convert-cancel" class="btn btn-big">Cancelar</button>
-          <p class="muted hint" id="convert-msg"></p>
-        </form>
-      </div>
-
-      <!-- Dialog: Flujo Interno entre cuentas -->
-      <div class="card dialog-capital" id="dialog-flujo-interno" hidden>
-        <h2>🔄 Flujo Interno entre Cuentas</h2>
-        <form id="form-flujo" novalidate>
-          <div class="form2col">
-            <div>
-              <label for="flujo-origen">Cuenta origen (saldo positivo)</label>
-              <select id="flujo-origen" disabled></select>
-            </div>
-            <div>
-              <label for="flujo-destino">Cuenta destino (déficit)</label>
-              <select id="flujo-destino" disabled></select>
-            </div>
-          </div>
-          <div id="flujo-currency-info" class="muted hint"></div>
-          <label for="flujo-monto">Monto a transferir</label>
-          <input id="flujo-monto" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00" required>
-          <label for="flujo-tasa">Tasa de cambio (solo si monedas diferentes)</label>
-          <input id="flujo-tasa" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="Ej: 38,50">
-          <label for="flujo-nota">Motivo del flujo</label>
-          <input id="flujo-nota" type="text" maxlength="200" autocomplete="off" placeholder="Reabastecimiento, corrección...">
-          <label for="flujo-fecha">Fecha</label>
-          <input id="flujo-fecha" type="date" autocomplete="off">
-          <button type="submit" class="btn btn-primary btn-big">Ejecutar flujo interno</button>
-          <button type="button" id="flujo-cancel" class="btn btn-big">Cancelar</button>
-          <p class="muted hint" id="flujo-msg"></p>
-        </form>
-      </div>
-
-      <!-- Lista de movimientos de capital -->
-      <div class="card" id="capital-movimientos" hidden>
-        <h2>Movimientos de capital</h2>
-        <div class="form2col">
-          <div>
-            <label for="capital-tipo">Tipo</label>
-            <select id="capital-tipo">
-              <option value="all">Todos</option>
-              <option value="contribution">Aporte</option>
-              <option value="withdrawal">Retiro</option>
-              <option value="transfer">Transferencia</option>
-              <option value="exchange">Conversión</option>
-            </select>
-          </div>
-        </div>
-        <div id="capital-lista" aria-label="Movimientos de capital"></div>
-      </div>
-
-      <div class="card">
-        <h2>Fijar saldo</h2>
+        <h2>Editar apertura</h2>
         <div class="form2col">
           <div>
             <label for="cuentas-edit-id">Cuenta</label>
             <select id="cuentas-edit-id"></select>
           </div>
           <div>
-            <label for="cuentas-edit-apertura">Saldo actual</label>
+            <label for="cuentas-edit-apertura">Apertura (saldo inicial)</label>
             <input id="cuentas-edit-apertura" type="number" inputmode="decimal" step="any" autocomplete="off">
           </div>
         </div>
-        <button type="button" id="cuentas-edit-ok" class="btn btn-primary btn-big">Guardar saldo</button>
+        <button type="button" id="cuentas-edit-ok" class="btn btn-primary btn-big">Guardar apertura</button>
       </div>
 
       <div class="card">
@@ -465,6 +341,151 @@
 
   <!-- Overlay global para bloquear fondo cuando modal está abierto -->
   <div id="modal-overlay"></div>
+
+  <!-- Dialog: ¿A nombre de quién? — modal pequeño del tercero, FUERA de main -->
+  <div class="card dialog-persona" id="dialog-persona" hidden>
+    <h2>¿A nombre de quién?</h2>
+    <label for="persona-nombre">Nombre</label>
+    <input id="persona-nombre" type="text" maxlength="60" autocomplete="off" value="Chiqui">
+    <p class="muted hint">Por defecto Chiqui. Cámbialo si el trade lo manda otra persona.</p>
+    <button type="button" id="persona-ok" class="btn btn-primary">Aceptar</button>
+    <button type="button" id="persona-cancel" class="btn">Cancelar</button>
+  </div>
+
+  <!-- Movimientos de capital — FUERA de cualquier tab (mismo motivo que #dialog-confirm-op:
+       un modal atenuado por body.modal-open quedaría sin interacción) -->
+  <div class="card capital-modal" id="dialog-capital-wrap" hidden>
+    <!-- Acciones rápidas de capital -->
+    <div class="card">
+      <h2>Movimientos de capital</h2>
+      <div class="actions">
+        <button type="button" id="btn-contrib" class="btn btn-small btn-add">+ Contribuir capital</button>
+        <button type="button" id="btn-withdraw" class="btn btn-small btn-warning">− Retirar capital</button>
+        <button type="button" id="btn-convert" class="btn btn-small">⇄ Convertir / Transferir</button>
+        <button type="button" id="btn-flujo" class="btn btn-small">🔄 Flujo interno</button>
+      </div>
+    </div>
+
+    <!-- Dialog: Contribuir capital -->
+    <div class="card dialog-capital" id="dialog-contrib" hidden>
+      <h2>Contribuir capital</h2>
+      <form id="form-contrib" novalidate>
+        <label for="contrib-cuenta">Cuenta destino</label>
+        <select id="contrib-cuenta" disabled></select>
+        <label for="contrib-monto">Monto</label>
+        <input id="contrib-monto" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00" required>
+        <label for="contrib-origen">Origen / fuente (justificación)</label>
+        <input id="contrib-origen" type="text" maxlength="200" autocomplete="off" placeholder="Binance P2P, transferencia desde Panamá…">
+        <label for="contrib-tasa">Tasa de compra (opcional, para historización del capital)</label>
+        <input id="contrib-tasa" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="Ej: 38,50">
+        <label for="contrib-fecha">Fecha</label>
+        <input id="contrib-fecha" type="date" autocomplete="off">
+        <button type="submit" class="btn btn-primary btn-big">Registrar contribución</button>
+        <button type="button" id="contrib-cancel" class="btn btn-big">Cancelar</button>
+        <p class="muted hint" id="contrib-msg"></p>
+      </form>
+    </div>
+
+    <!-- Dialog: Retirar capital -->
+    <div class="card dialog-capital" id="dialog-withdraw" hidden>
+      <h2>Retirar capital</h2>
+      <form id="form-withdraw" novalidate>
+        <label for="withdraw-cuenta">Cuenta origen</label>
+        <select id="withdraw-cuenta" disabled></select>
+        <label for="withdraw-monto">Monto</label>
+        <input id="withdraw-monto" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00" required>
+        <div id="withdraw-saldo-info" class="muted hint"></div>
+        <label for="withdraw-destino">Destino (justificación)</label>
+        <input id="withdraw-destino" type="text" maxlength="200" autocomplete="off" placeholder="gasto personal, pago a tercero…">
+        <label for="withdraw-tasa">Tasa (opcional, para historización del capital)</label>
+        <input id="withdraw-tasa" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="Ej: 38,50">
+        <label for="withdraw-fecha">Fecha</label>
+        <input id="withdraw-fecha" type="date" autocomplete="off">
+        <button type="submit" class="btn btn-warning btn-big">Registrar retiro</button>
+        <button type="button" id="withdraw-cancel" class="btn btn-big">Cancelar</button>
+        <p class="muted hint" id="withdraw-msg"></p>
+      </form>
+    </div>
+
+    <!-- Dialog: Convertir / Transferir entre cuentas -->
+    <div class="card dialog-capital" id="dialog-convert" hidden>
+      <h2>Convertir / Transferir entre cuentas</h2>
+      <form id="form-convert" novalidate>
+        <div class="form2col">
+          <div>
+            <label for="convert-cuenta-from">Cuenta origen</label>
+            <select id="convert-cuenta-from" disabled></select>
+          </div>
+          <div>
+            <label for="convert-cuenta-to">Cuenta destino</label>
+            <select id="convert-cuenta-to" disabled></select>
+          </div>
+        </div>
+        <div id="convert-currency-info" class="muted hint"></div>
+        <label for="convert-monto-from">Monto origen</label>
+        <input id="convert-monto-from" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00" required>
+        <label for="convert-tasa">Tasa (monto entregado por monto origen, ej: 38,50 VES por 1 USDT)</label>
+        <input id="convert-tasa" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="Ej: 38,50">
+        <label for="convert-monto-to">Monto entregado</label>
+        <input id="convert-monto-to" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="Auto-calculado o manual">
+        <label for="convert-nota">Justificación</label>
+        <input id="convert-nota" type="text" maxlength="200" autocomplete="off" placeholder="Convirtiendo para cubrir caso del 25/11…">
+        <label for="convert-fecha">Fecha</label>
+        <input id="convert-fecha" type="date" autocomplete="off">
+        <button type="submit" class="btn btn-primary btn-big">Registrar conversión</button>
+        <button type="button" id="convert-cancel" class="btn btn-big">Cancelar</button>
+        <p class="muted hint" id="convert-msg"></p>
+      </form>
+    </div>
+
+    <!-- Dialog: Flujo Interno entre cuentas -->
+    <div class="card dialog-capital" id="dialog-flujo-interno" hidden>
+      <h2>🔄 Flujo Interno entre Cuentas</h2>
+      <form id="form-flujo" novalidate>
+        <div class="form2col">
+          <div>
+            <label for="flujo-origen">Cuenta origen (saldo positivo)</label>
+            <select id="flujo-origen" disabled></select>
+          </div>
+          <div>
+            <label for="flujo-destino">Cuenta destino (déficit)</label>
+            <select id="flujo-destino" disabled></select>
+          </div>
+        </div>
+        <div id="flujo-currency-info" class="muted hint"></div>
+        <label for="flujo-monto">Monto a transferir</label>
+        <input id="flujo-monto" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00" required>
+        <label for="flujo-tasa">Tasa de cambio (solo si monedas diferentes)</label>
+        <input id="flujo-tasa" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="Ej: 38,50">
+        <label for="flujo-nota">Motivo del flujo</label>
+        <input id="flujo-nota" type="text" maxlength="200" autocomplete="off" placeholder="Reabastecimiento, corrección...">
+        <label for="flujo-fecha">Fecha</label>
+        <input id="flujo-fecha" type="date" autocomplete="off">
+        <button type="submit" class="btn btn-primary btn-big">Ejecutar flujo interno</button>
+        <button type="button" id="flujo-cancel" class="btn btn-big">Cancelar</button>
+        <p class="muted hint" id="flujo-msg"></p>
+      </form>
+    </div>
+
+    <!-- Lista de movimientos de capital -->
+    <div class="card" id="capital-movimientos" hidden>
+      <h2>Movimientos de capital</h2>
+      <div class="form2col">
+        <div>
+          <label for="capital-tipo">Tipo</label>
+          <select id="capital-tipo">
+            <option value="all">Todos</option>
+            <option value="contribution">Aporte</option>
+            <option value="withdrawal">Retiro</option>
+            <option value="transfer">Transferencia</option>
+            <option value="exchange">Conversión</option>
+          </select>
+        </div>
+      </div>
+      <div id="capital-lista" aria-label="Movimientos de capital"></div>
+    </div>
+    <button type="button" id="btn-capital-close" class="btn">Cerrar</button>
+  </div>
 
   <!-- Dialog: Confirmar Operación de Cambio — reubicado FUERA de cualquier tab para evitar dimensiones 0x0 -->
   <div class="card dialog-capital" id="dialog-confirm-op" hidden>

@@ -789,3 +789,37 @@ body.modal-open #dialog-confirm-op {
 /* force 1796057313 */
 /* force rebuild 1796057325 */
 /* force 1796057339 */
+
+/* CUENTAS: la card nueva del botón «Movimientos de capital» abre la columna de
+ * formularios (es el primer `.card` de la pestaña) sin reordenar nada más:
+ * la lista sigue en la columna 1 y el resto de formularios baja una fila. */
+@media (min-width: 720px) {
+  body:not(.phone-mode) #tab-cuentas > .card:first-child { grid-column: 2; grid-row: 2; min-width: 0; }
+}
+
+/* ============ MODALES FUERA DE <main> ============ */
+
+/* «Movimientos de capital»: modal amplio con scroll que agrupa los 4
+ * formularios + la lista. Vive fuera de <main> (como #dialog-confirm-op) para
+ * que body.modal-open no lo atenúe ni le quite los clics. */
+.capital-modal {
+  position: fixed;
+  inset: 40px;
+  z-index: 9999;
+  overflow: auto;
+  padding: 20px;
+  max-width: none;
+}
+.capital-modal[hidden] { display: none !important; }
+
+/* «¿A nombre de quién?»: modal pequeño centrado del tercero. */
+.dialog-persona {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 9999;
+  width: 360px;
+  max-width: calc(100vw - 40px);
+}
+.dialog-persona[hidden] { display: none !important; }
