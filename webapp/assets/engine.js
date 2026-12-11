@@ -39,18 +39,24 @@
 
   var MOVEMENT_TYPES = ['operation', 'transfer', 'withdrawal', 'contribution', 'exchange', 'legacy'];
 
-  // 10 cuentas iniciales; exactamente una `primary` por moneda.
+  // 16 cuentas iniciales; exactamente una `primary` por moneda.
   var INITIAL_ACCOUNTS = [
     { id: 'zelle',         name: 'Zelle',       currency: 'USD', country: 'US', kind: 'bank',     primary: true },
     { id: 'panama',        name: 'Panamá',      currency: 'USD', country: 'PA', kind: 'bank' },
     { id: 'binance',       name: 'Binance',     currency: 'USD', country: null, kind: 'exchange' },
     { id: 'efectivo-usd',  name: 'Efectivo USD', currency: 'USD', country: null, kind: 'cash' },
-    { id: 'efectivo-ves',  name: 'Efectivo VES', currency: 'VES', country: 'VE', kind: 'cash', primary: true },
+    { id: 'efectivo-ves',  name: 'Efectivo VES', currency: 'VES', country: 'VE', kind: 'cash', primary: false, archived: true },
     { id: 'peru',          name: 'Perú',        currency: 'PEN', country: 'PE', kind: 'bank',     primary: true },
     { id: 'colombia',      name: 'Colombia',    currency: 'COP', country: 'CO', kind: 'bank',     primary: true },
     { id: 'chile',         name: 'Chile',       currency: 'CLP', country: 'CL', kind: 'bank',     primary: true },
     { id: 'mexico',        name: 'México',      currency: 'MXN', country: 'MX', kind: 'bank',     primary: true },
-    { id: 'eur',           name: 'EUR',         currency: 'EUR', country: 'EU', kind: 'bank',     primary: true }
+    { id: 'eur',           name: 'EUR',         currency: 'EUR', country: 'EU', kind: 'bank',     primary: true },
+    { id: 'zinli',         name: 'Zinli',       currency: 'USD', country: null, kind: 'wallet',   primary: false },
+    { id: 'provincial',    name: 'Provincial',  currency: 'VES', country: 'VE', kind: 'bank',     primary: true },
+    { id: 'mercantil',     name: 'Mercantil',   currency: 'VES', country: 'VE', kind: 'bank',     primary: false },
+    { id: 'banesco',       name: 'Banesco',     currency: 'VES', country: 'VE', kind: 'bank',     primary: false },
+    { id: 'activo',        name: 'Activo',      currency: 'VES', country: 'VE', kind: 'bank',     primary: false },
+    { id: 'venezuela',     name: 'Venezuela',   currency: 'VES', country: 'VE', kind: 'bank',     primary: false }
   ];
 
   var STORAGE_KEYS = {

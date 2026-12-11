@@ -254,7 +254,7 @@ check('monto 0 rechazado', engine.walkBook(adsCompra, 0).ok === false);
 
 console.log('\n[5] Ledger: Zelle 320→305 registrado en el libro + cadena de hashes');
 const state = engine.createInitialState();
-check('10 cuentas iniciales, una primary por moneda', state.accounts.length === 10);
+check('16 cuentas iniciales, una primary por moneda', state.accounts.length === 16);
 const primaries = {};
 state.accounts.forEach(a => { if (a.primary) primaries[a.currency] = (primaries[a.currency] || 0) + 1; });
 check('primary única en USD/VES/PEN/COP/CLP/MXN/EUR',
@@ -365,7 +365,7 @@ check('balance() también avisa por moneda sin tasa', engine.balance(stEur, FXno
 
 console.log('\n[10] Export/import JSON/CSV + manifiesto');
 const dump = engine.exportState(state);
-check('manifiesto: cadena ok y conteos', dump.manifest.chainOk === true && dump.manifest.counts.movements === state.movements.length && dump.manifest.counts.accounts === 10);
+check('manifiesto: cadena ok y conteos', dump.manifest.chainOk === true && dump.manifest.counts.movements === state.movements.length && dump.manifest.counts.accounts === 16);
 check('manifiesto lista el periodo cerrado', dump.manifest.periodsClosed.indexOf('2026-01') >= 0);
 const restored = engine.importState(dump);
 check('import restaura saldo y cadena', engine.accountBalance(restored, 'zelle').native === -84 && engine.verifyChain(restored.movements));
