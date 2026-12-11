@@ -823,3 +823,37 @@ body.modal-open #dialog-confirm-op {
   max-width: calc(100vw - 40px);
 }
 .dialog-persona[hidden] { display: none !important; }
+
+/* ============ PERSONAS (25 % / diezmo): pago e informe ============ */
+
+/* «Pagar a …»: modal pequeño centrado, mismo patrón que .dialog-persona. */
+.dialog-pago-persona {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 9999;
+  width: 420px;
+  max-width: calc(100vw - 40px);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+}
+.dialog-pago-persona[hidden] { display: none !important; }
+
+/* «Informe: …»: modal amplio con scroll, mismo patrón que .capital-modal. */
+.dialog-informe-persona {
+  position: fixed;
+  inset: 40px;
+  z-index: 9999;
+  overflow: auto;
+  padding: 20px;
+  max-width: none;
+}
+.dialog-informe-persona[hidden] { display: none !important; }
+
+/* Lista de personas del Balance: nombre, saldo y los dos botones en una fila. */
+#card-personas .persona-acciones {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 8px;
+}

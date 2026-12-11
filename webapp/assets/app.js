@@ -3691,6 +3691,7 @@
     if (!holder || !S.ledger) return;
     if (!S.fx) {
       holder.innerHTML = '<div class="card"><p class="muted hint">Cargando tasas para la valoración USD…</p></div>';
+      renderPersonas();
       return;
     }
     const eng = globalThis.CTEngine;
@@ -3752,9 +3753,221 @@
     html += '</div>';
 
     holder.innerHTML = html;
+    renderPersonas();
   }
   CT.renderBalance = renderBalance;
   CT.parts.balance = renderBalance;
+
+  // ==================== PERSONAS (25 % por persona + diezmo) ====================
+
+  /* Card «Personas» del Balance: la deuda de cada persona se DERIVA del libro
+   * (CTEngine.personLedger), no se guarda estado nuevo ni se toca el histórico. */
+  function renderPersonas() {
+    const holder = el('personas-lista');
+    if (!holder || !S.ledger) return;
+    const libro = globalThis.CTEngine.personLedger(S.ledger);
+    const nombres = Object.keys(libro).sort();
+    if (!nombres.length) {
+      holder.innerHTML = '<p class="muted hint">Sin deudas registradas.</p>';
+      return;
+    }
+    holder.innerHTML = nombres.map(function (name) {
+      const p = libro[name];
+      const estado = p.balance > 0 ? 'le debes' : (p.balance < 0 ? 'te debe' : 'al día');
+      return '<div class="rowline"><span class="name">' + esc(name) + '</span>' +
+        '<span class="val num">' + esc(fmtUsd(p.balance)) + ' <span class="muted">· ' + estado + '</span></span></div>' +
+        '<div class="persona-acciones">' +
+        '<button type="button" class="btn btn-small" data-pago-persona="' + esc(name) + '">Pagar</button>' +
+        '<button type="button" class="btn btn-small" data-informe-persona="' + esc(name) + '">Informe</button>' +
+        '</div>';
+    }).join('');
+  }
+  CT.renderPersonas = renderPersonas;
+
+  /* La deuda de una persona está en USD y el pago sale en la moneda de la cuenta
+   * elegida (`rateAt` = unitsPerUsd de esa moneda, como en `registrarPagoPersona`):
+   * el monto prellenado muestra el equivalente en esa moneda, no los USD. */
+  function montoPagoEnCuenta(usd, cuentaId) {
+    const acc = cuentaId ? globalThis.CTEngine.accountById(S.ledger, cuentaId) : null;
+    const rate = (acc && S.fx) ? S.fx.unitsPerUsd[acc.currency] : null;
+    if (!acc || acc.currency === 'USD' || rate == null) return usd;
+    return usd * rate;
+  }
+
+  /* Prellenado de «Pagar a …»: el saldo pendiente (USD) en la moneda de la cuenta
+   * elegida. Se recalcula al cambiar de cuenta. */
+  function prefillPagoPersona() {
+    const monto = el('pago-monto');
+    const cuenta = el('pago-cuenta');
+    const id = el('pago-persona-id');
+    if (!monto || !cuenta || !id || !id.value) return;
+    const p = globalThis.CTEngine.personLedger(S.ledger)[id.value];
+    monto.value = (p && p.balance > 0) ? numInput(montoPagoEnCuenta(p.balance, cuenta.value), 2) : '';
+  }
+
+  /* Abre «Pagar a …»: nombre, cuentas no archivadas, monto = saldo pendiente y
+   * fecha de hoy. Mismo patrón de overlay que showConfirmDialog. */
+  function abrirPagoPersona(name) {
+    const dialog = el('dialog-pago-persona');
+    if (!dialog) return;
+    const nom = el('pago-persona-nombre');
+    if (nom) nom.textContent = name;
+    const id = el('pago-persona-id');
+    if (id) id.value = name;
+    fillAccountSelect('pago-cuenta');
+    prefillPagoPersona();
+    const fecha = el('pago-fecha');
+    if (fecha) fecha.value = todayISO();
+    const msg = el('pago-msg');
+    if (msg) msg.textContent = '';
+    dialog.hidden = false;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.add('active');
+    document.body.classList.add('modal-open');
+  }
+
+  function cerrarPagoPersona() {
+    const dialog = el('dialog-pago-persona');
+    if (dialog) dialog.hidden = true;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+    document.body.classList.remove('modal-open');
+  }
+
+  /* El pago es un movimiento `withdrawal` CON `meta.person`: sale de la cuenta y
+   * personLedger lo resta del saldo, sin borrar nada del histórico. */
+  function registrarPagoPersona() {
+    const eng = globalThis.CTEngine;
+    const msg = el('pago-msg');
+    const nombre = el('pago-persona-id') ? el('pago-persona-id').value : '';
+    const cuentaId = el('pago-cuenta') ? el('pago-cuenta').value : '';
+    const monto = parseNumInput(el('pago-monto') ? el('pago-monto').value : '');
+    const fecha = (el('pago-fecha') && el('pago-fecha').value) || todayISO();
+    if (!nombre) { if (msg) msg.textContent = 'Elegí la persona a la que le pagás.'; return; }
+    if (!cuentaId) { if (msg) msg.textContent = 'Elegí la cuenta de la que sale el pago.'; return; }
+    if (!Number.isFinite(monto) || monto <= 0) { if (msg) msg.textContent = 'El monto del pago debe ser mayor que 0.'; return; }
+    const acc = eng.accountById(S.ledger, cuentaId);
+    if (!acc) { if (msg) msg.textContent = 'Cuenta no encontrada.'; return; }
+    const out = { account: acc.id, currency: acc.currency, amount: monto };
+    const rate = S.fx && S.fx.unitsPerUsd[acc.currency];
+    if (rate != null) out.rateAt = rate;
+    try {
+      eng.appendMovement(S.ledger, {
+        date: fecha, type: 'withdrawal', out: out,
+        note: 'Pago a ' + nombre,
+        meta: { person: nombre }
+      });
+      eng.save(S.ledger);
+    } catch (e) {
+      if (msg) msg.textContent = 'No se pudo registrar el pago: ' + e.message;
+      return;
+    }
+    cerrarPagoPersona();
+    toast('Pago de ' + fmtMoney(monto, acc.currency) + ' a ' + nombre + ' registrado.');
+    afterLedgerMutation();
+  }
+
+  function kvPersona(k, v, grande) {
+    return '<div class="kv"><span class="k">' + esc(k) + '</span><span class="v ' +
+      (grande ? 'big ' : '') + 'num">' + esc(v) + '</span></div>';
+  }
+
+  /* Informe de una persona: resumen (trades, plusvalía, 25 %, pagado, pendiente)
+   * y detalle de trades + pagos, todo de CTEngine.personReport. */
+  function abrirInformePersona(name) {
+    const dialog = el('dialog-informe-persona');
+    if (!dialog) return;
+    const eng = globalThis.CTEngine;
+    const rep = eng.personReport(S.ledger, name);
+    const nom = el('informe-persona-nombre');
+    if (nom) nom.textContent = rep.name;
+    const plusvalia = rep.trades.reduce(function (s, t) { return s + t.base; }, 0);
+
+    const resumen = el('informe-persona-resumen');
+    if (resumen) {
+      resumen.innerHTML = '<div class="grid2">' +
+        kvPersona('Trades', String(rep.trades.length)) +
+        kvPersona('Plusvalía', fmtUsd(plusvalia)) +
+        kvPersona('25 %', fmtUsd(rep.owed25)) +
+        kvPersona('Diezmo (iglesia)', fmtUsd(rep.owedDiezmo)) +
+        kvPersona('Pagado', fmtUsd(rep.paid)) +
+        kvPersona('Pendiente', fmtUsd(rep.balance), true) +
+        '</div>';
+    }
+
+    const detalle = el('informe-persona-detalle');
+    if (detalle) {
+      let html = '';
+      if (rep.trades.length) {
+        html += '<h2>Movimientos</h2><table class="mov-table"><thead><tr>' +
+          '<th>Fecha</th><th>Par</th><th>Base</th><th>25 %</th><th>Diezmo</th></tr></thead><tbody>' +
+          rep.trades.map(function (t) {
+            const par = Array.isArray(t.pair) ? t.pair.join('/') : (t.pair || '—');
+            return '<tr><td>' + esc(t.date || '—') + '</td><td>' + esc(par) + '</td>' +
+              '<td>' + esc(fmtUsd(t.base)) + '</td><td>' + esc(fmtUsd(t.tercero)) + '</td>' +
+              '<td>' + esc(fmtUsd(t.diezmo)) + '</td></tr>';
+          }).join('') + '</tbody></table>';
+      }
+      if (rep.payments.length) {
+        html += '<h2>Pagos</h2><table class="mov-table"><thead><tr>' +
+          '<th>Fecha</th><th>Cuenta</th><th>Monto</th></tr></thead><tbody>' +
+          rep.payments.map(function (p) {
+            const acc = p.account && eng.accountById(S.ledger, p.account);
+            return '<tr><td>' + esc(p.date || '—') + '</td><td>' + esc(acc ? acc.name : '—') + '</td>' +
+              '<td>' + esc(fmtUsd(p.amount)) + '</td></tr>';
+          }).join('') + '</tbody></table>';
+      }
+      detalle.innerHTML = html || '<p class="muted hint">Sin movimientos.</p>';
+    }
+
+    dialog.hidden = false;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.add('active');
+    document.body.classList.add('modal-open');
+  }
+
+  function cerrarInformePersona() {
+    const dialog = el('dialog-informe-persona');
+    if (dialog) dialog.hidden = true;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+    document.body.classList.remove('modal-open');
+  }
+
+  function bindPersonas() {
+    // Delegación: los botones de la lista se rehacen en cada repintado.
+    const lista = el('personas-lista');
+    if (lista && lista.addEventListener && !lista.dataset.bound) {
+      lista.dataset.bound = '1';
+      lista.addEventListener('click', function (ev) {
+        const t = ev && ev.target;
+        if (!t || !t.dataset) return;
+        if (t.dataset.pagoPersona) abrirPagoPersona(t.dataset.pagoPersona);
+        else if (t.dataset.informePersona) abrirInformePersona(t.dataset.informePersona);
+      });
+    }
+    const okPago = el('pago-ok');
+    if (okPago && !okPago.dataset.bound) {
+      okPago.dataset.bound = '1';
+      okPago.addEventListener('click', registrarPagoPersona);
+    }
+    const cuentaPago = el('pago-cuenta');
+    if (cuentaPago && !cuentaPago.dataset.bound) {
+      cuentaPago.dataset.bound = '1';
+      cuentaPago.addEventListener('change', prefillPagoPersona);
+    }
+    const cancelPago = el('pago-cancel');
+    if (cancelPago && !cancelPago.dataset.bound) {
+      cancelPago.dataset.bound = '1';
+      cancelPago.addEventListener('click', cerrarPagoPersona);
+    }
+    const cerrarInforme = el('informe-cerrar');
+    if (cerrarInforme && !cerrarInforme.dataset.bound) {
+      cerrarInforme.dataset.bound = '1';
+      cerrarInforme.addEventListener('click', cerrarInformePersona);
+    }
+  }
+  CT.bindPersonas = bindPersonas;
 
   // ==================== HISTÓRICO ====================
 
@@ -4147,6 +4360,7 @@
     bindCasos();
     bindCuentas();
     bindCapitalForms();
+    bindPersonas();
     bindHistorico();
     fillCurrencySelects();
 

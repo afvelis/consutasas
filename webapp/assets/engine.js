@@ -1324,7 +1324,10 @@
    * USD con unitsPerUsd actual, pasivos (diezmo/tercero acumulados de operaciones:
    * ya están expresados en USD, se suman crudos sin dividir por tasa), capital =
    * activos − pasivos y fxDiff = "revalorización FX" (valor actual menos el valor a
-   * la tasa de cada movimiento). Reglas: (1) una moneda con flujos SIN `rateAt`
+   * la tasa de cada movimiento). Los pagos registrados (`meta.person`) BAJAN el
+   * pasivo por su valor USD: a 'Iglesia' el diezmo, a cualquier otra persona el
+   * tercero; el resto negativo de redondeo (< 1 céntimo) se fija en 0. Reglas:
+   * (1) una moneda con flujos SIN `rateAt`
    * queda sin fxDiff (null + aviso): aportes/retiros sin valor histórico no se
    * presentan como revalorización; (2) `cuadre` compara la suma de saldos por cuenta
    * contra una agregación independiente en una pasada sobre los movimientos
@@ -1374,6 +1377,16 @@
         res.liabilities.diezmo += raw.diezmo || 0;
         res.liabilities.tercero += raw.tercero || 0;
       }
+      if (m.meta && m.meta.person && m.out) {
+        // Un pago ya hecho baja el pasivo: la deuda se acumula en USD, así que se
+        // descuenta el valor USD de la salida con el mismo criterio que una pata
+        // (USD = amount / rateAt). Sin `rateAt` se toma 1: se registró sin tasa.
+        var pUsd = num(m.out.amount) || 0;
+        var pRate = finitePositive(m.out.rateAt);
+        if (pRate != null) pUsd = pUsd / pRate;
+        if (m.meta.person === IGLESIA) res.liabilities.diezmo -= pUsd;
+        else res.liabilities.tercero -= pUsd;
+      }
     });
     Object.keys(byCurrency).forEach(function (code) {
       var rate = unitPerUsdOf(fx, code);
@@ -1394,11 +1407,136 @@
       if (slot.fxDiff != null) res.fxDiffUsd += slot.fxDiff;
       res.currencies[code] = slot;
     });
+    // Los pasivos quedan en USD; los pagos los descuentan y el ruido de coma flotante
+    // no debe dejar un pasivo en −0,00x: solo se fija en 0 si falta menos de un céntimo.
+    ['diezmo', 'tercero'].forEach(function (k) {
+      var v = res.liabilities[k];
+      if (v <= 0 && v > -0.01) res.liabilities[k] = 0;
+    });
     res.liabilities.total = res.liabilities.diezmo + res.liabilities.tercero; // USD crudos, sin conversión
     res.liabilities.byCurrency.USD = res.liabilities.byCurrency.USD || { diezmo: 0, tercero: 0, usd: 0 };
+    res.liabilities.byCurrency.USD.diezmo = res.liabilities.diezmo;
+    res.liabilities.byCurrency.USD.tercero = res.liabilities.tercero;
     res.liabilities.byCurrency.USD.usd = res.liabilities.total;
     res.equityUsd = res.assetsUsd - res.liabilities.total;
     return res;
+  }
+
+  // ==================== Personas (25 % por persona + diezmo) ====================
+
+  /* El diezmo es una sola deuda con la iglesia: no lleva nombre en el movimiento,
+   * así que se atribuye a esta persona fija. El tercero de un trade sin nombre no
+   * tiene a quién cobrarse: va a SIN_ASIGNAR para que el total nunca lo pierda. */
+  var IGLESIA = 'Iglesia';
+  var SIN_ASIGNAR = 'Sin asignar';
+
+  /* Movimientos 'operation' que le corresponden a una persona: los que llevan su
+   * `meta.case.terceroNombre`; para 'Iglesia', todos (el diezmo sale de cada base);
+   * para 'Sin asignar', los que tienen tercero > 0 y ningún nombre. */
+  function personTrades(state, name) {
+    var movs = (state && Array.isArray(state.movements)) ? state.movements : [];
+    return movs.filter(function (m) {
+      if (m.type !== 'operation') return false;
+      if (name === IGLESIA) return true;
+      var c = m.meta && m.meta.case;
+      if (!c) return false;
+      if (name === SIN_ASIGNAR) {
+        var raw = c.raw || { diezmo: c.diezmo, tercero: c.tercero };
+        return !c.terceroNombre && (num(raw.tercero) || 0) > 0;
+      }
+      return c.terceroNombre === name;
+    });
+  }
+
+  /* Saldo por persona DERIVADO del libro (no se guarda estado nuevo):
+   * owed25 = 25 % de los trades que manda esa persona; owedDiezmo = diezmo de todos
+   * los trades (deuda con 'Iglesia'); paid = pagos ya registrados a esa persona
+   * (`meta.person`) valorados en USD; balance > 0 = se le debe, < 0 = él debe.
+   * Se acumula el valor EXACTO (`meta.case.raw`, igual que `balance` y `manifest`) y
+   * se redondea solo al devolver: owed25/owedDiezmo/paid = round3, así la suma de
+   * personas cuadra con los pasivos del balance (el detalle del informe va en round2). */
+  function personLedger(state) {
+    var acc = {};
+    function slot(name) {
+      if (!acc[name]) acc[name] = { name: name, owed25: 0, owedDiezmo: 0, paid: 0 };
+      return acc[name];
+    }
+    var movs = (state && Array.isArray(state.movements)) ? state.movements : [];
+    movs.forEach(function (m) {
+      var c = m.meta && m.meta.case;
+      if (m.type === 'operation' && c) {
+        var raw = c.raw || { diezmo: c.diezmo, tercero: c.tercero };
+        var tercero = num(raw.tercero) || 0;
+        var diezmo = num(raw.diezmo) || 0;
+        if (c.terceroNombre) slot(c.terceroNombre).owed25 += tercero;
+        else if (tercero > 0) slot(SIN_ASIGNAR).owed25 += tercero; // deuda sin dueño: no desaparece
+        if (diezmo > 0) slot(IGLESIA).owedDiezmo += diezmo; // 'Iglesia' existe solo si hay diezmo
+      }
+      if (m.meta && m.meta.person && m.out) {
+        // La deuda está en USD y el pago sale en la moneda de la cuenta: mismo criterio
+        // que `balance` (USD = amount / rateAt, unitsPerUsd). Sin `rateAt` en una moneda
+        // que no es USD no hay tasa registrada: se asume 1 (queda a la vista en el saldo).
+        var amt = num(m.out.amount) || 0;
+        var rate = finitePositive(m.out.rateAt);
+        slot(m.meta.person).paid += (rate != null) ? amt / rate : amt;
+      }
+    });
+    var res = {};
+    Object.keys(acc).forEach(function (name) {
+      var s = acc[name];
+      var owed25 = round3(s.owed25);
+      var owedDiezmo = round3(s.owedDiezmo);
+      var paid = round3(s.paid);
+      res[name] = {
+        name: name,
+        owed25: owed25,
+        owedDiezmo: owedDiezmo,
+        paid: paid,
+        balance: round3(owed25 + owedDiezmo - paid),
+        trades: personTrades(state, name).length
+      };
+    });
+    return res;
+  }
+
+  /* Detalle para el informe de una persona: sus trades (fecha, par, base, 25 %,
+   * diezmo) y sus pagos, ambos ordenados por fecha y luego por seq. Los agregados
+   * salen de personLedger, así el informe y la lista nunca muestran cifras distintas;
+   * una persona inexistente devuelve ceros con los arrays vacíos. */
+  function personReport(state, name) {
+    var nombre = (name == null) ? '' : String(name);
+    var trades = personTrades(state, nombre).map(function (m) {
+      var c = (m.meta && m.meta.case) || {};
+      return {
+        seq: m.seq, date: m.date, pair: c.pair || null,
+        base: round2(num(c.base) || 0),
+        tercero: round2(num(c.tercero) || 0),
+        diezmo: round3(num(c.diezmo) || 0)
+      };
+    });
+    var payments = [];
+    var movs = (state && Array.isArray(state.movements)) ? state.movements : [];
+    movs.forEach(function (m) {
+      if (m.meta && m.meta.person === nombre && m.out) {
+        payments.push({ seq: m.seq, date: m.date, amount: round2(num(m.out.amount) || 0), account: m.out.account || null });
+      }
+    });
+    var byDateSeq = function (a, b) {
+      if ((a.date || '') !== (b.date || '')) return (a.date || '') < (b.date || '') ? -1 : 1;
+      return a.seq - b.seq;
+    };
+    trades.sort(byDateSeq);
+    payments.sort(byDateSeq);
+    var agg = personLedger(state)[nombre] || { owed25: 0, owedDiezmo: 0, paid: 0, balance: 0 };
+    return {
+      name: nombre,
+      trades: trades,
+      owed25: agg.owed25,
+      owedDiezmo: agg.owedDiezmo,
+      paid: agg.paid,
+      balance: agg.balance,
+      payments: payments
+    };
   }
 
   // ==================== Periodos mensuales (cierre / bloqueo) ====================
@@ -1547,6 +1685,8 @@
     accountBalance: accountBalance,
     unitPerUsdOf: unitPerUsdOf,
     balance: balance,
+    personLedger: personLedger,
+    personReport: personReport,
     closePeriod: closePeriod,
     isPeriodClosed: isPeriodClosed,
     manifest: manifest,

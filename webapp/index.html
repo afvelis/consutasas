@@ -188,6 +188,13 @@
     <!-- ============ 3) BALANCE ============ -->
     <section id="tab-balance" class="tab" aria-label="Balance" hidden>
       <div id="balance-out" aria-live="polite"></div>
+
+      <!-- Personas: el 25 % de cada trade y el diezmo, derivados del libro -->
+      <div class="card" id="card-personas">
+        <h2>Personas</h2>
+        <p class="muted hint">Lo que le debes a cada una, calculado sobre los trades registrados.</p>
+        <div id="personas-lista"></div>
+      </div>
     </section>
 
     <!-- ============ 4) HISTÓRICO ============ -->
@@ -506,6 +513,30 @@
     <button type="button" id="confirm-ok" class="btn btn-primary btn-big">Confirmar y registrar</button>
     <button type="button" id="confirm-cancel" class="btn btn-big">Cancelar</button>
     <p class="muted hint" id="confirm-msg"></p>
+  </div>
+
+  <!-- Dialog: Pagar a una persona — FUERA de <main>, mismo patrón que #dialog-confirm-op -->
+  <div class="card dialog-pago-persona" id="dialog-pago-persona" hidden>
+    <h2>Pagar a <span id="pago-persona-nombre"></span></h2>
+    <input id="pago-persona-id" type="hidden" value="">
+    <label for="pago-cuenta">Cuenta de la que sale</label>
+    <select id="pago-cuenta"></select>
+    <label for="pago-monto">Monto</label>
+    <input id="pago-monto" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00">
+    <label for="pago-fecha">Fecha</label>
+    <input id="pago-fecha" type="date" autocomplete="off">
+    <p class="muted hint">El pago sale de la cuenta y baja lo que le debes. No borra nada del histórico.</p>
+    <button type="button" id="pago-ok" class="btn btn-primary btn-big">Registrar pago</button>
+    <button type="button" id="pago-cancel" class="btn btn-big">Cancelar</button>
+    <p class="muted hint" id="pago-msg"></p>
+  </div>
+
+  <!-- Dialog: Informe de una persona — FUERA de <main>, mismo patrón que #dialog-confirm-op -->
+  <div class="card dialog-informe-persona" id="dialog-informe-persona" hidden>
+    <h2>Informe: <span id="informe-persona-nombre"></span></h2>
+    <div id="informe-persona-resumen"></div>
+    <div id="informe-persona-detalle"></div>
+    <button type="button" id="informe-cerrar" class="btn btn-big">Cerrar</button>
   </div>
 
 </body>
