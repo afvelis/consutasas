@@ -688,7 +688,11 @@ body.modal-open main #dialog-confirm-op * {
   pointer-events: auto;
 }
 /* Asegurar que el overlay y el modal estén por encima de cualquier cosa */
-body.modal-open #modal-overlay,
+/* El overlay mantiene position:fixed de su regla base; solo se le sube la capa */
+body.modal-open #modal-overlay {
+  z-index: 9998;
+}
+/* Los modales van por encima del overlay */
 body.modal-open #dialog-confirm-op {
   z-index: 9999;
   position: relative;
@@ -856,4 +860,13 @@ body.modal-open #dialog-confirm-op {
   display: flex;
   gap: 8px;
   margin: 0 0 8px;
+}
+
+/* Todos los modales fuera de <main> quedan por encima del overlay (#modal-overlay,
+ * z-index 9998) para que se vean y reciban los clics. */
+.capital-modal,
+.dialog-persona,
+.dialog-pago-persona,
+.dialog-informe-persona {
+  z-index: 10000;
 }

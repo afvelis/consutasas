@@ -73,6 +73,7 @@ cp "$RATES_SRC" dist/data/rates.json
 if [ -n "$RATES_TMP" ]; then rm -f "$RATES_TMP"; fi
 
 # CSS: quitar comentarios, espacios, saltos finales (gzip online no lo cambia)
+# y cache-busting análogo al del JS: styles.min.<md5>.css
 node -e "
 const fs = require('fs');
 let css = fs.readFileSync('assets/styles.css', 'utf8');
@@ -84,6 +85,9 @@ css = css.replace(/\/\*[\s\S]*?\*\//g, '')
          .trim() + '\n';
 fs.writeFileSync('dist/assets/styles.min.css', css);
 "
+CSS_HASH=$(md5sum dist/assets/styles.min.css | awk '{print $1}')
+cp dist/assets/styles.min.css "dist/assets/styles.min.${CSS_HASH}.css"
+rm -f dist/assets/styles.min.css
 
 # HTML: mismo markup, apuntando a los *.min.* (engine.js / tasas.js conservan su nombre)
-sed -e 's|assets/styles.css|assets/styles.min.css|' -e 's|assets/app.js|assets/app.min.'"${JS_HASH}"'.js|' index.html > dist/index.html
+sed -e 's|assets/styles.css|assets/styles.min.'"${CSS_HASH}"'.css|' -e 's|assets/app.js|assets/app.min.'"${JS_HASH}"'.js|' index.html > dist/index.html
