@@ -37,7 +37,7 @@
     ['PEN', 'COP'], ['PEN', 'CLP'], ['COP', 'CLP']
   ];
 
-  var MOVEMENT_TYPES = ['operation', 'transfer', 'withdrawal', 'contribution', 'exchange', 'legacy'];
+  var MOVEMENT_TYPES = ['operation', 'transfer', 'withdrawal', 'contribution', 'exchange', 'legacy', 'opening'];
 
   // 16 cuentas iniciales; exactamente una `primary` por moneda.
   var INITIAL_ACCOUNTS = [
@@ -1260,6 +1260,8 @@
     if (!entry && !exit) throw new Error('El movimiento no tiene ni entrada ni salida.');
     if (mv.type === 'withdrawal' && entry) throw new Error('Un retiro solo tiene salida.');
     if (mv.type === 'contribution' && exit) throw new Error('Un aporte solo tiene entrada.');
+    if (mv.type === 'opening' && exit) throw new Error('Un asiento de apertura solo tiene entrada.');
+    if (mv.type === 'opening' && !entry) throw new Error('Un asiento de apertura necesita una entrada (in).');
 
     var prev = state.movements[state.movements.length - 1];
     var seq = state.movements.length + 1;
@@ -1300,9 +1302,14 @@
   function accountBalance(state, accountId) {
     var acc = accountById(state, accountId);
     if (!acc) return null;
+    /* `acc.opening` es legado (datos antiguos/respaldos): la apertura vigente son
+     * los movimientos tipo 'opening', que sí van fechados y encadenados. */
     var opening = num(acc.opening) || 0, credits = 0, debits = 0;
     state.movements.forEach(function (m) {
-      if (m.in && m.in.account === accountId) credits += m.in.amount;
+      if (m.in && m.in.account === accountId) {
+        if (m.type === 'opening') opening += m.in.amount;
+        else credits += m.in.amount;
+      }
       if (m.out && m.out.account === accountId) debits += m.out.amount;
     });
     return { account: accountId, currency: acc.currency, opening: opening, credits: credits, debits: debits, native: opening + credits - debits };
@@ -1338,8 +1345,15 @@
         var leg = m[lado[0]];
         if (!leg) return;
         if (leg.account != null) {
-          var bucket = lado[0] === 'in' ? credits : debits;
-          bucket[leg.currency] = (bucket[leg.currency] || 0) + leg.amount;
+          if (m.type === 'opening' && lado[0] === 'in') {
+            // Simétrico con accountBalance: la apertura suma en `openings`, no en `credits`.
+            var accOpening = accountById(state, leg.account);
+            var codeOpening = accOpening ? accOpening.currency : leg.currency;
+            openings[codeOpening] = (openings[codeOpening] || 0) + leg.amount;
+          } else {
+            var bucket = lado[0] === 'in' ? credits : debits;
+            bucket[leg.currency] = (bucket[leg.currency] || 0) + leg.amount;
+          }
         }
         var rateAt = finitePositive(leg.rateAt);
         var slotA = atMovs[leg.currency] = atMovs[leg.currency] || { sum: 0 };

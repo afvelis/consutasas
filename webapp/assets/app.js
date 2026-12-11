@@ -2680,6 +2680,22 @@
     return { bank: 'banco', cash: 'efectivo', exchange: 'exchange', wallet: 'billetera' }[k] || (k || '—');
   }
 
+  // 'opening' no es legible para el usuario; los demás tipos se muestran tal cual.
+  function tipoLabel(t) {
+    return { opening: 'Apertura' }[t] || t;
+  }
+
+  // El input de «Fijar saldo» se precarga con el saldo ACTUAL (no `a.opening`, legado y
+  // casi siempre 0): el handler calcula delta contra accountBalance, así que un prefill en 0
+  // postearía una salida por todo el saldo de la cuenta.
+  function prefillSaldoActual(accountId) {
+    const inp = el('cuentas-edit-apertura');
+    if (!inp) return;
+    const eng = globalThis.CTEngine;
+    const b = accountId && eng ? eng.accountBalance(S.ledger, accountId) : null;
+    inp.value = b && Number.isFinite(b.native) ? String(b.native) : '';
+  }
+
   function renderEditSelect() {
     const sel = el('cuentas-edit-id');
     if (!sel) return;
@@ -2689,11 +2705,7 @@
       .map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.name) + ' (' + esc(a.currency) + ')</option>'; })
       .join('') || '<option value="">—</option>';
     if (prev && S.ledger.accounts.some(function (a) { return a.id === prev && !a.archived; })) sel.value = prev;
-    const inp = el('cuentas-edit-apertura');
-    if (inp && sel.value) {
-      const a = S.ledger.accounts.filter(function (x) { return x.id === sel.value; })[0];
-      inp.value = a && a.opening != null ? String(a.opening) : '';
-    }
+    prefillSaldoActual(sel.value);
   }
 
   // === Módulo de alertas de cuentas negativas y flujo interno ===
@@ -3065,6 +3077,11 @@
       var tmpIn = reversal.in;
       reversal.in = originalMv.out ? { account: originalMv.out.account, currency: originalMv.out.currency, amount: originalMv.out.amount, rateAt: originalMv.out.rateAt } : null;
       reversal.out = originalMv.in ? { account: originalMv.in.account, currency: originalMv.in.currency, amount: originalMv.in.amount, rateAt: originalMv.in.rateAt } : null;
+    } else if (originalMv.type === 'opening') {
+      // El asiento de apertura solo tiene entrada: su reversa es una salida (withdrawal, solo `out`).
+      reversal.type = 'withdrawal';
+      reversal.in = null;
+      reversal.out = { account: originalMv.in.account, currency: originalMv.in.currency, amount: originalMv.in.amount };
     }
 
     if (!reversal.in && !reversal.out) {
@@ -3443,22 +3460,39 @@
     if (editId && !editId.dataset.bound) {
       editId.dataset.bound = '1';
       editId.addEventListener('change', function () {
-        const a = S.ledger.accounts.filter(function (x) { return x.id === editId.value; })[0];
-        const inp = el('cuentas-edit-apertura');
-        if (inp) inp.value = a && a.opening != null ? String(a.opening) : '';
+        prefillSaldoActual(editId.value);
       });
     }
     const editOk = el('cuentas-edit-ok');
     if (editOk && !editOk.dataset.bound) {
       editOk.dataset.bound = '1';
       editOk.addEventListener('click', function () {
-        const v = parseFloat(el('cuentas-edit-apertura') && el('cuentas-edit-apertura').value);
-        if (!Number.isFinite(v)) { toast('Apertura inválida.'); return; }
+        const raw = el('cuentas-edit-apertura') && el('cuentas-edit-apertura').value;
+        const v = parseFloat(raw);
+        // Campo vacío o no numérico = sin cambios: no se postea ningún asiento.
+        if (raw == null || String(raw).trim() === '' || !Number.isFinite(v)) { toast('Sin cambios.'); return; }
         const acc = S.ledger.accounts.filter(function (x) { return x.id === (editId && editId.value); })[0];
         if (!acc) { toast('Elegí una cuenta.'); return; }
-        acc.opening = v;
-        globalThis.CTEngine.save(S.ledger);
-        toast('Apertura de ' + acc.name + ' actualizada.');
+        try {
+          const eng = globalThis.CTEngine;
+          const actual = eng.accountBalance(S.ledger, acc.id).native;
+          const delta = v - actual;
+          if (Math.abs(delta) < 1e-9) { toast('Sin cambios.'); return; }
+          const leg = { account: acc.id, currency: acc.currency, amount: Math.abs(delta) };
+          const rate = S.fx && S.fx.unitsPerUsd[acc.currency];
+          if (rate != null) leg.rateAt = rate;
+          const mv = delta > 0
+            ? { date: todayISO(), type: 'opening', in: leg, note: 'Saldo inicial / ajuste de apertura' }
+            // 'opening' solo representa entradas de apertura: una baja va como salida tipo withdrawal.
+            : { date: todayISO(), type: 'withdrawal', out: leg, note: 'Ajuste de apertura (baja)' };
+          eng.appendMovement(S.ledger, mv);
+          eng.save(S.ledger);
+          toast('Saldo de ' + acc.name + ' actualizado.');
+        } catch (e) {
+          toast('No se pudo registrar el saldo: ' + e.message);
+        }
+        // Recalcular el prefill: el campo muestra el saldo nuevo y un segundo clic no repite el ajuste.
+        prefillSaldoActual(acc.id);
         renderCuentas();
         renderBalance();
         renderResultadoSafe();
@@ -3490,7 +3524,7 @@
       id: 'acc-' + Date.now() + '-' + Math.floor(Math.random() * 1e4),
       name: name, currency: currency, kind: kind,
       country: countryVal || null,
-      opening: Number.isFinite(opening) ? opening : 0
+      opening: 0 // legado en solo lectura: el saldo inicial es un asiento 'opening'
     };
     if (primary) {
       S.ledger.accounts.forEach(function (a) { if (a.currency === currency) a.primary = false; });
@@ -3498,7 +3532,23 @@
     }
     S.ledger.accounts.push(acc);
     eng.save(S.ledger);
-    if (msg) msg.textContent = 'Cuenta ' + name + ' agregada.';
+    var openingError = '';
+    if (Number.isFinite(opening) && opening > 0) {
+      try {
+        var openingLeg = { account: acc.id, currency: acc.currency, amount: opening };
+        var openingRate = S.fx && S.fx.unitsPerUsd[acc.currency];
+        if (openingRate != null) openingLeg.rateAt = openingRate;
+        eng.appendMovement(S.ledger, {
+          date: todayISO(), type: 'opening',
+          in: openingLeg,
+          note: 'Saldo inicial de la cuenta'
+        });
+        eng.save(S.ledger);
+      } catch (e) {
+        openingError = 'Cuenta ' + name + ' creada, pero el saldo inicial no se pudo registrar: ' + e.message;
+      }
+    }
+    if (msg) msg.textContent = openingError || ('Cuenta ' + name + ' agregada.');
     const form = el('cuentas-form');
     if (form && form.reset) form.reset();
     renderCuentas();
@@ -3758,7 +3808,7 @@
               ' · plusvalía ' + fmt(m.meta.case.profitUsd, 2) + ' · neto ' + fmt(m.meta.case.neto, 2)) + '</span></div>'
           : '';
         return '<div class="opcard" data-mv-seq="' + esc(m.seq) + '"><div class="ophead">' +
-          '<span class="pair num">#' + esc(m.seq) + ' · ' + esc(m.date || 'sin fecha') + ' · ' + esc(m.type) + '</span>' +
+          '<span class="pair num">#' + esc(m.seq) + ' · ' + esc(m.date || 'sin fecha') + ' · ' + esc(tipoLabel(m.type)) + '</span>' +
           '<button type="button" class="btn btn-small btn-danger" data-correct-seq="' + esc(m.seq) + '">Corregir</button>' +
           '</div>' + leg('in', 'Entra') + leg('out', 'Sale') + caseInfo +
           (m.note ? '<p class="opobs">' + esc(m.note) + '</p>' : '') +

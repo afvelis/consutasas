@@ -251,18 +251,18 @@
       </div>
 
       <div class="card">
-        <h2>Editar apertura</h2>
+        <h2>Fijar saldo</h2>
         <div class="form2col">
           <div>
             <label for="cuentas-edit-id">Cuenta</label>
             <select id="cuentas-edit-id"></select>
           </div>
           <div>
-            <label for="cuentas-edit-apertura">Apertura (saldo inicial)</label>
+            <label for="cuentas-edit-apertura">Saldo actual</label>
             <input id="cuentas-edit-apertura" type="number" inputmode="decimal" step="any" autocomplete="off">
           </div>
         </div>
-        <button type="button" id="cuentas-edit-ok" class="btn btn-primary btn-big">Guardar apertura</button>
+        <button type="button" id="cuentas-edit-ok" class="btn btn-primary btn-big">Guardar saldo</button>
       </div>
 
       <div class="card">
@@ -336,6 +336,7 @@
             <select id="hist-tipo">
               <option value="all">Todos</option>
               <option value="operation">Operación</option>
+              <option value="opening">Apertura</option>
               <option value="transfer">Transferencia</option>
               <option value="exchange">Exchange</option>
               <option value="withdrawal">Retiro</option>
