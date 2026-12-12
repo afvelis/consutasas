@@ -123,8 +123,13 @@
       <div id="cuentas-avisos"></div>
       <div id="cuentas-lista" aria-label="Tarjetas de cuentas"></div>
 
-      <!-- Panel de alertas de cuentas negativas -->
-      <div id="alertas-panel" class="card alerts-panel"></div>
+      <!-- Alertas de cuentas negativas: barra colapsable. La card queda oculta mientras
+           no haya alertas, así no empuja «Editar apertura». El panel conserva su id
+           (#alertas-panel): los botones de aporte/flujo se bindean por delegación dentro. -->
+      <div class="card alertas-wrap" id="alertas-wrap" hidden>
+        <div class="alertas-barra"><button type="button" id="alertas-toggle" class="alertas-toggle"><span id="alertas-resumen"></span> <span id="alertas-flecha" class="alertas-flecha">▼</span></button></div>
+        <div id="alertas-panel"></div>
+      </div>
 
       <div class="card">
         <h2>Editar apertura</h2>
@@ -536,6 +541,7 @@
     <h2>Informe: <span id="informe-persona-nombre"></span></h2>
     <div id="informe-persona-resumen"></div>
     <div id="informe-persona-detalle"></div>
+    <button type="button" id="informe-pagar" class="btn btn-primary btn-big">Pagar</button>
     <button type="button" id="informe-cerrar" class="btn btn-big">Cerrar</button>
   </div>
 

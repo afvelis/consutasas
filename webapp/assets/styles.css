@@ -870,3 +870,35 @@ body.modal-open #dialog-confirm-op {
 .dialog-informe-persona {
   z-index: 10000;
 }
+
+/* ============ ALERTAS DE CUENTAS: barra colapsable ============ */
+
+/* La card de alertas no empuja el layout de Cuentas: oculta cuando no hay alertas
+ * (`hidden`) y, al expandir, el panel FLOTA sobre el contenido siguiente en vez de
+ * empujarlo (`position: absolute` + `top: 100%`), limitado en alto con scroll.
+ * `#alertas-wrap` es solo el ancla del panel: no lleva `overflow: hidden` porque
+ * recortaría el panel flotante. */
+#alertas-wrap { position: relative; padding: 0; }
+.alertas-barra { display: flex; }
+.alertas-toggle { width: 100%; text-align: left; background: transparent; border: 0; padding: 10px 16px; cursor: pointer; color: inherit; font: inherit; font-weight: 600; }
+.alertas-toggle:hover { background: rgba(255,255,255,0.04); }
+#alertas-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  z-index: 50;
+  background: var(--bg, #14181f);
+  border: 1px solid var(--line, #2a2f3a);
+  border-radius: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 8px 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+#alertas-panel[hidden] { display: none !important; }
+
+/* El pago puede abrirse desde el informe: esta regla va DESPUÉS del bloque
+ * `.capital-modal, .dialog-persona, .dialog-pago-persona, .dialog-informe-persona
+ * { z-index: 10000 }` para ganar por orden y que el pago quede por encima. */
+.dialog-pago-persona { z-index: 10050; }

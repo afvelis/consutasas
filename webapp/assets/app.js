@@ -2814,18 +2814,48 @@
     return alerts;
   }
 
+  // La barra de alertas arranca expandida; el usuario la colapsa y ese estado manda
+  // hasta el próximo repintado de la pestaña (no se persiste).
+  var alertasExpandido = true;
+
+  /** Aplica el estado expandido/colapsado: oculta el panel y cambia la flecha. */
+  function aplicarEstadoAlertas() {
+    var panel = el('alertas-panel');
+    var flecha = el('alertas-flecha');
+    if (panel) panel.hidden = !alertasExpandido;
+    if (flecha) flecha.textContent = alertasExpandido ? '▼' : '▶';
+  }
+
   /**
-   * Renderiza el panel de alertas de cuentas negativas.
+   * Renderiza la barra y el panel de alertas de cuentas negativas.
+   * Sin alertas la card entera queda oculta (no empuja el layout de la pestaña).
    */
   function renderAlertasCuentas() {
+    var wrap = el('alertas-wrap');
     var panel = el('alertas-panel');
     if (!panel) return;
+    var toggle = el('alertas-toggle');
+    if (toggle && !toggle.dataset.bound) {
+      toggle.dataset.bound = '1';
+      toggle.addEventListener('click', function () {
+        alertasExpandido = !alertasExpandido;
+        aplicarEstadoAlertas();
+      });
+    }
     var alerts = detectarAlertasCuentas();
     if (!alerts.length) {
-      panel.innerHTML = '<p class="muted hint">✅ No hay alertas de cuentas.</p>';
+      if (wrap) wrap.hidden = true;
+      panel.innerHTML = '';
       return;
     }
-    panel.innerHTML = '<h2>⚠️ Alertas de Cuenta</h2>' +
+    if (wrap) wrap.hidden = false;
+    var resumen = el('alertas-resumen');
+    if (resumen) {
+      resumen.textContent = '⚠ ' + alerts.length + ' ' +
+        (alerts.length === 1 ? 'alerta' : 'alertas') + ' de cuenta';
+    }
+    aplicarEstadoAlertas();
+    panel.innerHTML =
       alerts.map(function (a) {
         return '<div class="alert-card">' +
           '<strong>' + esc(a.accountName) + '</strong>: ' + esc(fmtMoney(a.balance, a.currency)) +
@@ -3872,8 +3902,41 @@
       (grande ? 'big ' : '') + 'num">' + esc(v) + '</span></div>';
   }
 
-  /* Informe de una persona: resumen (trades, plusvalía, 25 %, pagado, pendiente)
-   * y detalle de trades + pagos, todo de CTEngine.personReport. */
+  /* Mes en curso para el informe del diezmo: `id` = 'YYYY-MM' (como m.date.slice(0,7))
+   * y `label` = 'enero 2026'. */
+  function mesEnCurso() {
+    const iso = todayISO();
+    const partes = iso.split('-');
+    const m = Number(partes[1]);
+    return { id: iso.slice(0, 7), label: (MESES[m - 1] || partes[1]) + ' ' + partes[0] };
+  }
+
+  /* Tabla del informe: cabeceras escapadas aquí, celdas ya escapadas por quien arma
+   * las filas (todas pasan por esc/fmt). */
+  function tablaInforme(cabeceras, filas) {
+    return '<table class="mov-table"><thead><tr>' +
+      cabeceras.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') +
+      '</tr></thead><tbody>' + filas.join('') + '</tbody></table>';
+  }
+
+  /* «Pagos registrados» (Fecha | Monto | Cuenta): la sección que comparten los dos
+   * informes; sin pagos no emite nada. */
+  function pagosRegistradosHtml(eng, payments) {
+    if (!payments.length) return '';
+    return '<h2>Pagos registrados</h2>' + tablaInforme(['Fecha', 'Monto', 'Cuenta'],
+      payments.map(function (p) {
+        const acc = p.account && eng.accountById(S.ledger, p.account);
+        return '<tr><td>' + esc(p.date || '—') + '</td><td>' + esc(fmtUsd(p.amount)) + '</td>' +
+          '<td>' + esc(acc ? acc.name : '—') + '</td></tr>';
+      }));
+  }
+
+  /* Informe de una persona, en dos variantes según a quién se le debe:
+   *  - 'Iglesia' (diezmo): acumulado del mes en curso y total, con base y costos
+   *    (25 %) por trade.
+   *  - Cualquier otra (quien manda el trade): la comisión que le corresponde en cada
+   *    trade, con el monto nativo de ENTRADA y su moneda como referencia.
+   * Todas las cifras salen de CTEngine.personReport: aquí no se calcula nada. */
   function abrirInformePersona(name) {
     const dialog = el('dialog-informe-persona');
     if (!dialog) return;
@@ -3881,44 +3944,59 @@
     const rep = eng.personReport(S.ledger, name);
     const nom = el('informe-persona-nombre');
     if (nom) nom.textContent = rep.name;
-    const plusvalia = rep.trades.reduce(function (s, t) { return s + t.base; }, 0);
+
+    function par(t) {
+      return Array.isArray(t.pair) ? t.pair.join('/') : (t.pair || '—');
+    }
 
     const resumen = el('informe-persona-resumen');
-    if (resumen) {
-      resumen.innerHTML = '<div class="grid2">' +
-        kvPersona('Trades', String(rep.trades.length)) +
-        kvPersona('Plusvalía', fmtUsd(plusvalia)) +
-        kvPersona('25 %', fmtUsd(rep.owed25)) +
-        kvPersona('Diezmo (iglesia)', fmtUsd(rep.owedDiezmo)) +
-        kvPersona('Pagado', fmtUsd(rep.paid)) +
-        kvPersona('Pendiente', fmtUsd(rep.balance), true) +
-        '</div>';
-    }
-
-    const detalle = el('informe-persona-detalle');
-    if (detalle) {
-      let html = '';
+    let html = '';
+    if (rep.name === 'Iglesia') {
+      const mes = mesEnCurso();
+      const diezmoDelMes = rep.trades
+        .filter(function (t) { return String(t.date || '').slice(0, 7) === mes.id; })
+        .reduce(function (s, t) { return s + t.diezmo; }, 0);
+      if (resumen) {
+        resumen.innerHTML = '<div class="grid2">' +
+          kvPersona('Acumulado de ' + mes.label, fmtUsd(diezmoDelMes)) +
+          kvPersona('Total acumulado', fmtUsd(rep.owedDiezmo)) +
+          kvPersona('Pagado', fmtUsd(rep.paid)) +
+          kvPersona('Pendiente', fmtUsd(rep.balance), true) +
+          '</div>';
+      }
       if (rep.trades.length) {
-        html += '<h2>Movimientos</h2><table class="mov-table"><thead><tr>' +
-          '<th>Fecha</th><th>Par</th><th>Base</th><th>25 %</th><th>Diezmo</th></tr></thead><tbody>' +
+        html += tablaInforme(['Fecha', 'Par', 'Base', 'Costos (comisión 25 %)', 'Diezmo'],
           rep.trades.map(function (t) {
-            const par = Array.isArray(t.pair) ? t.pair.join('/') : (t.pair || '—');
-            return '<tr><td>' + esc(t.date || '—') + '</td><td>' + esc(par) + '</td>' +
+            return '<tr><td>' + esc(t.date || '—') + '</td><td>' + esc(par(t)) + '</td>' +
               '<td>' + esc(fmtUsd(t.base)) + '</td><td>' + esc(fmtUsd(t.tercero)) + '</td>' +
               '<td>' + esc(fmtUsd(t.diezmo)) + '</td></tr>';
-          }).join('') + '</tbody></table>';
+          }));
       }
-      if (rep.payments.length) {
-        html += '<h2>Pagos</h2><table class="mov-table"><thead><tr>' +
-          '<th>Fecha</th><th>Cuenta</th><th>Monto</th></tr></thead><tbody>' +
-          rep.payments.map(function (p) {
-            const acc = p.account && eng.accountById(S.ledger, p.account);
-            return '<tr><td>' + esc(p.date || '—') + '</td><td>' + esc(acc ? acc.name : '—') + '</td>' +
-              '<td>' + esc(fmtUsd(p.amount)) + '</td></tr>';
-          }).join('') + '</tbody></table>';
+    } else {
+      if (resumen) {
+        resumen.innerHTML = '<div class="grid2">' +
+          kvPersona('Comisión total', fmtUsd(rep.owed25)) +
+          kvPersona('Pagado', fmtUsd(rep.paid)) +
+          kvPersona('Pendiente', fmtUsd(rep.balance), true) +
+          '</div>';
       }
-      detalle.innerHTML = html || '<p class="muted hint">Sin movimientos.</p>';
+      if (rep.trades.length) {
+        html += tablaInforme(['Fecha', 'Par', 'Monto origen', 'Comisión generada'],
+          rep.trades.map(function (t) {
+            return '<tr><td>' + esc(t.date || '—') + '</td><td>' + esc(par(t)) + '</td>' +
+              '<td>' + esc(fmtMoney(t.amountIn, t.currencyIn)) + '</td>' +
+              '<td>' + esc(fmtUsd(t.tercero)) + '</td></tr>';
+          }));
+      }
     }
+    html += pagosRegistradosHtml(eng, rep.payments);
+
+    const detalle = el('informe-persona-detalle');
+    if (detalle) detalle.innerHTML = html || '<p class="muted hint">Sin movimientos.</p>';
+
+    // «Pagar» reutiliza el modal de pago: el nombre vigente va en el dataset del botón.
+    const pagar = el('informe-pagar');
+    if (pagar) pagar.dataset.persona = rep.name;
 
     dialog.hidden = false;
     const overlay = el('modal-overlay');
@@ -3965,6 +4043,18 @@
     if (cerrarInforme && !cerrarInforme.dataset.bound) {
       cerrarInforme.dataset.bound = '1';
       cerrarInforme.addEventListener('click', cerrarInformePersona);
+    }
+    const pagarInforme = el('informe-pagar');
+    if (pagarInforme && !pagarInforme.dataset.bound) {
+      pagarInforme.dataset.bound = '1';
+      pagarInforme.addEventListener('click', function () {
+        const persona = pagarInforme.dataset.persona;
+        if (!persona) return;
+        // Se pasa del informe al pago: se cierra el informe para que el modal de pago
+        // quede visible y reciba el clic (antes se abría detrás, mismo z-index).
+        cerrarInformePersona();
+        abrirPagoPersona(persona);
+      });
     }
   }
   CT.bindPersonas = bindPersonas;

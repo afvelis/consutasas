@@ -1500,18 +1500,25 @@
   }
 
   /* Detalle para el informe de una persona: sus trades (fecha, par, base, 25 %,
-   * diezmo) y sus pagos, ambos ordenados por fecha y luego por seq. Los agregados
-   * salen de personLedger, así el informe y la lista nunca muestran cifras distintas;
-   * una persona inexistente devuelve ceros con los arrays vacíos. */
+   * diezmo, más los dos lados del movimiento en su moneda nativa) y sus pagos,
+   * ambos ordenados por fecha y luego por seq. Los agregados salen de personLedger,
+   * así el informe y la lista nunca muestran cifras distintas; una persona
+   * inexistente devuelve ceros con los arrays vacíos. */
   function personReport(state, name) {
     var nombre = (name == null) ? '' : String(name);
     var trades = personTrades(state, nombre).map(function (m) {
       var c = (m.meta && m.meta.case) || {};
+      var ladoIn = m.in || {}, ladoOut = m.out || {};
       return {
         seq: m.seq, date: m.date, pair: c.pair || null,
         base: round2(num(c.base) || 0),
         tercero: round2(num(c.tercero) || 0),
-        diezmo: round3(num(c.diezmo) || 0)
+        diezmo: round3(num(c.diezmo) || 0),
+        // Lados del movimiento tal cual quedaron en el libro (importe nativo + moneda).
+        currencyIn: ladoIn.currency || null,
+        amountIn: num(ladoIn.amount),
+        currencyOut: ladoOut.currency || null,
+        amountOut: num(ladoOut.amount)
       };
     });
     var payments = [];
