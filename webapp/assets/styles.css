@@ -1058,3 +1058,23 @@ body.modal-open #dialog-confirm-op {
 }
 .estad-grafico svg { display: block; width: 100%; height: auto; }
 .estad-grafico .estad-etiqueta { fill: var(--muted, #93a1b4); }
+
+/* ============ TESORERÍA: tabla de 10 columnas dentro de su caja ============ */
+
+/* La tabla (Pais | Cuenta | Moneda | Unidades | Coste | Promedio | Hoy | Valor |
+ * No realizada | Realizada) no cabe en un teléfono: el scroll horizontal se resuelve
+ * DENTRO de `.tabla-scroll` (overflow-x auto), nunca en el body. Los colores de
+ * ganancia/pérdida reutilizan las clases `.pos`/`.neg` del tema (var(--pos)/var(--neg)),
+ * ya usadas por Casos y los informes: aquí no se duplican. */
+#card-tesoreria .tabla-scroll { overflow-x: auto; max-width: 100%; }
+#tesoreria-tabla table { min-width: 100%; }
+/* Cifras y encabezados en una sola línea: sin esto `.mov-table td` parte los importes
+ * («US$ 1.000,0 / 0») y «TOTAL» en «TOT / AL» en el teléfono. El ancho extra lo absorbe
+ * el scroll interno de `.tabla-scroll`, nunca el body. */
+#tesoreria-tabla table th,
+#tesoreria-tabla table td { white-space: nowrap; word-break: normal; }
+.tesoreria-total { font-weight: 700; border-top: 1px solid var(--line, #2a2f3a); }
+@media (max-width: 480px) {
+  #tesoreria-tabla table th,
+  #tesoreria-tabla table td { padding: 4px 6px; font-size: 0.72em; }
+}

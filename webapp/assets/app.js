@@ -3736,6 +3736,7 @@
     if (!S.fx) {
       holder.innerHTML = '<div class="card"><p class="muted hint">Cargando tasas para la valoración USD…</p></div>';
       renderPersonas();
+      renderTesoreria();
       return;
     }
     const eng = globalThis.CTEngine;
@@ -3798,6 +3799,7 @@
 
     holder.innerHTML = html;
     renderPersonas();
+    renderTesoreria();
   }
   CT.renderBalance = renderBalance;
   CT.parts.balance = renderBalance;
@@ -3849,6 +3851,94 @@
     holder.innerHTML = html;
   }
   CT.renderPersonas = renderPersonas;
+
+  // ==================== TESORERÍA (coste promedio ponderado) ====================
+
+  /* Card «Tesorería» del Balance: SOLO consume `CTEngine.treasury` (el cálculo vive en
+   * el motor) y pinta una fila por cuenta con capital o variación (`units` o `realized`
+   * distintos de 0). Las cuentas vacías no ensucian la tabla y una cuenta descubierta
+   * se marca: la deuda se ve, no se esconde. Los importes con signo llevan «+» en las
+   * ganancias para que una pérdida se lea a simple vista. Los `warnings` del motor van
+   * al pie, uno por línea: ninguna cifra ausente se rellena con 0. */
+  function sinDato(v) { return v == null || typeof v !== 'number' || !Number.isFinite(v); }
+
+  // USD con signo explícito: «+US$ 12,3400» en lo positivo, «—» si el dato no existe.
+  function fmtUsdFirmado(v) {
+    if (sinDato(v)) return '—';
+    return (v > 0 ? '+' : '') + fmtUsd(v);
+  }
+
+  // Clase de color por signo: 0 (ni ganancia ni pérdida) no se pinta.
+  function claseSigno(v) {
+    if (sinDato(v) || v === 0) return '';
+    return v > 0 ? 'pos' : 'neg';
+  }
+
+  const TESORERIA_COLUMNAS = ['Pais', 'Cuenta', 'Moneda', 'Unidades', 'Coste US$', 'Promedio', 'Hoy', 'Valor US$', 'No realizada', 'Realizada'];
+
+  function renderTesoreria() {
+    const holder = el('tesoreria-tabla');
+    if (!holder || !S.ledger) return;
+    const avisos = el('tesoreria-avisos');
+    const pintarAvisos = function (lista) {
+      if (avisos) avisos.innerHTML = (lista || []).map(function (w) { return '<p class="warnline">⚠ ' + esc(w) + '</p>'; }).join('');
+    };
+    if (!S.fx) {
+      holder.innerHTML = '<p class="muted hint">Cargando tasas…</p>';
+      pintarAvisos([]);
+      return;
+    }
+    const t = globalThis.CTEngine.treasury(S.ledger, S.fx);
+    pintarAvisos(t.warnings);
+
+    const ids = Object.keys(t.accounts).filter(function (id) {
+      const a = t.accounts[id];
+      return a.units !== 0 || a.realized !== 0;
+    });
+    if (!ids.length) {
+      holder.innerHTML = '<p class="muted hint">Sin capital registrado.</p>';
+      return;
+    }
+
+    // Tasa nativa por USD con 2-6 decimales (el coste promedio puede ser 3,7 o 1.100).
+    const NF26 = nf(2, 6);
+    const tasa = function (v) { return sinDato(v) ? '—' : NF26.format(v); };
+    const usd = function (v) { return sinDato(v) ? '—' : fmtUsd(v); };
+    const celdaSigno = function (v) {
+      const cls = claseSigno(v);
+      return '<td class="num' + (cls ? ' ' + cls : '') + '">' + esc(fmtUsdFirmado(v)) + '</td>';
+    };
+
+    let html = '<table class="mov-table tesoreria-tabla"><thead><tr>' +
+      TESORERIA_COLUMNAS.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') +
+      '</tr></thead><tbody>';
+    html += ids.map(function (id) {
+      const a = t.accounts[id];
+      const hoy = S.fx.unitsPerUsd ? S.fx.unitsPerUsd[a.currency] : null;
+      return '<tr>' +
+        '<td>' + esc(a.country || '—') + '</td>' +
+        '<td>' + esc(a.name) + (a.short ? ' <span class="muted">(descubierto)</span>' : '') + '</td>' +
+        '<td>' + esc(a.currency) + '</td>' +
+        '<td class="num">' + esc(fmtMoney(a.units, a.currency)) + '</td>' +
+        '<td class="num">' + esc(usd(a.costUsd)) + '</td>' +
+        '<td class="num">' + esc(a.avgRate == null ? '—' : tasa(a.avgRate) + ' ' + a.currency) + '</td>' +
+        '<td class="num">' + esc(tasa(hoy)) + '</td>' +
+        '<td class="num">' + esc(usd(a.marketUsd)) + '</td>' +
+        celdaSigno(a.unrealized) +
+        celdaSigno(a.realized) +
+        '</tr>';
+    }).join('');
+    html += '</tbody><tfoot><tr class="tesoreria-total">' +
+      '<td>TOTAL</td><td></td><td></td><td></td>' +
+      '<td class="num">' + esc(usd(t.totals.costUsd)) + '</td>' +
+      '<td></td><td></td>' +
+      '<td class="num">' + esc(usd(t.totals.marketUsd)) + '</td>' +
+      celdaSigno(t.totals.unrealized) +
+      celdaSigno(t.totals.realized) +
+      '</tr></tfoot></table>';
+    holder.innerHTML = html;
+  }
+  CT.renderTesoreria = renderTesoreria;
 
   /* La deuda de una persona está en USD y cada cuota sale en la moneda de SU cuenta
    * (`rateAt` = unitsPerUsd de esa moneda, como en `confirmarPagoPersona`): el monto
