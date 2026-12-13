@@ -267,6 +267,7 @@
              de arriba ni los filtros, abre su propio modal. -->
         <div class="ops-toolbar">
           <button type="button" id="btn-estadisticas" class="btn btn-small">Estadísticas</button>
+          <button type="button" id="btn-corte" class="btn btn-small">Corte mensual</button>
         </div>
       </div>
 
@@ -642,6 +643,17 @@
     <div class="tabla-scroll"><div id="estad-tabla"></div></div>
     <div id="estad-totales"></div>
     <button type="button" id="estad-cerrar" class="btn">Cerrar</button>
+  </div>
+
+  <!-- Dialog: Corte mensual (resultado del mes + tesorería por diferencia) — FUERA de
+       <main>, mismo patrón que #dialog-estadisticas. El mes se elige con un input
+       type="month"; el informe lo pinta app.js en #corte-contenido. -->
+  <div class="card dialog-corte" id="dialog-corte" hidden>
+    <div class="informe-cabecera"><h2>Corte mensual</h2></div>
+    <label for="corte-mes">Mes</label>
+    <input id="corte-mes" type="month">
+    <div id="corte-contenido"></div>
+    <button type="button" id="corte-cerrar" class="btn">Cerrar</button>
   </div>
 
   <!-- Dialog: Compensar descubierto — FUERA de <main>, mismo patrón que #dialog-alertas.

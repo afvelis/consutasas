@@ -5349,6 +5349,128 @@
   }
   CT.bindEstadisticas = bindEstadisticas;
 
+  // ==================== CORTE MENSUAL ====================
+
+  /* «Corte mensual»: SOLO consume `CTEngine.corteMensual` (el cálculo vive en el motor).
+   * Tres bloques con su <h3> — resultado del mes, tesorería por diferencia y pendiente al
+   * cierre — más la lista de personas con saldo. Los importes usan fmtUsd y las
+   * variaciones llevan el signo explícito (fmtUsdFirmado + claseSigno), igual que la
+   * card de Tesorería. Un mes sin movimientos lo dice en vez de pintar ceros. */
+  function movimientosDelMes(periodo) {
+    const movs = (S.ledger && Array.isArray(S.ledger.movements)) ? S.ledger.movements : [];
+    return movs.filter(function (m) {
+      return typeof m.date === 'string' && m.date.slice(0, 7) === periodo;
+    });
+  }
+
+  function pintarCorteMensual() {
+    const caja = el('corte-contenido');
+    if (!caja) return;
+    const eng = globalThis.CTEngine;
+    if (!eng || !S.ledger) {
+      caja.innerHTML = '<p class="muted hint">Libro no disponible.</p>';
+      return;
+    }
+    if (!S.fx) {
+      caja.innerHTML = '<p class="muted hint">Cargando tasas…</p>';
+      return;
+    }
+    const entrada = el('corte-mes');
+    const periodo = (entrada && entrada.value) || mesEnCurso().id;
+    if (!movimientosDelMes(periodo).length) {
+      caja.innerHTML = '<p class="muted hint">Sin movimientos en este mes.</p>';
+      return;
+    }
+    const corte = eng.corteMensual(S.ledger, S.fx, periodo);
+    const t = corte.tesoreria;
+
+    // Fila etiqueta/importe. Las variaciones van con fmtUsdFirmado (signo explícito) y el
+    // color de claseSigno; un saldo (inicio/cierre) se pinta sin signo para no leerlo
+    // como variación del mes.
+    const fila = function (etiqueta, texto, clase) {
+      return '<tr><td>' + esc(etiqueta) + '</td><td class="num' +
+        (clase ? ' ' + clase : '') + '">' + esc(texto) + '</td></tr>';
+    };
+    const filaSaldo = function (etiqueta, v) { return fila(etiqueta, fmtUsd(v), ''); };
+    const filaVariacion = function (etiqueta, v) { return fila(etiqueta, fmtUsdFirmado(v), claseSigno(v)); };
+
+    const resultado = tablaInforme(['Concepto', 'Importe'], [
+      fila('Trades', fmt(corte.trades, 0), ''),
+      filaSaldo('Volumen', corte.volumenUsd),
+      filaSaldo('Base', corte.baseUsd),
+      filaSaldo('Comisión 25 %', corte.terceroUsd),
+      filaSaldo('Diezmo', corte.diezmoUsd),
+      filaSaldo('Neto', corte.netoUsd)
+    ]);
+    const tesoreria = tablaInforme(['Concepto', 'Importe'], [
+      filaSaldo('Valor al inicio', t.inicio.marketUsd),
+      filaSaldo('Valor al cierre', t.cierre.marketUsd),
+      filaVariacion('Variación no realizada', t.variacionNoRealizada),
+      filaVariacion('Variación realizada', t.variacionRealizada),
+      filaVariacion('Variación total', t.variacionTotal)
+    ]);
+    const pendiente = tablaInforme(['Concepto', 'Importe'], [
+      filaSaldo('Tercero pendiente', corte.terceroPendiente),
+      filaSaldo('Diezmo pendiente', corte.diezmoPendiente)
+    ]);
+    const nombres = Object.keys(corte.personas).sort();
+    const personasHtml = nombres.length
+      ? tablaInforme(['Persona', 'Saldo'], nombres.map(function (nombre) {
+        return fila(nombre, fmtUsdFirmado(corte.personas[nombre].balance), claseSigno(corte.personas[nombre].balance));
+      }))
+      : '<p class="muted hint">Sin saldos pendientes al cierre.</p>';
+    const avisos = (corte.warnings || []).map(function (w) {
+      return '<p class="warnline">⚠ ' + esc(w) + '</p>';
+    }).join('');
+
+    caja.innerHTML =
+      '<h3>RESULTADO DEL MES</h3><div class="tabla-scroll">' + resultado + '</div>' +
+      '<h3>TESORERÍA DEL MES</h3><div class="tabla-scroll">' + tesoreria + '</div>' +
+      '<h3>PENDIENTE AL CIERRE</h3><div class="tabla-scroll">' + pendiente + '</div>' +
+      '<h4>Personas con saldo</h4><div class="tabla-scroll">' + personasHtml + '</div>' +
+      avisos;
+  }
+  CT.pintarCorteMensual = pintarCorteMensual;
+
+  function abrirCorteMensual() {
+    const dialog = el('dialog-corte');
+    if (!dialog) return;
+    const entrada = el('corte-mes');
+    if (entrada && !entrada.value) entrada.value = mesEnCurso().id; // por defecto, el mes en curso
+    pintarCorteMensual();
+    dialog.hidden = false;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.add('active');
+    document.body.classList.add('modal-open');
+  }
+
+  function cerrarCorteMensual() {
+    const dialog = el('dialog-corte');
+    if (dialog) dialog.hidden = true;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+    document.body.classList.remove('modal-open');
+  }
+
+  function bindCorteMensual() {
+    const btn = el('btn-corte');
+    if (btn && !btn.dataset.bound) {
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', abrirCorteMensual);
+    }
+    const mes = el('corte-mes');
+    if (mes && !mes.dataset.bound) {
+      mes.dataset.bound = '1';
+      mes.addEventListener('change', pintarCorteMensual);
+    }
+    const cerrar = el('corte-cerrar');
+    if (cerrar && !cerrar.dataset.bound) {
+      cerrar.dataset.bound = '1';
+      cerrar.addEventListener('click', cerrarCorteMensual);
+    }
+  }
+  CT.bindCorteMensual = bindCorteMensual;
+
   // ==================== INIT ====================
 
   const TABS = ['casos', 'cuentas', 'balance', 'historico', 'tasas'];
@@ -5381,6 +5503,7 @@
     bindTesoreria();
     bindHistorico();
     bindEstadisticas();
+    bindCorteMensual();
     fillCurrencySelects();
     // La barra de alertas es global y debe estar visible al abrir la app, sin
     // esperar a que el usuario entre a Cuentas ni a que refresquen las tasas.

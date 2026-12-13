@@ -1006,6 +1006,34 @@ body.modal-open #dialog-confirm-op {
 }
 .dialog-estadisticas[hidden] { display: none !important; }
 
+/* «Corte mensual»: mismo modal centrado con scroll que «Estadísticas». Las tablas del
+ * informe van dentro de `.tabla-scroll`, así el desborde en móvil queda dentro del modal
+ * y nunca abre scroll horizontal en el body. */
+.dialog-corte {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10050;
+  width: min(720px, 94vw);
+  max-width: 94vw;
+  max-height: 85vh;
+  overflow: auto;
+}
+.dialog-corte[hidden] { display: none !important; }
+.dialog-corte h3 {
+  margin: 14px 0 6px;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.dialog-corte h3:first-child { margin-top: 10px; }
+.dialog-corte h4 {
+  margin: 12px 0 6px;
+  font-size: 0.9rem;
+}
+.dialog-corte table { min-width: 100%; }
+
 /* La tabla de 7 columnas (Estadísticas) desborda en móvil: el scroll horizontal se
  * resuelve DENTRO de este contenedor, nunca en el body. */
 .tabla-scroll {

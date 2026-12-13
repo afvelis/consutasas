@@ -1792,6 +1792,161 @@
     return res;
   }
 
+  // ==================== Corte mensual (resultado + tesorería del mes) ====================
+
+  /* Último día REAL del mes de `periodoId` ('YYYY-MM'): '2026-02' → '2026-02-28'.
+   * `Date.UTC(año, mes, 0)` es el día 0 del mes siguiente, o sea el último del mes. */
+  function ultimoDiaDelMes(periodoId) {
+    var dia = new Date(Date.UTC(Number(periodoId.slice(0, 4)), Number(periodoId.slice(5, 7)), 0)).getUTCDate();
+    return periodoId + '-' + (dia < 10 ? '0' : '') + dia;
+  }
+
+  /* Corte de un mes (`periodo` = 'YYYY-MM'): el resultado de las operaciones del mes y la
+   * variación de tesorería del mes. No recalcula ninguna fórmula: la variación sale por
+   * DIFERENCIA entre dos valoraciones del libro, una al INICIO del mes y otra al CIERRE.
+   *
+   * Los dos estados se truncan a partir de `state` clonándolo SUPERFICIALMENTE y
+   * sustituyendo solo `movements` (`settings`, `accounts` y `periods` se comparten; el
+   * libro original no se muta):
+   *   alInicio = movimientos con m.date < 'YYYY-MM-01'
+   *   alCierre = movimientos con m.date <= último día del mes
+   * Un movimiento con fecha inválida (o `null`, como el legado v1) no pertenece a ningún
+   * mes: se ignora en los dos cortes en vez de romper la cifra.
+   *
+   * VARIACIÓN DEL MES: se resta la NO REALIZADA (`marketUsd − costUsd`), NUNCA el valor de
+   * mercado. Si se compra moneda con USD dentro del mes, el valor de mercado sube por el
+   * importe comprado, pero eso es CAPITAL APORTADO, no una ganancia del mes; contar esa
+   * subida como resultado es confundir aporte con rentabilidad. La no realizada solo se
+   * mueve con la tasa, así que su diferencia es la revalorización del mes:
+   *   variacionNoRealizada = (cierre.marketUsd − cierre.costUsd) − (inicio.marketUsd − inicio.costUsd)
+   *   variacionRealizada   = cierre.realized − inicio.realized
+   *   variacionTotal       = variacionNoRealizada + variacionRealizada
+   * (equivale a `cierre.total − inicio.total`, el resultado del mes según `treasury`).
+   *
+   * Los seis campos de operaciones recorren SOLO los movimientos del mes con
+   * `type === 'operation'` y `meta.case`: `grossUsd` es el volumen y `base`, `tercero`,
+   * `diezmo` y `neto` se toman tal cual del caso ya registrado (redondeo a 3 decimales).
+   *
+   * `personas` es `personLedger` valorado AL CIERRE, sin las personas de saldo 0.
+   * CONVENCIÓN del pendiente al cierre: el motor no guarda a qué concepto se imputó cada
+   * pago (`meta.person` no distingue 25 % de diezmo), así que el saldo positivo de
+   * 'Iglesia' —la persona fija que acumula el diezmo— cuenta como `diezmoPendiente` y el
+   * de cualquier otra persona como `terceroPendiente`. Solo suman los saldos POSITIVOS
+   * (lo que se les debe): un saldo negativo es deuda de la persona y no reduce el pendiente.
+   *
+   * `warnings` avisa de cada moneda del libro sin tasa en `fx`: no se valora como 0.
+   * Si falta la valoración de mercado, las variaciones de tesorería quedan `null`.
+   */
+  function corteMensual(state, fx, periodo) {
+    var periodoId = (periodo == null) ? '' : String(periodo);
+    var mes = Number(periodoId.slice(5, 7));
+    if (!/^\d{4}-\d{2}$/.test(periodoId) || !(mes >= 1 && mes <= 12)) {
+      throw new Error('Periodo inválido (YYYY-MM): ' + periodo);
+    }
+    var primero = periodoId + '-01';
+    var ultimo = ultimoDiaDelMes(periodoId);
+    var libro = state || {};
+    var movs = Array.isArray(libro.movements) ? libro.movements : [];
+    var fecha = function (m) { return (m && isValidDate(m.date)) ? m.date : null; };
+    var truncado = function (hasta, inclusive) {
+      return {
+        settings: libro.settings,
+        accounts: Array.isArray(libro.accounts) ? libro.accounts : [],
+        periods: libro.periods || {},
+        movements: movs.filter(function (m) {
+          var d = fecha(m);
+          if (d == null) return false;
+          return inclusive ? d <= hasta : d < hasta;
+        })
+      };
+    };
+    var alInicio = truncado(primero, false);
+    var alCierre = truncado(ultimo, true);
+
+    var tInicio = treasury(alInicio, fx).totals;
+    var tCierre = treasury(alCierre, fx).totals;
+    // Extremo del corte: el valor de mercado y el coste (para poder enseñar que la
+    // variación del mes es la de la NO REALIZADA, no la del valor de mercado).
+    var extremo = function (t) {
+      return {
+        marketUsd: t.marketUsd,
+        costUsd: t.costUsd,
+        unrealized: t.unrealized,
+        realized: t.realized,
+        total: t.total
+      };
+    };
+    // Sin valoración de mercado (falta la tasa de alguna moneda) la variación no se
+    // inventa: queda null y el aviso de la moneda explica por qué.
+    var sinMercado = (tInicio.unrealized == null || tCierre.unrealized == null);
+    var noRealizada = sinMercado ? null : round3(tCierre.unrealized - tInicio.unrealized);
+    var realizada = round3(tCierre.realized - tInicio.realized);
+    var total = sinMercado ? null : round3(noRealizada + realizada);
+
+    var ops = { trades: 0, volumenUsd: 0, base: 0, tercero: 0, diezmo: 0, neto: 0 };
+    var monedas = [];
+    var verMoneda = function (code) {
+      if (CURRENCIES.indexOf(code) < 0) return;
+      if (monedas.indexOf(code) < 0) monedas.push(code);
+    };
+    alCierre.accounts.forEach(function (acc) { verMoneda(acc.currency); });
+    movs.forEach(function (m) {
+      var d = fecha(m);
+      if (d == null || d > ultimo) return;
+      [m.in, m.out].forEach(function (leg) { if (leg) verMoneda(leg.currency); });
+      if (d < primero || m.type !== 'operation') return;
+      var c = m.meta && m.meta.case;
+      if (!c) return;
+      ops.trades += 1;
+      ops.volumenUsd += num(c.grossUsd) || 0;
+      ops.base += num(c.base) || 0;
+      ops.tercero += num(c.tercero) || 0;
+      ops.diezmo += num(c.diezmo) || 0;
+      ops.neto += num(c.neto) || 0;
+    });
+
+    var ledgerCierre = personLedger(alCierre);
+    var personas = {};
+    var diezmoPendiente = 0, terceroPendiente = 0;
+    Object.keys(ledgerCierre).forEach(function (name) {
+      var p = ledgerCierre[name];
+      if (p.balance === 0) return;
+      personas[name] = { owed25: p.owed25, owedDiezmo: p.owedDiezmo, paid: p.paid, balance: p.balance };
+      if (p.balance > 0) {
+        if (name === IGLESIA) diezmoPendiente += p.balance;
+        else terceroPendiente += p.balance;
+      }
+    });
+
+    var warnings = [];
+    monedas.forEach(function (code) {
+      if (unitPerUsdOf(fx, code) != null) return;
+      var aviso = 'sin tasa para ' + code + ': moneda no valorada';
+      if (warnings.indexOf(aviso) < 0) warnings.push(aviso);
+    });
+
+    return {
+      periodo: periodoId,
+      trades: ops.trades,
+      volumenUsd: round3(ops.volumenUsd),
+      baseUsd: round3(ops.base),
+      terceroUsd: round3(ops.tercero),
+      diezmoUsd: round3(ops.diezmo),
+      netoUsd: round3(ops.neto),
+      tesoreria: {
+        inicio: extremo(tInicio),
+        cierre: extremo(tCierre),
+        variacionNoRealizada: noRealizada,
+        variacionRealizada: realizada,
+        variacionTotal: total
+      },
+      personas: personas,
+      diezmoPendiente: round3(diezmoPendiente),
+      terceroPendiente: round3(terceroPendiente),
+      warnings: warnings
+    };
+  }
+
   // ==================== Periodos mensuales (cierre / bloqueo) ====================
 
   function closePeriod(state, periodId, fx) {
@@ -1942,6 +2097,7 @@
     personReport: personReport,
     treasury: treasury,
     ambitoPorCuenta: ambitoPorCuenta,
+    corteMensual: corteMensual,
     closePeriod: closePeriod,
     isPeriodClosed: isPeriodClosed,
     manifest: manifest,
