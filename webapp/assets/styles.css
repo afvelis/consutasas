@@ -929,3 +929,36 @@ body.modal-open #dialog-confirm-op {
  * `.capital-modal, .dialog-persona, .dialog-pago-persona, .dialog-informe-persona
  * { z-index: 10000 }` para ganar por orden y que el pago quede por encima. */
 .dialog-pago-persona { z-index: 10050; }
+
+/* ============ PAGO EN CUOTAS (lista de cuotas + restante) ============ */
+
+/* Cuotas de la sesión dentro de «Pagar a …»: una fila por cuota (cuenta a la
+ * izquierda, monto nativo + equivalente USD a la derecha). Con scroll propio para que
+ * el modal no crezca sin límite cuando el pago se reparte en muchas cuentas. */
+.pago-cuotas-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+  max-height: 160px;
+  overflow: auto;
+}
+.pago-cuota {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card2);
+  font-size: 0.9rem;
+}
+.pago-cuota-monto { white-space: nowrap; }
+
+/* «Restante: US$ …»: total a la derecha, destacado, justo debajo de la lista. */
+.pago-restante {
+  margin: 4px 0 10px;
+  text-align: right;
+  font-weight: 600;
+}

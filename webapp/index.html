@@ -537,14 +537,20 @@
   <div class="card dialog-pago-persona" id="dialog-pago-persona" hidden>
     <h2>Pagar a <span id="pago-persona-nombre"></span></h2>
     <input id="pago-persona-id" type="hidden" value="">
+    <label for="pago-objetivo">Monto a pagar</label>
+    <input id="pago-objetivo" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00">
     <label for="pago-cuenta">Cuenta de la que sale</label>
     <select id="pago-cuenta"></select>
     <label for="pago-monto">Monto</label>
     <input id="pago-monto" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00">
+    <button type="button" id="pago-anadir" class="btn btn-small">+ Añadir cuota</button>
+    <div id="pago-cuotas" class="pago-cuotas-lista" aria-label="Cuotas del pago"></div>
+    <p id="pago-restante" class="pago-restante"></p>
     <label for="pago-fecha">Fecha</label>
     <input id="pago-fecha" type="date" autocomplete="off">
     <p class="muted hint">El pago sale de la cuenta y baja lo que le debes. No borra nada del histórico.</p>
-    <button type="button" id="pago-ok" class="btn btn-primary btn-big">Registrar pago</button>
+    <button type="button" id="pago-recalcular" class="btn btn-big">Recalcular</button>
+    <button type="button" id="pago-ok" class="btn btn-primary btn-big">Confirmar pago</button>
     <button type="button" id="pago-cancel" class="btn btn-big">Cancelar</button>
     <p class="muted hint" id="pago-msg"></p>
   </div>
