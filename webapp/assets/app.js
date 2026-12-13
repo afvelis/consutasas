@@ -2723,6 +2723,12 @@
     const eng = globalThis.CTEngine;
     // Reparto negocio/personal de cada cuenta, derivado de `meta.ambito` de sus movimientos.
     const ambitos = eng.ambitoPorCuenta(S.ledger);
+    // Un ámbito negativo (p. ej. `Tuyo: US$ -110,00`) significa que el otro lo financió: el
+    // signo solo no se entiende, así que el importe va en .neg y una línea aparte lo explica.
+    const ambMoney = function (v, code) {
+      const txt = esc(fmtMoney(v, code));
+      return v < 0 ? '<span class="neg">' + txt + '</span>' : txt;
+    };
     cont.innerHTML = S.ledger.accounts.map(function (a) {
       const b = eng.accountBalance(S.ledger, a.id);
       const amb = ambitos[a.id] || { negocio: 0, personal: 0, sinMarca: 0 };
@@ -2735,7 +2741,15 @@
         '<div class="rowline"><span class="name">Apertura · créditos · débitos</span><span class="val num">' +
         esc(fmtMoney(b.opening, a.currency) + ' · +' + fmt(b.credits, 2) + ' · −' + fmt(b.debits, 2)) + '</span></div>' +
         '<div class="rowline"><span class="name">De eso, del negocio</span><span class="val num">' +
-        esc(fmtMoney(amb.negocio, a.currency) + ' · Tuyo: ' + fmtMoney(amb.personal, a.currency)) + '</span></div>' +
+        ambMoney(amb.negocio, a.currency) + ' · Tuyo: ' + ambMoney(amb.personal, a.currency) + '</span></div>' +
+        (amb.personal < 0
+          ? '<div class="rowline"><span class="name muted">Usaste del negocio</span><span class="val num neg">' +
+            esc(fmtMoney(Math.abs(amb.personal), a.currency)) + '</span></div>'
+          : '') +
+        (amb.negocio < 0
+          ? '<div class="rowline"><span class="name muted">El negocio usó de lo tuyo</span><span class="val num neg">' +
+            esc(fmtMoney(Math.abs(amb.negocio), a.currency)) + '</span></div>'
+          : '') +
         (amb.sinMarca > 0
           ? '<div class="rowline"><span class="name muted">Sin clasificar</span><span class="val num">' +
             esc(fmtMoney(amb.sinMarca, a.currency)) + '</span></div>'
