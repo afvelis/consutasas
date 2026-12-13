@@ -789,6 +789,15 @@ body.modal-open #dialog-confirm-op {
 .alert-card strong {
   color: var(--bad, #ef4444);
 }
+/* Aviso del mes anterior: informativo y sin acción, así que no lleva el rojo de cuenta
+ * en negativo (mismo sitio en el modal, otro tono). */
+.alert-card.alert-info {
+  background: rgba(147, 161, 180, 0.08);
+  border-color: rgba(147, 161, 180, 0.25);
+  border-left-color: var(--muted, #93a1b4);
+  color: var(--muted, #93a1b4);
+  font-size: 0.85rem;
+}
 .alert-actions {
   display: flex;
   gap: 8px;

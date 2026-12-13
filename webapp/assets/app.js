@@ -19,6 +19,10 @@
   const RATE_URL = 'https://raw.githubusercontent.com/afvelis/consutasas/data/rates.json';
   const LS_RATES = 'ct_rates';      // { data, fetchedAt }
   const LS_RATES_PREV = 'ct_rates_prev'; // { data, fetchedAt }
+  // Tasas de cierre por mes: { 'YYYY-MM': { asOf, unitsPerUsd, capturedAt } }. Es lo que
+  // permite que el corte de un mes pasado mida la variación real de la moneda.
+  const LS_FX_SNAP = 'ct_fx_snap';
+  const FX_SNAP_MAX_MESES = 24;
   const RATES_TTL_MS = 5 * 60 * 1000;
   // Cota intencional: aunque el caché local se acabe de escribir, un snapshot con
   // más de 15 min de antigüedad se vuelve a pedir. Sin ella, un `fetchedAt` reciente
@@ -676,9 +680,44 @@
     S.rawText = typeof rec.rawText === 'string' ? rec.rawText : null;
     S.updateSource = source || (S.fromCache ? 'cache' : null);
     S.fx = globalThis.CTEngine ? CTEngineBuild(rec.data) : null;
-    if (S.fx) applyEurManual();
+    if (S.fx) {
+      applyEurManual();
+      // Después de `S.fx` (y del EUR manual, que también se usa para valorar) queda
+      // sellada la tasa de cierre del mes en curso.
+      guardarSnapshotTasas();
+    }
     updateBadge();
   }
+
+  /* Tasas de cierre por mes: se guarda/actualiza SOLO la clave del mes en curso con el
+   * `unitsPerUsd` con el que la app valora (`asOf` = generatedAt del snapshot de tasas).
+   * Mientras el mes corre se reescribe en cada aplicación de tasas, así que al terminar
+   * queda la última tasa vigente: el corte de ese mes la usa como cierre y la del mes
+   * anterior como inicio. Se conservan los `FX_SNAP_MAX_MESES` meses más recientes. */
+  function guardarSnapshotTasas() {
+    if (!S.fx || !S.fx.unitsPerUsd) return;
+    const snaps = leerSnapshotsTasas();
+    snaps[todayISO().slice(0, 7)] = {
+      asOf: S.fx.asOf || (S.rates && S.rates.generatedAt) || null,
+      unitsPerUsd: Object.assign({}, S.fx.unitsPerUsd),
+      capturedAt: new Date().toISOString()
+    };
+    Object.keys(snaps).sort().slice(0, -FX_SNAP_MAX_MESES).forEach(function (mesViejo) {
+      delete snaps[mesViejo];
+    });
+    try { localStorage.setItem(LS_FX_SNAP, JSON.stringify(snaps)); } catch (e) { /* sin almacenamiento */ }
+  }
+
+  /* Snapshots de tasas por mes ya guardados (`{}` si no hay nada o el JSON está roto). */
+  function leerSnapshotsTasas() {
+    try {
+      const raw = localStorage.getItem(LS_FX_SNAP);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch (e) { return {}; }
+  }
+  CT.leerSnapshotsTasas = leerSnapshotsTasas;
 
   function CTEngineBuild(rates) {
     if (!globalThis.CTEngine) return null;
@@ -2837,6 +2876,34 @@
     return alerts;
   }
 
+  /* Avisos INFORMATIVOS del mes anterior (sin botón de acción), calculados desde
+   * `todayISO()`:
+   *   a) el mes anterior tiene movimientos pero no se guardó su tasa de cierre, así que
+   *      su corte usará la tasa de hoy;
+   *   b) el mes anterior tiene movimientos y no está cerrado (su `periods[mes]` no trae
+   *      `closedAt`): cerrarlo bloquea registrar movimientos con fecha de ese mes.
+   * Sin movimientos en el mes anterior no hay nada que avisar y la barra sigue igual. */
+  function avisosMesAnterior() {
+    var avisos = [];
+    if (!S.ledger || !Array.isArray(S.ledger.movements)) return avisos;
+    var mes = mesAnteriorId(todayISO().slice(0, 7));
+    var hayMovs = S.ledger.movements.some(function (m) {
+      return typeof m.date === 'string' && m.date.slice(0, 7) === mes;
+    });
+    if (!hayMovs) return avisos;
+    var snap = leerSnapshotsTasas()[mes];
+    if (!snap || !snap.unitsPerUsd) {
+      avisos.push('⚠ El mes ' + mes + ' no tiene tasa de cierre guardada. El corte de ese mes usará la tasa de hoy.');
+    }
+    var periodo = S.ledger.periods && S.ledger.periods[mes];
+    if (!periodo || !periodo.closedAt) {
+      var mesNum = Number(mes.slice(5, 7));
+      avisos.push('ⓘ ' + (MESES[mesNum - 1] || mes) + ' ' + mes.slice(0, 4) +
+        ' no está cerrado. Cerrarlo bloquea registrar movimientos con fecha de ese mes.');
+    }
+    return avisos;
+  }
+
   /** Abre el modal de alertas: mismo patrón de overlay que los demás modales. */
   function abrirAlertasModal() {
     var dialog = el('dialog-alertas');
@@ -2860,7 +2927,8 @@
 
   /**
    * Renderiza la fila de alertas y las tarjetas del modal.
-   * Sin alertas la fila entera queda oculta (no empuja el layout de la pestaña).
+   * La fila se oculta solo si no hay NADA que avisar: ni cuentas en negativo ni avisos
+   * del mes anterior.
    * Las tarjetas se pintan aunque el modal esté cerrado: el conteo y el contenido
    * quedan listos para el «Ver».
    */
@@ -2879,7 +2947,8 @@
       cerrar.addEventListener('click', cerrarAlertasModal);
     }
     var alerts = detectarAlertasCuentas();
-    if (!alerts.length) {
+    var avisosMes = avisosMesAnterior();
+    if (!alerts.length && !avisosMes.length) {
       if (wrap) wrap.hidden = true;
       panel.innerHTML = '';
       return;
@@ -2887,8 +2956,13 @@
     if (wrap) wrap.hidden = false;
     var resumen = el('alertas-resumen');
     if (resumen) {
-      resumen.textContent = '⚠ ' + alerts.length + ' ' +
-        (alerts.length === 1 ? 'alerta' : 'alertas') + ' de cuenta';
+      var cuenta = alerts.length
+        ? '⚠ ' + alerts.length + ' ' + (alerts.length === 1 ? 'alerta' : 'alertas') + ' de cuenta'
+        : '';
+      var mes = avisosMes.length
+        ? 'ⓘ ' + avisosMes.length + ' ' + (avisosMes.length === 1 ? 'aviso' : 'avisos') + ' del mes anterior'
+        : '';
+      resumen.textContent = [cuenta, mes].filter(Boolean).join(' · ');
     }
     panel.innerHTML =
       alerts.map(function (a) {
@@ -2899,6 +2973,10 @@
           '<button type="button" class="btn btn-small btn-add alert-action-aporte" data-aid="' + esc(a.accountId) + '" data-amt="' + a.deficit + '" data-cur="' + esc(a.currency) + '">Registrar aporte</button>' +
           '<button type="button" class="btn btn-small alert-action-flujo" data-aid="' + esc(a.accountId) + '" data-cur="' + esc(a.currency) + '">Flujo interno</button>' +
           '</div></div>';
+      }).join('') +
+      // Avisos del mes anterior: informativos, SIN botones (no hay acción que ofrecer).
+      avisosMes.map(function (texto) {
+        return '<div class="alert-card alert-info">' + esc(texto) + '</div>';
       }).join('');
     // Bind alert action buttons (CSP-safe: addEventListener, no inline onclick)
     if (!panel.dataset.listenersBound) {
@@ -4459,6 +4537,14 @@
     return { id: iso.slice(0, 7), label: (MESES[m - 1] || partes[1]) + ' ' + partes[0] };
   }
 
+  /* Mes anterior a un periodo 'YYYY-MM': '2026-01' → '2025-12'. */
+  function mesAnteriorId(periodoId) {
+    const anio = Number(periodoId.slice(0, 4));
+    const mes = Number(periodoId.slice(5, 7)) - 1;
+    const previo = mes < 1 ? { anio: anio - 1, mes: 12 } : { anio: anio, mes: mes };
+    return previo.anio + '-' + String(previo.mes).padStart(2, '0');
+  }
+
   /* Tabla del informe: cabeceras escapadas aquí, celdas ya escapadas por quien arma
    * las filas (todas pasan por esc/fmt). */
   function tablaInforme(cabeceras, filas) {
@@ -5381,7 +5467,7 @@
       caja.innerHTML = '<p class="muted hint">Sin movimientos en este mes.</p>';
       return;
     }
-    const corte = eng.corteMensual(S.ledger, S.fx, periodo);
+    const corte = eng.corteMensual(S.ledger, S.fx, periodo, leerSnapshotsTasas());
     const t = corte.tesoreria;
 
     // Fila etiqueta/importe. Las variaciones van con fmtUsdFirmado (signo explícito) y el
@@ -5409,6 +5495,21 @@
       filaVariacion('Variación realizada', t.variacionRealizada),
       filaVariacion('Variación total', t.variacionTotal)
     ]);
+    // Qué tasa se usó en cada extremo: sin snapshot del mes, las dos son la de hoy y la
+    // variación no realizada de un mes pasado no mide el movimiento de la moneda.
+    // La fecha se rotula en UTC, como el resto de la app para los snapshots de tasas
+    // («Generado (UTC)» en Tasas): en hora local un `asOf` a medianoche UTC cae en el día
+    // anterior y el corte diría que la tasa de cierre de diciembre es de noviembre.
+    const fechaTasa = function (asOf) {
+      if (!asOf) return 'tasa actual';
+      const d = new Date(asOf);
+      if (isNaN(d.getTime())) return 'tasa actual';
+      const p = function (n) { return String(n).padStart(2, '0'); };
+      return p(d.getUTCDate()) + '/' + p(d.getUTCMonth() + 1) + '/' + d.getUTCFullYear();
+    };
+    const tasasHint = '<p class="muted hint">Tasas: inicio ' +
+      esc(fechaTasa(corte.fx && corte.fx.inicioAsOf)) + ' · cierre ' +
+      esc(fechaTasa(corte.fx && corte.fx.cierreAsOf)) + '</p>';
     const pendiente = tablaInforme(['Concepto', 'Importe'], [
       filaSaldo('Tercero pendiente', corte.terceroPendiente),
       filaSaldo('Diezmo pendiente', corte.diezmoPendiente)
@@ -5425,7 +5526,7 @@
 
     caja.innerHTML =
       '<h3>RESULTADO DEL MES</h3><div class="tabla-scroll">' + resultado + '</div>' +
-      '<h3>TESORERÍA DEL MES</h3><div class="tabla-scroll">' + tesoreria + '</div>' +
+      '<h3>TESORERÍA DEL MES</h3>' + tasasHint + '<div class="tabla-scroll">' + tesoreria + '</div>' +
       '<h3>PENDIENTE AL CIERRE</h3><div class="tabla-scroll">' + pendiente + '</div>' +
       '<h4>Personas con saldo</h4><div class="tabla-scroll">' + personasHtml + '</div>' +
       avisos;

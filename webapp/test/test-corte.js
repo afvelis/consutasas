@@ -1,11 +1,13 @@
 /* Pruebas del CORTE MENSUAL — `node test/test-corte.js`.
  *
- * `corteMensual(state, fx, 'YYYY-MM')` responde «cómo fue el mes» reutilizando lo que ya
- * existe: el resultado sale de los `meta.case` de las operaciones del mes y la variación
- * de tesorería sale por DIFERENCIA entre `treasury` del libro truncado al INICIO del mes
- * y al CIERRE (`movements` filtrados por fecha; `settings`, `accounts` y `periods` se
+ * `corteMensual(state, fx, 'YYYY-MM', snapshots)` responde «cómo fue el mes» reutilizando lo
+ * que ya existe: el resultado sale de los `meta.case` de las operaciones del mes y la
+ * variación de tesorería sale por DIFERENCIA entre `treasury` del libro truncado al INICIO
+ * del mes y al CIERRE (`movements` filtrados por fecha; `settings`, `accounts` y `periods` se
  * comparten y el libro original no se muta). Ninguna fórmula se recalcula: `treasury` y
- * `personLedger` se usan tal cual.
+ * `personLedger` se usan tal cual. El cuarto parámetro (`snapshots`, como lo guarda la app en
+ * `ct_fx_snap`) valora cada extremo con la tasa de cierre de SU mes; sin él los dos extremos
+ * usan `fx` y la variación no realizada de un mes pasado no mide el movimiento de la moneda.
  *
  * Fixture FICTICIO (fixture:true, no es mercado): CLP 900/1.130, VES 1.000/1.100,
  * PEN 3,5/3,7, COP 4.000/4.200, MXN 19/20 y eurRef 0,9. Las cifras esperadas están
@@ -333,6 +335,103 @@ test('sin tasa para una moneda del libro → aviso «sin tasa para XXX: moneda n
   const corte = engine.corteMensual(state, fxSinClp, '2026-11');
   assert(corte.warnings.indexOf('sin tasa para CLP: moneda no valorada') >= 0,
     'falta el aviso de CLP en ' + JSON.stringify(corte.warnings));
+});
+
+// ==================== TASAS DE CIERRE POR MES (snapshots) ====================
+
+/* Snapshot de tasas por mes tal como lo guarda la app en `ct_fx_snap`: el mapa
+ * `unitsPerUsd` ya resuelto (misma dirección que `fx.unitsPerUsd`) y el `asOf` del
+ * snapshot de tasas del que salió. Las monedas que no se sobreescriben van con la
+ * tasa del fixture. */
+function snapshotsDe(meses) {
+  const base = Object.assign({}, FX.unitsPerUsd);
+  const res = {};
+  Object.keys(meses).forEach(function (mes) {
+    res[mes] = {
+      asOf: meses[mes].asOf,
+      unitsPerUsd: Object.assign({}, base, meses[mes].unitsPerUsd),
+      capturedAt: meses[mes].asOf
+    };
+  });
+  return res;
+}
+
+// [14] CON snapshots de los dos meses, cada extremo se valora con la tasa de CIERRE de
+//      su mes: la variación no realizada de diciembre mide el movimiento del CLP.
+test('con snapshots de nov (CLP 1.008) y dic (CLP 1.012,83) → variación no realizada de diciembre −4,66', function () {
+  const state = engine.createInitialState();
+  entrada(state, 'chile', 'CLP', 985000, 985, '2026-11-10');
+  const snaps = snapshotsDe({
+    '2026-11': { asOf: '2026-11-30T12:00:00Z', unitsPerUsd: { CLP: 1008 } },
+    '2026-12': { asOf: '2026-12-31T12:00:00Z', unitsPerUsd: { CLP: 1012.83 } }
+  });
+  // coste = 985.000 / 985 = 1.000 USD (no cambia dentro de diciembre)
+  // inicio de dic (tasa de nov) = 985.000 / 1.008     = 977,1825396… → no realizada −22,8174603…
+  // cierre de dic (tasa de dic) = 985.000 / 1.012,83  = 972,5225375… → no realizada −27,4774624…
+  // variación no realizada = −27,4774624 − (−22,8174603) = −4,660002… → −4,66
+  const dic = engine.corteMensual(state, FX, '2026-12', snaps);
+  assertNear(dic.tesoreria.variacionNoRealizada, -4.66, 0.02, 'variación no realizada de diciembre');
+  assertNear(dic.tesoreria.inicio.marketUsd, 977.183, 1e-3, 'valor al inicio de diciembre (tasa de noviembre)');
+  assertNear(dic.tesoreria.cierre.marketUsd, 972.523, 1e-3, 'valor al cierre de diciembre (tasa de diciembre)');
+  assertEq(dic.warnings.filter(function (w) { return w.indexOf('sin tasa de cierre') === 0; }).length, 0,
+    'con los dos snapshots no queda ningún aviso de tasa de cierre: ' + JSON.stringify(dic.warnings));
+});
+
+// [15] SIN snapshots el corte mantiene su comportamiento actual: los dos extremos con la
+//      tasa de hoy, variación 0 y los DOS avisos de «se usa la tasa actual».
+test('sin snapshots → variación no realizada 0 y los dos avisos «sin tasa de cierre»', function () {
+  const state = engine.createInitialState();
+  entrada(state, 'chile', 'CLP', 985000, 985, '2026-11-10');
+  const dic = engine.corteMensual(state, FX, '2026-12');
+  // Los dos extremos se valoran con el mismo `fx` (CLP 1.130): no realizada al inicio
+  // = al cierre = −128,319, así que la diferencia del mes es 0.
+  assertEq(dic.tesoreria.variacionNoRealizada, 0, 'variación no realizada de diciembre');
+  assert(dic.warnings.indexOf('sin tasa de cierre para 2026-11: se usa la tasa actual') >= 0,
+    'falta el aviso del mes anterior en ' + JSON.stringify(dic.warnings));
+  assert(dic.warnings.indexOf('sin tasa de cierre para 2026-12: se usa la tasa actual') >= 0,
+    'falta el aviso del mes del corte en ' + JSON.stringify(dic.warnings));
+});
+
+// [16] El resultado dice de qué fecha es la tasa de cada extremo: el `asOf` del snapshot
+//      cuando existe y `null` cuando se usó la tasa actual.
+test('fx.inicioAsOf / fx.cierreAsOf = asOf del snapshot, o null con la tasa actual', function () {
+  const state = engine.createInitialState();
+  entrada(state, 'chile', 'CLP', 985000, 985, '2026-11-10');
+  const snaps = snapshotsDe({
+    '2026-11': { asOf: '2026-11-30T12:00:00Z', unitsPerUsd: { CLP: 1008 } },
+    '2026-12': { asOf: '2026-12-31T12:00:00Z', unitsPerUsd: { CLP: 1012.83 } }
+  });
+  const con = engine.corteMensual(state, FX, '2026-12', snaps);
+  assertEq(con.fx.inicioAsOf, '2026-11-30T12:00:00Z', 'inicioAsOf con snapshot de noviembre');
+  assertEq(con.fx.cierreAsOf, '2026-12-31T12:00:00Z', 'cierreAsOf con snapshot de diciembre');
+  // Solo el mes anterior: el cierre cae en la tasa actual y lo dice.
+  const soloNov = engine.corteMensual(state, FX, '2026-12', snapshotsDe({
+    '2026-11': { asOf: '2026-11-30T12:00:00Z', unitsPerUsd: { CLP: 1008 } }
+  }));
+  assertEq(soloNov.fx.inicioAsOf, '2026-11-30T12:00:00Z', 'inicioAsOf con el snapshot de noviembre');
+  assertEq(soloNov.fx.cierreAsOf, null, 'cierreAsOf sin snapshot de diciembre');
+  const sin = engine.corteMensual(state, FX, '2026-12');
+  assertEq(sin.fx.inicioAsOf, null, 'inicioAsOf sin snapshots');
+  assertEq(sin.fx.cierreAsOf, null, 'cierreAsOf sin snapshots');
+});
+
+// [17] Con snapshots de los dos meses la variación total sigue siendo la suma de las dos
+//      variaciones (y no el cambio del valor de mercado).
+test('con snapshots de los dos meses, variacionTotal == variacionNoRealizada + variacionRealizada (1e-9)', function () {
+  const state = engine.createInitialState();
+  entrada(state, 'chile', 'CLP', 985000, 985, '2026-11-10');
+  salida(state, 'chile', 'CLP', 500000, 1130, '2026-12-05');
+  const snaps = snapshotsDe({
+    '2026-11': { asOf: '2026-11-30T12:00:00Z', unitsPerUsd: { CLP: 1008 } },
+    '2026-12': { asOf: '2026-12-31T12:00:00Z', unitsPerUsd: { CLP: 1012.83 } }
+  });
+  const dic = engine.corteMensual(state, FX, '2026-12', snaps);
+  // realizada = 500.000/1.130 − 500.000/985 = 442,4778761… − 507,6142131… = −65,1363370… → −65,136
+  assertNear(dic.tesoreria.variacionRealizada, -65.136, 1e-9, 'variación realizada de diciembre');
+  assertNear(dic.tesoreria.variacionTotal,
+    dic.tesoreria.variacionNoRealizada + dic.tesoreria.variacionRealizada, 1e-9, 'diciembre');
+  assertNear(dic.tesoreria.variacionTotal, dic.tesoreria.cierre.total - dic.tesoreria.inicio.total, 1e-3,
+    'la variación total sigue siendo el resultado del mes');
 });
 
 console.log('');

@@ -1801,6 +1801,32 @@
     return periodoId + '-' + (dia < 10 ? '0' : '') + dia;
   }
 
+  /* Mes anterior a un periodo 'YYYY-MM': '2026-01' → '2025-12'. */
+  function mesAnterior(periodoId) {
+    var anio = Number(periodoId.slice(0, 4));
+    var mes = Number(periodoId.slice(5, 7)) - 1;
+    if (mes < 1) { mes = 12; anio -= 1; }
+    return String(anio) + '-' + (mes < 10 ? '0' : '') + mes;
+  }
+
+  /* `fx` equivalente al de `buildFx` a partir de un mapa YA resuelto de unidades por
+   * USD (la forma que guarda el snapshot mensual de tasas de la app). No hay snapshot de
+   * anuncios detrás, así que compra y venta valen lo mismo: es una tasa de cierre, no un
+   * libro. `asOf` viaja tal cual para que el corte pueda decir de qué fecha es. */
+  function fxDesdeUnitsPerUsd(unitsPerUsd, asOf) {
+    var fx = {
+      unitsPerUsd: {}, unitsPerUsdCompra: {}, unitsPerUsdVenta: {}, best: {},
+      eurRef: null, asOf: asOf == null ? null : asOf, warnings: []
+    };
+    var mapa = (unitsPerUsd && typeof unitsPerUsd === 'object') ? unitsPerUsd : {};
+    Object.keys(mapa).forEach(function (code) {
+      var rate = finitePositive(mapa[code]);
+      fx.unitsPerUsd[code] = fx.unitsPerUsdCompra[code] = fx.unitsPerUsdVenta[code] = rate;
+    });
+    fx.unitsPerUsd.USD = fx.unitsPerUsdCompra.USD = fx.unitsPerUsdVenta.USD = 1;
+    return fx;
+  }
+
   /* Corte de un mes (`periodo` = 'YYYY-MM'): el resultado de las operaciones del mes y la
    * variación de tesorería del mes. No recalcula ninguna fórmula: la variación sale por
    * DIFERENCIA entre dos valoraciones del libro, una al INICIO del mes y otra al CIERRE.
@@ -1834,10 +1860,19 @@
    * de cualquier otra persona como `terceroPendiente`. Solo suman los saldos POSITIVOS
    * (lo que se les debe): un saldo negativo es deuda de la persona y no reduce el pendiente.
    *
+   * TASAS DE CIERRE: el cuarto parámetro `snapshots` ({ 'YYYY-MM': { asOf, unitsPerUsd } },
+   * lo que guarda la app en `ct_fx_snap`) permite valorar cada extremo con la tasa VIGENTE
+   * en ese mes en vez de con la de hoy: el inicio con la del mes ANTERIOR y el cierre con
+   * la del propio mes. Sin ellas los dos extremos usan `fx` y la variación no realizada de
+   * un mes pasado sale 0 aunque la moneda se haya movido, así que cada extremo sin
+   * snapshot deja su aviso `sin tasa de cierre para <YYYY-MM>: se usa la tasa actual`.
+   * El resultado dice qué tasa se usó en cada extremo en `fx.inicioAsOf` / `fx.cierreAsOf`
+   * (`null` = tasa actual).
+   *
    * `warnings` avisa de cada moneda del libro sin tasa en `fx`: no se valora como 0.
    * Si falta la valoración de mercado, las variaciones de tesorería quedan `null`.
    */
-  function corteMensual(state, fx, periodo) {
+  function corteMensual(state, fx, periodo, snapshots) {
     var periodoId = (periodo == null) ? '' : String(periodo);
     var mes = Number(periodoId.slice(5, 7));
     if (!/^\d{4}-\d{2}$/.test(periodoId) || !(mes >= 1 && mes <= 12)) {
@@ -1863,8 +1898,22 @@
     var alInicio = truncado(primero, false);
     var alCierre = truncado(ultimo, true);
 
-    var tInicio = treasury(alInicio, fx).totals;
-    var tCierre = treasury(alCierre, fx).totals;
+    // Tasa de cierre de cada extremo: el snapshot del mes si existe (con sus
+    // `unitsPerUsd`), si no la actual. `asOf` = generatedAt del snapshot de tasas.
+    var snaps = (snapshots && typeof snapshots === 'object') ? snapshots : null;
+    var fxDeMes = function (mesId) {
+      var snap = snaps ? snaps[mesId] : null;
+      if (!snap || !snap.unitsPerUsd || typeof snap.unitsPerUsd !== 'object') return null;
+      return fxDesdeUnitsPerUsd(snap.unitsPerUsd, snap.asOf != null ? snap.asOf : null);
+    };
+    var mesPrevio = mesAnterior(periodoId);
+    var fxInicioSnap = fxDeMes(mesPrevio);
+    var fxCierreSnap = fxDeMes(periodoId);
+    var fxInicio = fxInicioSnap || fx;
+    var fxCierre = fxCierreSnap || fx;
+
+    var tInicio = treasury(alInicio, fxInicio).totals;
+    var tCierre = treasury(alCierre, fxCierre).totals;
     // Extremo del corte: el valor de mercado y el coste (para poder enseñar que la
     // variación del mes es la de la NO REALIZADA, no la del valor de mercado).
     var extremo = function (t) {
@@ -1924,6 +1973,8 @@
       var aviso = 'sin tasa para ' + code + ': moneda no valorada';
       if (warnings.indexOf(aviso) < 0) warnings.push(aviso);
     });
+    if (!fxInicioSnap) warnings.push('sin tasa de cierre para ' + mesPrevio + ': se usa la tasa actual');
+    if (!fxCierreSnap) warnings.push('sin tasa de cierre para ' + periodoId + ': se usa la tasa actual');
 
     return {
       periodo: periodoId,
@@ -1943,6 +1994,11 @@
       personas: personas,
       diezmoPendiente: round3(diezmoPendiente),
       terceroPendiente: round3(terceroPendiente),
+      // `asOf` del snapshot usado en cada extremo; null = se usó la tasa actual.
+      fx: {
+        inicioAsOf: fxInicioSnap ? fxInicioSnap.asOf : null,
+        cierreAsOf: fxCierreSnap ? fxCierreSnap.asOf : null
+      },
       warnings: warnings
     };
   }
