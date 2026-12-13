@@ -2721,8 +2721,11 @@
     const cont = el('cuentas-lista');
     if (!cont) return;
     const eng = globalThis.CTEngine;
+    // Reparto negocio/personal de cada cuenta, derivado de `meta.ambito` de sus movimientos.
+    const ambitos = eng.ambitoPorCuenta(S.ledger);
     cont.innerHTML = S.ledger.accounts.map(function (a) {
       const b = eng.accountBalance(S.ledger, a.id);
+      const amb = ambitos[a.id] || { negocio: 0, personal: 0, sinMarca: 0 };
       const usd = S.fx && S.fx.unitsPerUsd[a.currency] != null ? b.native / S.fx.unitsPerUsd[a.currency] : null;
       return '<div class="card"><h2>' + esc(a.name) +
         (a.archived ? ' (archivada)' : '') + '</h2>' +
@@ -2731,6 +2734,12 @@
         '<div class="rowline"><span class="name">Valor USD</span><span class="val num">' + esc(usd != null ? fmtUsd(usd) : '—') + '</span></div>' +
         '<div class="rowline"><span class="name">Apertura · créditos · débitos</span><span class="val num">' +
         esc(fmtMoney(b.opening, a.currency) + ' · +' + fmt(b.credits, 2) + ' · −' + fmt(b.debits, 2)) + '</span></div>' +
+        '<div class="rowline"><span class="name">De eso, del negocio</span><span class="val num">' +
+        esc(fmtMoney(amb.negocio, a.currency) + ' · Tuyo: ' + fmtMoney(amb.personal, a.currency)) + '</span></div>' +
+        (amb.sinMarca > 0
+          ? '<div class="rowline"><span class="name muted">Sin clasificar</span><span class="val num">' +
+            esc(fmtMoney(amb.sinMarca, a.currency)) + '</span></div>'
+          : '') +
         (a.primary && !a.archived ? '<p class="muted hint">Primaria de ' + esc(a.currency) + '.</p>' : '') +
         (a.archived
           ? '<button type="button" class="btn btn-small" data-act="unarchive" data-id="' + esc(a.id) + '">Reactivar</button>'
@@ -3000,7 +3009,7 @@
         return;
       }
     }
-    if (createExchange(fromId, toId, amount, rate, date)) {
+    if (createExchange(fromId, toId, amount, rate, date, leerAmbito('flow-ambito'))) {
       hideAllDialogs();
     } else if (msgEl) {
       msgEl.textContent = 'Error al registrar. Revisá los datos (posible saldo insuficiente).';
@@ -3082,7 +3091,25 @@
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   }
 
-  function createContribution(accountId, amount, origin, rate, date) {
+  /* Marca de ÁMBITO del movimiento (`meta.ambito`): 'negocio' | 'personal'. El reparto
+   * de cada cuenta lo deriva CTEngine.ambitoPorCuenta; aquí solo se lee el selector.
+   * Sin selector o con un valor desconocido devuelve null: el movimiento queda SIN
+   * marca y el reparto lo cuenta como «sin clasificar» (no se inventa un dueño). */
+  function leerAmbito(selectId) {
+    var sel = el(selectId);
+    var valor = sel && sel.value;
+    return (valor === 'negocio' || valor === 'personal') ? valor : null;
+  }
+
+  /* Añade la marca al `meta` del movimiento sin borrar lo que ya traiga
+   * (`meta.person`, `meta.compensacion`…). Sin marca no se escribe `meta`. */
+  function aplicarAmbito(mv, ambito) {
+    if (!ambito) return mv;
+    mv.meta = Object.assign({}, mv.meta || {}, { ambito: ambito });
+    return mv;
+  }
+
+  function createContribution(accountId, amount, origin, rate, date, ambito) {
     var eng = globalThis.CTEngine;
     var acc = eng.accountById(S.ledger, accountId);
     if (!acc) { toast('Cuenta no encontrada.'); return false; }
@@ -3096,6 +3123,7 @@
     if (rate && Number.isFinite(rate) && rate > 0) {
       mv.in.rateAt = Number(rate);
     }
+    aplicarAmbito(mv, ambito);
     try {
       eng.appendMovement(S.ledger, mv);
       eng.save(S.ledger);
@@ -3108,7 +3136,7 @@
     }
   }
 
-  function createWithdrawal(accountId, amount, destination, rate, date) {
+  function createWithdrawal(accountId, amount, destination, rate, date, ambito) {
     var eng = globalThis.CTEngine;
     var acc = eng.accountById(S.ledger, accountId);
     if (!acc) { toast('Cuenta no encontrada.'); return false; }
@@ -3127,6 +3155,7 @@
     if (rate && Number.isFinite(rate) && rate > 0) {
       mv.out.rateAt = Number(rate);
     }
+    aplicarAmbito(mv, ambito);
     try {
       eng.appendMovement(S.ledger, mv);
       eng.save(S.ledger);
@@ -3139,7 +3168,7 @@
     }
   }
 
-  function createExchange(fromId, toId, fromAmount, rate, date) {
+  function createExchange(fromId, toId, fromAmount, rate, date, ambito) {
     var eng = globalThis.CTEngine;
     var fromAcc = eng.accountById(S.ledger, fromId);
     var toAcc = eng.accountById(S.ledger, toId);
@@ -3159,6 +3188,8 @@
       out: { account: fromId, currency: fromAcc.currency, amount: fromAmount, rateAt: rate },
       in: { account: toId, currency: toAcc.currency, amount: delivered, rateAt: rate }
     };
+    // Las DOS patas van en el MISMO movimiento: una sola marca para las dos.
+    aplicarAmbito(mv, ambito);
     try {
       eng.appendMovement(S.ledger, mv);
       eng.save(S.ledger);
@@ -3451,7 +3482,7 @@
         if (!Number.isFinite(amount) || amount <= 0) { msgEl.textContent = 'Monto debe ser un número > 0.'; return; }
         if (!date) { msgEl.textContent = 'Fecha inválida.'; return; }
         rate = Number.isFinite(rate) && rate > 0 ? rate : undefined;
-        if (createContribution(accountId, amount, origin, rate, date)) {
+        if (createContribution(accountId, amount, origin, rate, date, leerAmbito('contrib-ambito'))) {
           hideAllDialogs();
         } else {
           msgEl.textContent = 'Error al registrar. Revisá los datos.';
@@ -3475,7 +3506,7 @@
         if (!Number.isFinite(amount) || amount <= 0) { msgEl.textContent = 'Monto debe ser un número > 0.'; return; }
         if (!date) { msgEl.textContent = 'Fecha inválida.'; return; }
         rate = Number.isFinite(rate) && rate > 0 ? rate : undefined;
-        if (createWithdrawal(accountId, amount, destination, rate, date)) {
+        if (createWithdrawal(accountId, amount, destination, rate, date, leerAmbito('withdraw-ambito'))) {
           hideAllDialogs();
         } else {
           msgEl.textContent = 'Error al registrar. Revisá los datos (posible saldo insuficiente).';
@@ -3513,7 +3544,7 @@
         if (!Number.isFinite(fromAmount) || fromAmount <= 0) { msgEl.textContent = 'Monto origen debe ser > 0.'; return; }
         if (!Number.isFinite(rate) || rate <= 0) { msgEl.textContent = 'Tasa debe ser un número > 0.'; return; }
         if (!date) { msgEl.textContent = 'Fecha inválida.'; return; }
-        if (createExchange(fromId, toId, fromAmount, rate, date)) {
+        if (createExchange(fromId, toId, fromAmount, rate, date, leerAmbito('conv-ambito'))) {
           hideAllDialogs();
         } else {
           msgEl.textContent = 'Error al registrar. Revisá los datos.';
@@ -3634,6 +3665,7 @@
         if (raw == null || String(raw).trim() === '' || !Number.isFinite(v)) { toast('Sin cambios.'); return; }
         const acc = S.ledger.accounts.filter(function (x) { return x.id === (editId && editId.value); })[0];
         if (!acc) { toast('Elegí una cuenta.'); return; }
+        const ambitoApertura = leerAmbito('cuentas-edit-ambito');
         try {
           const eng = globalThis.CTEngine;
           const actual = eng.accountBalance(S.ledger, acc.id).native;
@@ -3646,7 +3678,7 @@
             ? { date: todayISO(), type: 'opening', in: leg, note: 'Saldo inicial / ajuste de apertura' }
             // 'opening' solo representa entradas de apertura: una baja va como salida tipo withdrawal.
             : { date: todayISO(), type: 'withdrawal', out: leg, note: 'Ajuste de apertura (baja)' };
-          eng.appendMovement(S.ledger, mv);
+          eng.appendMovement(S.ledger, aplicarAmbito(mv, ambitoApertura));
           eng.save(S.ledger);
           toast('Saldo de ' + acc.name + ' actualizado.');
         } catch (e) {
@@ -3699,11 +3731,11 @@
         var openingLeg = { account: acc.id, currency: acc.currency, amount: opening };
         var openingRate = S.fx && S.fx.unitsPerUsd[acc.currency];
         if (openingRate != null) openingLeg.rateAt = openingRate;
-        eng.appendMovement(S.ledger, {
+        eng.appendMovement(S.ledger, aplicarAmbito({
           date: todayISO(), type: 'opening',
           in: openingLeg,
           note: 'Saldo inicial de la cuenta'
-        });
+        }, leerAmbito('cu-ambito')));
         eng.save(S.ledger);
       } catch (e) {
         openingError = 'Cuenta ' + name + ' creada, pero el saldo inicial no se pudo registrar: ' + e.message;

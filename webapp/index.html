@@ -147,6 +147,11 @@
             <input id="cuentas-edit-apertura" type="number" inputmode="decimal" step="any" autocomplete="off">
           </div>
         </div>
+        <label for="cuentas-edit-ambito">Ambito</label>
+        <select id="cuentas-edit-ambito">
+          <option value="negocio" selected>Del negocio</option>
+          <option value="personal">Mio personal</option>
+        </select>
         <button type="button" id="cuentas-edit-ok" class="btn btn-primary btn-big">Guardar apertura</button>
       </div>
 
@@ -182,6 +187,12 @@
               <input id="cu-apertura" type="number" inputmode="decimal" step="any" autocomplete="off">
             </div>
           </div>
+
+          <label for="cu-ambito">Ambito</label>
+          <select id="cu-ambito">
+            <option value="negocio" selected>Del negocio</option>
+            <option value="personal">Mio personal</option>
+          </select>
 
           <label class="checkline">
             <input id="cu-primaria" type="checkbox">
@@ -417,6 +428,11 @@
       <form id="form-contrib" novalidate>
         <label for="contrib-cuenta">Cuenta destino</label>
         <select id="contrib-cuenta" disabled></select>
+        <label for="contrib-ambito">Ambito</label>
+        <select id="contrib-ambito">
+          <option value="negocio" selected>Del negocio</option>
+          <option value="personal">Mio personal</option>
+        </select>
         <label for="contrib-monto">Monto</label>
         <input id="contrib-monto" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00" required>
         <label for="contrib-origen">Origen / fuente (justificación)</label>
@@ -437,6 +453,11 @@
       <form id="form-withdraw" novalidate>
         <label for="withdraw-cuenta">Cuenta origen</label>
         <select id="withdraw-cuenta" disabled></select>
+        <label for="withdraw-ambito">Ambito</label>
+        <select id="withdraw-ambito">
+          <option value="negocio" selected>Del negocio</option>
+          <option value="personal">Mio personal</option>
+        </select>
         <label for="withdraw-monto">Monto</label>
         <input id="withdraw-monto" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00" required>
         <div id="withdraw-saldo-info" class="muted hint"></div>
@@ -467,6 +488,11 @@
           </div>
         </div>
         <div id="convert-currency-info" class="muted hint"></div>
+        <label for="conv-ambito">Ambito</label>
+        <select id="conv-ambito">
+          <option value="negocio" selected>Del negocio</option>
+          <option value="personal">Mio personal</option>
+        </select>
         <label for="convert-monto-from">Monto origen</label>
         <input id="convert-monto-from" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00" required>
         <label for="convert-tasa">Tasa (monto entregado por monto origen, ej: 38,50 VES por 1 USDT)</label>
@@ -498,6 +524,11 @@
           </div>
         </div>
         <div id="flujo-currency-info" class="muted hint"></div>
+        <label for="flow-ambito">Ambito</label>
+        <select id="flow-ambito">
+          <option value="negocio" selected>Del negocio</option>
+          <option value="personal">Mio personal</option>
+        </select>
         <label for="flujo-monto">Monto a transferir</label>
         <input id="flujo-monto" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00" required>
         <label for="flujo-tasa">Tasa de cambio (solo si monedas diferentes)</label>

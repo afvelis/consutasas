@@ -1208,7 +1208,9 @@
       in: { account: req.depositAccount || null, currency: q.currencyIn, amount: q.deposit, rateAt: rateIn },
       out: { account: req.deliverAccount === undefined ? req.depositAccount : req.deliverAccount, currency: q.currencyOut, amount: q.delivered, rateAt: rateOut },
       note: req.note || ('Caso ' + q.currencyIn + '→' + q.currencyOut + (q.referencial ? ' (referencial)' : '')),
-      meta: { case: caseMeta }
+      // Los trades son SIEMPRE del negocio: la marca va en el movimiento (al mismo
+      // nivel que `case`), que es lo que lee `ambitoPorCuenta`.
+      meta: { case: caseMeta, ambito: 'negocio' }
     };
     var saved = appendMovement(state, mv);
     return { ok: true, quote: q, movement: saved };
@@ -1723,6 +1725,73 @@
     return res;
   }
 
+  // ==================== Ámbito: negocio vs personal, por cuenta ====================
+
+  /* Reparto DERIVADO de cada cuenta entre lo del NEGOCIO y lo PERSONAL. La marca vive
+   * en CADA MOVIMIENTO (`meta.ambito` = 'negocio' | 'personal') y aquí solo se suma:
+   * no se guarda nada en la cuenta ni se toca ninguna fórmula del libro.
+   * Recorriendo los movimientos en orden de `seq` (mismo criterio que `treasury`), por
+   * cada pata de la cuenta:
+   *   entrada: units += amount y amount al cubo de su marca;
+   *   salida:  units −= amount y amount al cubo de su marca (resta).
+   * Una pata SIN marca (o con una marca desconocida) va a `sinMarca`: no se reparte por
+   * defecto, así lo no clasificado queda a la vista en vez de inventar un dueño.
+   * `totals` solo existe si se pasa `fx` y valora cada cubo a USD con `fx.unitsPerUsd`
+   * (misma dirección que `balance`: unidades / unidades-por-USD); una moneda sin tasa
+   * queda fuera de la valoración. Los agregados suman las cifras YA redondeadas de
+   * cada cuenta, como en `treasury`. Redondeo: campos nativos round6, USD round3. */
+  function ambitoPorCuenta(state, fx) {
+    var res = {};
+    var accounts = (state && Array.isArray(state.accounts)) ? state.accounts : [];
+    var movements = (state && Array.isArray(state.movements)) ? state.movements : [];
+    // Un array desordenado (estado a mano, localStorage tocado) da otra cifra: se ordena por `seq`.
+    var movs = movements.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
+    var bucketOf = function (m) {
+      var marca = (m && m.meta) ? m.meta.ambito : null;
+      if (marca === 'negocio') return 'negocio';
+      if (marca === 'personal') return 'personal';
+      return 'sinMarca';
+    };
+    var all = { negocio: 0, personal: 0, sinMarca: 0 };
+
+    accounts.forEach(function (acc) {
+      var slot = { units: 0, negocio: 0, personal: 0, sinMarca: 0 };
+      movs.forEach(function (m) {
+        var cubo = bucketOf(m);
+        if (m.in && m.in.account === acc.id) {
+          var entra = num(m.in.amount) || 0;
+          slot.units += entra;
+          slot[cubo] += entra;
+        }
+        if (m.out && m.out.account === acc.id) {
+          var sale = num(m.out.amount) || 0;
+          slot.units -= sale;
+          slot[cubo] -= sale;
+        }
+      });
+      var row = {
+        currency: acc.currency,
+        units: round6(slot.units),
+        negocio: round6(slot.negocio),
+        personal: round6(slot.personal),
+        sinMarca: round6(slot.sinMarca)
+      };
+      res[acc.id] = row;
+      if (fx) {
+        var rate = unitPerUsdOf(fx, acc.currency);
+        // Una moneda sin tasa queda fuera de la valoración (no se cuenta como 0 por la cara).
+        if (rate != null) {
+          all.negocio += row.negocio / rate;
+          all.personal += row.personal / rate;
+          all.sinMarca += row.sinMarca / rate;
+        }
+      }
+    });
+
+    res.totals = fx ? { negocio: round3(all.negocio), personal: round3(all.personal), sinMarca: round3(all.sinMarca) } : null;
+    return res;
+  }
+
   // ==================== Periodos mensuales (cierre / bloqueo) ====================
 
   function closePeriod(state, periodId, fx) {
@@ -1872,6 +1941,7 @@
     personLedger: personLedger,
     personReport: personReport,
     treasury: treasury,
+    ambitoPorCuenta: ambitoPorCuenta,
     closePeriod: closePeriod,
     isPeriodClosed: isPeriodClosed,
     manifest: manifest,
