@@ -216,7 +216,98 @@
     if (Array.isArray(accounts)) state.accounts = accounts;
     if (Array.isArray(movements)) state.movements = movements;
     if (periods && typeof periods === 'object') state.periods = periods;
+    /* Un libro guardado con una definición anterior de cuentas (producción real:
+     * las 10 viejas) se migra aquí y se persiste una sola vez: sin esto, el libro
+     * del usuario nunca ve zinli/provincial/mercantil/banesco/activo/venezuela. */
+    var migracion = migrarCuentas(state);
+    if (migracion.cambios.length) save(state, storage);
     return state;
+  }
+
+  /* Migración de `accounts` de libros guardados con una definición anterior.
+   * Muta `state.accounts` y devuelve `{ cambios, avisos }`; NO toca `movements`,
+   * `periods`, `settings` ni `acc.opening` (la apertura heredada sigue valiendo).
+   * Idempotente: una segunda pasada devuelve `cambios: []`.
+   *
+   * Reglas, en este orden:
+   *  1. añade una COPIA de cada definición de `INITIAL_ACCOUNTS` cuyo id falte;
+   *  2. nunca quita cuentas: una cuenta propia (id ajeno a las definiciones) se
+   *     conserva intacta;
+   *  3. `efectivo-ves` con saldo nativo 0 (±0.01) queda `archived: true`; si tiene
+   *     saldo NO se archiva (sería dinero invisible): solo pierde `primary` y avisa,
+   *     porque ese saldo tiene que estar en otra cuenta;
+   *  4. deja EXACTAMENTE una `primary` por moneda y no archivada: conserva la única
+   *     que ya lo sea; si hay varias o ninguna, prefiere la primaria declarada en
+   *     `INITIAL_ACCOUNTS` para esa moneda (p.ej. `provincial` en VES) y, si no hay
+   *     declarada, la primera no archivada. Solo escribe el flag si cambia de valor.
+   */
+  function migrarCuentas(state) {
+    var cambios = [], avisos = [];
+    if (!Array.isArray(state.accounts)) state.accounts = [];
+    var accounts = state.accounts;
+    // Primarias ANTES de añadir definiciones: con ellas se reporta el cambio NETO
+    // por moneda (p.ej. VES deja de estar en efectivo-ves y pasa a provincial).
+    var primariasAntes = {};
+    accounts.forEach(function (acc) {
+      if (!acc || acc.primary !== true) return;
+      (primariasAntes[acc.currency] = primariasAntes[acc.currency] || []).push(acc.id);
+    });
+
+    INITIAL_ACCOUNTS.forEach(function (def) {
+      if (accountById(accounts, def.id)) return;
+      accounts.push(JSON.parse(JSON.stringify(def)));
+      cambios.push('añadida: ' + def.id);
+    });
+
+    var efectivoVes = accountById(accounts, 'efectivo-ves');
+    if (efectivoVes) {
+      var saldo = accountBalance(state, 'efectivo-ves');
+      var nativo = saldo ? saldo.native : 0;
+      if (Math.abs(nativo) <= 0.01) {
+        if (efectivoVes.archived !== true || efectivoVes.primary === true) {
+          efectivoVes.archived = true;
+          efectivoVes.primary = false;
+          cambios.push('archivada: efectivo-ves');
+        }
+      } else {
+        if (efectivoVes.primary === true) efectivoVes.primary = false;
+        avisos.push('efectivo-ves tiene saldo ' + nativo + ': no se archivo, revisa si ese dinero existe');
+      }
+    }
+
+    var monedas = [];
+    accounts.forEach(function (acc) {
+      if (acc && acc.currency && monedas.indexOf(acc.currency) < 0) monedas.push(acc.currency);
+    });
+    monedas.forEach(function (moneda) {
+      var vivas = accounts.filter(function (acc) {
+        return acc.currency === moneda && acc.archived !== true;
+      });
+      if (!vivas.length) return; // toda la moneda archivada: no hay primaria posible
+      var actuales = vivas.filter(function (acc) { return acc.primary === true; });
+      var elegida;
+      if (actuales.length === 1) {
+        elegida = actuales[0];
+      } else {
+        elegida = null;
+        for (var i = 0; i < INITIAL_ACCOUNTS.length && !elegida; i++) {
+          var def = INITIAL_ACCOUNTS[i];
+          if (def.currency === moneda && def.primary === true) elegida = accountById(vivas, def.id);
+        }
+        if (!elegida) elegida = vivas[0];
+      }
+      var antes = primariasAntes[moneda] || [];
+      accounts.forEach(function (acc) {
+        if (acc.currency !== moneda) return;
+        var debe = (acc === elegida);
+        if ((acc.primary === true) !== debe) acc.primary = debe;
+      });
+      if (antes.length !== 1 || antes[0] !== elegida.id) {
+        cambios.push('primary: ' + moneda + ' -> ' + elegida.id);
+      }
+    });
+
+    return { cambios: cambios, avisos: avisos };
   }
 
   /* Fusiona el settings guardado con los defaults: si falta una clave (build
@@ -2274,6 +2365,7 @@
     load: load,
     save: save,
     wipe: wipe,
+    migrarCuentas: migrarCuentas,
     migrateLegacyOperations: migrateLegacyOperations,
     loadAndMigrate: loadAndMigrate,
     buildFx: buildFx,

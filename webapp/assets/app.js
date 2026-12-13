@@ -5669,8 +5669,17 @@
       try {
         const state = globalThis.CTEngine.importState(payload);
         S.ledger = state;
+        /* Un respaldo antiguo trae la definición vieja de cuentas: se migra aquí
+         * (load() solo migra al recargar) para que Cuentas se repinte ya completo. */
+        const migracion = globalThis.CTEngine.migrarCuentas(S.ledger);
         globalThis.CTEngine.save(S.ledger);
-        toast('Respaldo importado: ' + state.movements.length + ' movimientos.');
+        let msg = 'Respaldo importado: ' + state.movements.length + ' movimientos.';
+        const nuevas = migracion.cambios.filter(function (c) { return c.indexOf('añadida: ') === 0; }).length;
+        if (migracion.cambios.length) {
+          msg += nuevas ? ' Se añadieron ' + nuevas + ' cuentas.' : ' Cuentas migradas (' + migracion.cambios.length + ' cambios).';
+        }
+        if (migracion.avisos.length) msg += ' Aviso: ' + migracion.avisos.join(' ');
+        toast(msg);
         afterLedgerMutation();
       } catch (e) { toast('Respaldo rechazado: ' + e.message); }
     };
