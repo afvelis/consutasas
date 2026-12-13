@@ -420,6 +420,56 @@ test('pata sin rateAt y sin fx: el warning "1 USD/unidad" llega a warnings de tr
 });
 
 // ============================================================
+// Aviso `descubierto`: refleja el estado en que la cuenta TERMINA la pasada
+// ============================================================
+
+// [19] Corto abierto y cubierto por completo: al terminar plano NO queda aviso.
+test('corto cerrado: salida 100 a 2 + entrada 100 a 4 → units 0 y sin aviso de descubierto', function () {
+  const state = engine.createInitialState();
+  salida(state, 'peru', 'PEN', 100, 2, '2026-02-01');
+  entrada(state, 'peru', 'PEN', 100, 4, '2026-02-02');
+  const res = engine.treasury(state, FX);
+  // El aviso se emite al final de la pasada: si la deuda se cubrió, no hay nada que avisar.
+  assertEq(res.accounts.peru.units, 0, 'la cuenta termina plana');
+  assertEq(res.accounts.peru.short, false, 'short false al terminar plana');
+  assertEq(res.warnings.indexOf('descubierto: peru'), -1,
+    'sin aviso de descubierto si el corto se cerró, warnings=' + JSON.stringify(res.warnings));
+});
+
+// [20] Corto que sigue ABIERTO al terminar: el aviso sí está.
+test('corto abierto: salida 100 a 2 sin cubrir → aviso "descubierto: peru"', function () {
+  const state = engine.createInitialState();
+  salida(state, 'peru', 'PEN', 100, 2, '2026-02-01');
+  const res = engine.treasury(state, FX);
+  assertEq(res.accounts.peru.units, -100, 'sigue corta');
+  assert(res.warnings.indexOf('descubierto: peru') >= 0,
+    'aviso de descubierto con la deuda abierta, warnings=' + JSON.stringify(res.warnings));
+});
+
+// [21] Corto parcialmente cubierto: queda deuda, el aviso se mantiene.
+test('corto parcialmente cubierto: salida 100 a 2 + entrada 40 a 2,5 → queda −60 y aviso', function () {
+  const state = engine.createInitialState();
+  salida(state, 'peru', 'PEN', 100, 2, '2026-02-01');
+  entrada(state, 'peru', 'PEN', 40, 2.5, '2026-02-02');
+  const res = engine.treasury(state, FX);
+  assertEq(res.accounts.peru.units, -60, 'queda deuda de 60');
+  assert(res.warnings.indexOf('descubierto: peru') >= 0,
+    'aviso de descubierto con deuda pendiente, warnings=' + JSON.stringify(res.warnings));
+});
+
+// [22] Corto cerrado + otra cuenta sana: no hay nada que avisar en toda la pasada.
+test('corto cerrado + cuenta sana: warnings vacío', function () {
+  const state = engine.createInitialState();
+  salida(state, 'peru', 'PEN', 100, 2, '2026-02-01');
+  entrada(state, 'peru', 'PEN', 100, 4, '2026-02-02');
+  entrada(state, 'provincial', 'VES', 100000, 1000, '2026-02-02');
+  const res = engine.treasury(state, FX);
+  assertEq(res.accounts.peru.units, 0, 'peru termina plana');
+  assertEq(res.accounts.provincial.units, 100000, 'provincial en largo');
+  assertEq(res.warnings.length, 0, 'sin avisos, warnings=' + JSON.stringify(res.warnings));
+});
+
+// ============================================================
 console.log('');
 console.log('===== TESORERIA: ' + passed + '/' + (passed + failed) + ' OK, ' + failed + ' fallidas =====');
 process.exit(failed > 0 ? 1 : 0);

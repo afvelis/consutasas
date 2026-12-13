@@ -1579,10 +1579,11 @@
   /* SALIDA (amount > 0). En largo cierra al coste promedio: realizada = valor de
    * entrega (amount/rate) − coste de lo entregado. Si la salida agota el saldo, el
    * residuo de coma flotante se fija en 0 y, si entrega más de lo que hay, el excedente
-   * abre un corto (deuda) con aviso `descubierto: <cuenta>`.
+   * abre un corto (deuda); el aviso `descubierto: <cuenta>` NO se emite aquí sino al
+   * final de `treasury()`, sobre el estado con el que la cuenta TERMINA la pasada.
    * En corto (units <= 0) amplía la deuda: entra el valor de la entrega como coste
    * negativo y NO se toca la realizada (todavía no hay variación que realizar). */
-  function _treasuryExit(slot, amount, rate, warn, accountId) {
+  function _treasuryExit(slot, amount, rate) {
     if (!(amount > 0) || !(rate > 0)) return;
     var rest = amount;
     if (slot.units > 0) {
@@ -1597,7 +1598,6 @@
     if (rest > 0) {
       slot.units -= rest;
       slot.costUsd -= rest / rate;
-      warn('descubierto: ' + accountId);
     }
   }
 
@@ -1672,14 +1672,14 @@
         if (opening > 0) _treasuryEntry(slot, opening, rOpening != null ? rOpening : 1);
         else {
           warn('opening negativo tratado como descubierto: ' + acc.id);
-          _treasuryExit(slot, -opening, rOpening != null ? rOpening : 1, warn, acc.id);
+          _treasuryExit(slot, -opening, rOpening != null ? rOpening : 1);
         }
       }
 
       movs.forEach(function (m) {
         // Los asientos `opening` entran por la misma rama: su rateAt es el coste de origen.
         if (m.in && m.in.account === acc.id) _treasuryEntry(slot, num(m.in.amount), rateOfLeg(m.in));
-        if (m.out && m.out.account === acc.id) _treasuryExit(slot, num(m.out.amount), rateOfLeg(m.out), warn, acc.id);
+        if (m.out && m.out.account === acc.id) _treasuryExit(slot, num(m.out.amount), rateOfLeg(m.out));
       });
 
       var rateMarket = rateNow(code);
@@ -1709,6 +1709,13 @@
         if (row.marketUsd == null) b.missingMarket = true;
         else { b.marketUsd += row.marketUsd; b.unrealized += row.unrealized; b.total += row.total; }
       });
+    });
+
+    // El aviso `descubierto` describe el estado ACTUAL, no el histórico: se emite una vez
+    // recorridas todas las patas, solo para las cuentas que TERMINAN la pasada en corto.
+    // Así un corto que se abre y se cubre en la misma pasada no deja un aviso falso.
+    accounts.forEach(function (acc) {
+      if (res.accounts[acc.id].units < -1e-9) warn('descubierto: ' + acc.id);
     });
 
     Object.keys(byCurrency).forEach(function (codeKey) { res.byCurrency[codeKey] = finalize(byCurrency[codeKey]); });

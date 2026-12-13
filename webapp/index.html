@@ -613,5 +613,23 @@
     <button type="button" id="estad-cerrar" class="btn">Cerrar</button>
   </div>
 
+  <!-- Dialog: Compensar descubierto — FUERA de <main>, mismo patrón que #dialog-alertas.
+       Cubre el corto comprando la moneda que se debe desde otra cuenta: se registra UN
+       movimiento `exchange` y la variación realizada la calcula el motor al cubrir el
+       corto. #comp-resumen es solo la previsualización de esa cifra. -->
+  <div class="card dialog-compensar" id="dialog-compensar" hidden>
+    <div class="informe-cabecera"><h2>Compensar descubierto: <span id="comp-persona-cuenta"></span></h2></div>
+    <div class="rowline"><span class="name">Pendiente por cubrir</span><span class="val num" id="comp-pendiente"></span></div>
+    <label for="comp-monto">Cantidad a comprar</label>
+    <input id="comp-monto" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00">
+    <label for="comp-cuenta">Cuenta desde la que pagas</label>
+    <select id="comp-cuenta"></select>
+    <label for="comp-tasa">Tasa de compra (unidades por USD)</label>
+    <input id="comp-tasa" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="Ej: 38,50">
+    <div id="comp-resumen"></div>
+    <button type="button" id="comp-ok" class="btn btn-primary btn-big">Compensar</button>
+    <button type="button" id="comp-cancel" class="btn btn-big">Cancelar</button>
+  </div>
+
 </body>
 </html>

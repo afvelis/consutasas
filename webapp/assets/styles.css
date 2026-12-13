@@ -1059,11 +1059,11 @@ body.modal-open #dialog-confirm-op {
 .estad-grafico svg { display: block; width: 100%; height: auto; }
 .estad-grafico .estad-etiqueta { fill: var(--muted, #93a1b4); }
 
-/* ============ TESORERÍA: tabla de 10 columnas dentro de su caja ============ */
+/* ============ TESORERÍA: tabla de 11 columnas dentro de su caja ============ */
 
 /* La tabla (Pais | Cuenta | Moneda | Unidades | Coste | Promedio | Hoy | Valor |
- * No realizada | Realizada) no cabe en un teléfono: el scroll horizontal se resuelve
- * DENTRO de `.tabla-scroll` (overflow-x auto), nunca en el body. Los colores de
+ * No realizada | Realizada | Compensar) no cabe en un teléfono: el scroll horizontal
+ * se resuelve DENTRO de `.tabla-scroll` (overflow-x auto), nunca en el body. Los colores de
  * ganancia/pérdida reutilizan las clases `.pos`/`.neg` del tema (var(--pos)/var(--neg)),
  * ya usadas por Casos y los informes: aquí no se duplican. */
 #card-tesoreria .tabla-scroll { overflow-x: auto; max-width: 100%; }
@@ -1078,3 +1078,21 @@ body.modal-open #dialog-confirm-op {
   #tesoreria-tabla table th,
   #tesoreria-tabla table td { padding: 4px 6px; font-size: 0.72em; }
 }
+
+/* ============ COMPENSAR DESCUBIERTO: modal ============ */
+
+/* «Compensar descubierto»: modal centrado con scroll, mismo patrón que .dialog-alertas
+ * (z-index por encima de #modal-overlay = 9998). Vive fuera de <main> para que
+ * body.modal-open no lo atenúe ni le quite los clics. Las tres cifras del resumen
+ * reutilizan .rowline y los colores .pos/.neg del tema: aquí no se duplican. */
+.dialog-compensar {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10050;
+  width: min(560px, 94vw);
+  max-height: 85vh;
+  overflow: auto;
+}
+.dialog-compensar[hidden] { display: none !important; }

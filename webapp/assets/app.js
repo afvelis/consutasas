@@ -3911,6 +3911,7 @@
 
     let html = '<table class="mov-table tesoreria-tabla"><thead><tr>' +
       TESORERIA_COLUMNAS.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') +
+      '<th></th>' + // columna de acciones: «Compensar» solo en las cuentas descubiertas
       '</tr></thead><tbody>';
     html += ids.map(function (id) {
       const a = t.accounts[id];
@@ -3926,6 +3927,9 @@
         '<td class="num">' + esc(usd(a.marketUsd)) + '</td>' +
         celdaSigno(a.unrealized) +
         celdaSigno(a.realized) +
+        '<td>' + (a.short
+          ? '<button type="button" class="btn btn-small" data-compensar="' + esc(id) + '">Compensar</button>'
+          : '') + '</td>' +
         '</tr>';
     }).join('');
     html += '</tbody><tfoot><tr class="tesoreria-total">' +
@@ -3935,10 +3939,232 @@
       '<td class="num">' + esc(usd(t.totals.marketUsd)) + '</td>' +
       celdaSigno(t.totals.unrealized) +
       celdaSigno(t.totals.realized) +
+      '<td></td>' +
       '</tr></tfoot></table>';
     holder.innerHTML = html;
   }
   CT.renderTesoreria = renderTesoreria;
+
+  // ==================== COMPENSAR DESCUBIERTO (cubrir un corto) ====================
+
+  /* Cubrir un descubierto es UNA COMPRA desde otra cuenta: se registra un movimiento
+   * `exchange` normal y la variación realizada la calcula el motor
+   * (`_treasuryEntry`) al reducir el corto. Aquí solo se previsualiza:
+   *   cobraste  = monto · (costUsd / units)   lo cobrado al vender el corto (USD)
+   *   pagas     = monto / tasa                 lo que cuesta recomprarlo (USD)
+   *   resultado = cobraste − pagas            lo que el motor realizará al cubrir
+   * La sesión vive en memoria: cerrar o cancelar no deja rastro en el libro. */
+  var compensarSesion = null;
+
+  /* Fila de tesorería de la cuenta en sesión, con las cifras vigentes del motor. */
+  function cuentaCortaCompensar() {
+    if (!compensarSesion || !S.fx) return null;
+    const t = globalThis.CTEngine.treasury(S.ledger, S.fx);
+    return t.accounts[compensarSesion.accountId] || null;
+  }
+
+  /* Cuentas desde las que se puede pagar: no archivadas, con saldo nativo > 0 y
+   * distintas de la propia cuenta corta (no se compra contra sí misma). */
+  function cuentasPagoCompensar(shortId) {
+    const eng = globalThis.CTEngine;
+    return S.ledger.accounts.filter(function (a) {
+      if (a.archived || a.id === shortId) return false;
+      const bal = eng.accountBalance(S.ledger, a.id);
+      return !!bal && bal.native > 1e-9;
+    });
+  }
+
+  /* Lectura del formulario y cifras derivadas: la comparten el resumen (que pinta y
+   * habilita «Compensar») y el propio «Compensar» (que vuelve a validar antes de
+   * escribir), así pantalla y registro no pueden discrepar. `saldoUsd` es el saldo
+   * de la cuenta de pago valorado en USD (su saldo nativo / unitsPerUsd). */
+  function leerCompensar() {
+    const eng = globalThis.CTEngine;
+    const corta = cuentaCortaCompensar();
+    if (!corta) return null;
+    const pendiente = -corta.units;
+    // En un corto `units` y `costUsd` son negativos: el cociente es el precio medio
+    // de VENTA en USD por unidad (positivo).
+    const costePorUnidad = corta.short ? corta.costUsd / corta.units : null;
+    const montoEl = el('comp-monto');
+    const tasaEl = el('comp-tasa');
+    const cuentaEl = el('comp-cuenta');
+    const monto = parseNumInput(montoEl ? montoEl.value : '');
+    const tasa = parseNumInput(tasaEl ? tasaEl.value : '');
+    const pagoId = cuentaEl ? cuentaEl.value : '';
+    const pago = pagoId ? eng.accountById(S.ledger, pagoId) : null;
+    const balPago = pago ? eng.accountBalance(S.ledger, pago.id) : null;
+    const tasaPago = (pago && S.fx && S.fx.unitsPerUsd) ? S.fx.unitsPerUsd[pago.currency] : null;
+    const saldoUsd = (balPago && tasaPago != null) ? balPago.native / tasaPago : null;
+    const cobraste = monto * costePorUnidad;
+    const pagas = monto / tasa;
+    const resultado = cobraste - pagas;
+    const montoOk = Number.isFinite(monto) && monto > 0 && monto <= pendiente + 1e-9;
+    const tasaOk = Number.isFinite(tasa) && tasa > 0;
+    const saldoInsuficiente = saldoUsd != null && Number.isFinite(pagas) && pagas > saldoUsd + 1e-9;
+    return {
+      corta: corta, pendiente: pendiente, costePorUnidad: costePorUnidad,
+      monto: monto, tasa: tasa, pago: pago, tasaPago: tasaPago, saldoUsd: saldoUsd,
+      cobraste: cobraste, pagas: pagas, resultado: resultado,
+      saldoInsuficiente: saldoInsuficiente,
+      valido: montoOk && tasaOk && !!pago && !saldoInsuficiente
+    };
+  }
+
+  /* Resumen de la compensación: lo cobrado al vender el corto, lo que se paga ahora
+   * y el resultado (con signo y color). Si el monto no cae en (0, pendiente], la tasa
+   * no sirve o la cuenta de pago no alcanza, «Compensar» queda deshabilitado.
+   * Las tres cifras van a 2 decimales fijos (centavos, como un recibo): la precisión
+   * de 4 decimales de `fmtUsd` mostraría fracciones de centavo que no existen. */
+  function actualizarResumenCompensar() {
+    const holder = el('comp-resumen');
+    const ok = el('comp-ok');
+    const d = leerCompensar();
+    if (!holder) return;
+    if (!d) {
+      holder.innerHTML = '<p class="muted hint">Sin cuenta en descubierto.</p>';
+      if (ok) ok.disabled = true;
+      return;
+    }
+    // USD a 2 decimales fijos, con el separador de miles/coma decimal de la app.
+    const fmtUsd2 = function (v) {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return '—';
+      return 'US$ ' + fmt(n, 2);
+    };
+    const linea = function (etiqueta, valor, cls) {
+      return '<div class="rowline"><span class="name">' + esc(etiqueta) + '</span>' +
+        '<span class="val num' + (cls ? ' ' + cls : '') + '">' + esc(valor) + '</span></div>';
+    };
+    // Banda muerta de medio centavo: los importes del motor vienen redondeados a 3
+    // decimales, así que por debajo de 0,005 US$ no hay diferencia real que pintar.
+    const resultado = Math.abs(d.resultado) < 0.005 ? 0 : d.resultado;
+    holder.innerHTML =
+      linea('Cobraste al vender', fmtUsd2(d.cobraste)) +
+      linea('Pagas ahora', fmtUsd2(d.pagas)) +
+      linea('Resultado', (resultado > 0 ? '+' : '') + fmtUsd2(resultado), claseSigno(resultado)) +
+      (d.saldoInsuficiente
+        ? '<p class="neg">⚠ La cuenta elegida no tiene saldo suficiente (tiene ' + esc(fmtUsd(d.saldoUsd)) + ').</p>'
+        : '');
+    if (ok) ok.disabled = !d.valido;
+  }
+
+  /* Abre «Compensar descubierto»: pendiente en unidades nativas, monto = todo el
+   * pendiente (se puede bajar para cubrir solo una parte), cuentas de pago con saldo
+   * y la tasa de compra de la moneda del corto (editable). */
+  function abrirCompensar(accountId) {
+    const dialog = el('dialog-compensar');
+    if (!dialog || !S.fx) return;
+    const t = globalThis.CTEngine.treasury(S.ledger, S.fx);
+    const corta = t.accounts[accountId];
+    if (!corta || !corta.short) { toast('La cuenta no está en descubierto.'); return; }
+    compensarSesion = { accountId: accountId };
+    const pendiente = -corta.units;
+    const nom = el('comp-persona-cuenta');
+    if (nom) nom.textContent = corta.name;
+    const pend = el('comp-pendiente');
+    if (pend) pend.textContent = fmtMoney(pendiente, corta.currency);
+    const monto = el('comp-monto');
+    // El pendiente viene redondeado a 6 decimales por el motor: se escribe tal cual
+    // (sin separador de miles, que el <input type="number"> rechazaría) para que el
+    // prellenado pase la validación monto <= pendiente.
+    if (monto) monto.value = String(Math.round(pendiente * 1e6) / 1e6);
+    const sel = el('comp-cuenta');
+    if (sel) {
+      sel.innerHTML = cuentasPagoCompensar(corta.id).map(function (a) {
+        return '<option value="' + esc(a.id) + '">' + esc(a.name) + ' (' + esc(a.currency) + ')</option>';
+      }).join('') || '<option value="">— sin cuentas con saldo —</option>';
+    }
+    const tasa = el('comp-tasa');
+    const tasaHoy = S.fx.unitsPerUsd[corta.currency];
+    if (tasa) tasa.value = tasaHoy != null ? String(tasaHoy) : '';
+    dialog.hidden = false;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.add('active');
+    document.body.classList.add('modal-open');
+    actualizarResumenCompensar();
+  }
+
+  /* Cerrar o cancelar descarta la sesión sin tocar el libro. */
+  function cerrarCompensar() {
+    const dialog = el('dialog-compensar');
+    if (dialog) dialog.hidden = true;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+    document.body.classList.remove('modal-open');
+    compensarSesion = null;
+  }
+
+  /* «Compensar»: registra UN movimiento `exchange`. La pata de salida va en la moneda
+   * de la cuenta que paga (`pagas` convertido con su propia tasa; en USD es `pagas`
+   * tal cual) y la de entrada por el monto comprado a la tasa de compra. La variación
+   * realizada NO se escribe: la calcula el motor al cubrir el corto.
+   * Si el motor rechaza el asiento, el modal queda abierto para corregir. */
+  function confirmarCompensar() {
+    const eng = globalThis.CTEngine;
+    const d = leerCompensar();
+    if (!d) { toast('No hay un descubierto en sesión: cerrá y volvé a abrirlo.'); return; }
+    if (!d.valido) { toast('Revisá el monto, la tasa y el saldo de la cuenta de pago.'); return; }
+    const mv = {
+      date: todayISO(),
+      type: 'exchange',
+      out: {
+        account: d.pago.id,
+        currency: d.pago.currency,
+        amount: d.pago.currency === 'USD' ? d.pagas : d.pagas * d.tasaPago,
+        rateAt: d.tasaPago
+      },
+      in: { account: d.corta.id, currency: d.corta.currency, amount: d.monto, rateAt: d.tasa },
+      note: 'Compensacion de descubierto',
+      meta: { compensacion: true }
+    };
+    try {
+      eng.appendMovement(S.ledger, mv);
+      eng.save(S.ledger);
+    } catch (e) {
+      toast('No se pudo registrar: ' + e.message);
+      return;
+    }
+    const nombre = d.corta.name;
+    const comprado = fmtMoney(d.monto, d.corta.currency);
+    const realizada = fmtUsdFirmado(d.resultado);
+    cerrarCompensar();
+    afterLedgerMutation();
+    toast('Descubierto de ' + nombre + ' compensado: ' + comprado +
+      ' · variación realizada ' + realizada + '.');
+  }
+
+  /* Enlaces de la tabla de tesorería y de su modal. Los botones «Compensar» se
+   * rehacen en cada repintado, así que el clic se toma por delegación. */
+  function bindTesoreria() {
+    const tabla = el('tesoreria-tabla');
+    if (tabla && tabla.addEventListener && !tabla.dataset.bound) {
+      tabla.dataset.bound = '1';
+      tabla.addEventListener('click', function (ev) {
+        const t = ev && ev.target;
+        const btn = (t && t.closest) ? t.closest('[data-compensar]') : null;
+        if (btn) abrirCompensar(btn.dataset.compensar);
+      });
+    }
+    const ok = el('comp-ok');
+    if (ok && !ok.dataset.bound) {
+      ok.dataset.bound = '1';
+      ok.addEventListener('click', confirmarCompensar);
+    }
+    const cancel = el('comp-cancel');
+    if (cancel && !cancel.dataset.bound) {
+      cancel.dataset.bound = '1';
+      cancel.addEventListener('click', cerrarCompensar);
+    }
+    ['comp-monto', 'comp-tasa', 'comp-cuenta'].forEach(function (id) {
+      const campo = el(id);
+      if (!campo || campo.dataset.bound) return;
+      campo.dataset.bound = '1';
+      campo.addEventListener('input', actualizarResumenCompensar);
+      campo.addEventListener('change', actualizarResumenCompensar);
+    });
+  }
+  CT.bindTesoreria = bindTesoreria;
 
   /* La deuda de una persona está en USD y cada cuota sale en la moneda de SU cuenta
    * (`rateAt` = unitsPerUsd de esa moneda, como en `confirmarPagoPersona`): el monto
@@ -5106,6 +5332,7 @@
     bindCuentas();
     bindCapitalForms();
     bindPersonas();
+    bindTesoreria();
     bindHistorico();
     bindEstadisticas();
     fillCurrencySelects();
