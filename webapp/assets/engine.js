@@ -205,6 +205,9 @@
     try { return JSON.parse(raw); } catch (e) { return null; }
   }
 
+  // Resultado de la última `migrarCuentas` (ver `ultimaMigracion()`).
+  var _ultimaMigracion = { cambios: [], avisos: [] };
+
   function load(storage) {
     storage = storage || defaultStorage();
     var settings = _readJson(storage, STORAGE_KEYS.settings);
@@ -233,14 +236,18 @@
    *  1. añade una COPIA de cada definición de `INITIAL_ACCOUNTS` cuyo id falte;
    *  2. nunca quita cuentas: una cuenta propia (id ajeno a las definiciones) se
    *     conserva intacta;
-   *  3. `efectivo-ves` con saldo nativo 0 (±0.01) queda `archived: true`; si tiene
+   *  3. ANTES de archivar: cualquier cuenta `archived: true` con saldo nativo distinto
+   *     de 0 (±0.01) se DESARCHIVA (sin volverla primaria) y avisa — archivar un saldo
+   *     lo escondería de todos los selectores. Una archivada a cero sigue archivada;
+   *  4. `efectivo-ves` con saldo nativo 0 (±0.01) queda `archived: true`; si tiene
    *     saldo NO se archiva (sería dinero invisible): solo pierde `primary` y avisa,
    *     porque ese saldo tiene que estar en otra cuenta;
-   *  4. deja EXACTAMENTE una `primary` por moneda y no archivada: conserva la única
+   *  5. deja EXACTAMENTE una `primary` por moneda y no archivada: conserva la única
    *     que ya lo sea; si hay varias o ninguna, prefiere la primaria declarada en
    *     `INITIAL_ACCOUNTS` para esa moneda (p.ej. `provincial` en VES) y, si no hay
    *     declarada, la primera no archivada. Solo escribe el flag si cambia de valor.
-   */
+   * El resultado de la última pasada queda en `_ultimaMigracion` (ver
+   * `ultimaMigracion()`), que es lo que la UI usa para avisar al usuario. */
   function migrarCuentas(state) {
     var cambios = [], avisos = [];
     if (!Array.isArray(state.accounts)) state.accounts = [];
@@ -257,6 +264,18 @@
       if (accountById(accounts, def.id)) return;
       accounts.push(JSON.parse(JSON.stringify(def)));
       cambios.push('añadida: ' + def.id);
+    });
+
+    /* (3) Una cuenta archivada que TIENE saldo es dinero invisible: no aparece en
+     * ningún selector. Se reactiva (solo el flag `archived`; la primaria la decide
+     * el paso 5). Idempotente: una archivada a cero no se toca. */
+    accounts.forEach(function (acc) {
+      if (!acc || acc.archived !== true) return;
+      var saldo = accountBalance(state, acc.id);
+      var nativo = saldo ? saldo.native : 0;
+      if (Math.abs(nativo) <= 0.01) return;
+      acc.archived = false;
+      avisos.push('cuenta archivada con saldo ' + nativo + ' ' + acc.currency + ': se reactivo (' + acc.id + ')');
     });
 
     var efectivoVes = accountById(accounts, 'efectivo-ves');
@@ -307,7 +326,14 @@
       }
     });
 
+    _ultimaMigracion = { cambios: cambios.slice(), avisos: avisos.slice() };
     return { cambios: cambios, avisos: avisos };
+  }
+
+  /* Resultado de la ÚLTIMA pasada de `migrarCuentas` (la que hizo `load()`): la UI
+   * lo usa para contar una sola vez que el libro se completó/reactivó al cargar. */
+  function ultimaMigracion() {
+    return { cambios: _ultimaMigracion.cambios.slice(), avisos: _ultimaMigracion.avisos.slice() };
   }
 
   /* Fusiona el settings guardado con los defaults: si falta una clave (build
@@ -1426,17 +1452,22 @@
    * presentan como revalorización; (2) `cuadre` compara la suma de saldos por cuenta
    * contra una agregación independiente en una pasada sobre los movimientos
    * (aperturas + créditos − débitos por moneda); (3) la valoración USD de una moneda
-   * sin tasa se excluye con aviso (el saldo nativo se conserva; no se cuenta como 0). */
+   * sin tasa se excluye con aviso (el saldo nativo se conserva; no se cuenta como 0);
+   * (4) el `acc.opening` heredado (apertura sin tasa histórica) se valora a la tasa
+   * ACTUAL en `usdAtMovs`, igual que en `treasury()`: aporta 0 al fxDiff, porque un
+   * saldo sin tasa de origen no puede generar revalorización. */
   function balance(state, fx) {
     var res = { currencies: {}, assetsUsd: 0, liabilities: { diezmo: 0, tercero: 0, total: 0, byCurrency: {} }, equityUsd: 0, fxDiffUsd: 0, cuadre: true, warnings: [], fxNote: 'El cuadre exacto es el nativo por moneda; el total USD es valoración a tasas actuales (FX).' };
     var byCurrency = {};
-    var openings = {}, credits = {}, debits = {};
+    var openings = {}, credits = {}, debits = {}, openingLegado = {};
     state.accounts.forEach(function (acc) {
       var b = accountBalance(state, acc.id);
       var slot = byCurrency[acc.currency] = byCurrency[acc.currency] || { native: 0, usdNow: null, usdAtMovs: 0, fxDiff: null, cuadre: true, accounts: [] };
       slot.native += b.native;
       slot.accounts.push({ id: acc.id, name: acc.name, native: b.native });
       openings[acc.currency] = (openings[acc.currency] || 0) + (num(acc.opening) || 0);
+      // Apertura heredada aparte: suma al nativo pero no tiene tasa histórica.
+      openingLegado[acc.currency] = (openingLegado[acc.currency] || 0) + (num(acc.opening) || 0);
     });
     // Agregación independiente (cuadre) + valoración histórica por movimiento (fxDiff).
     var atMovs = {}, unvalued = {};
@@ -1486,7 +1517,10 @@
       var rate = unitPerUsdOf(fx, code);
       var slot = byCurrency[code];
       slot.usdNow = rate != null ? slot.native / rate : null;
-      slot.usdAtMovs = atMovs[code] ? atMovs[code].sum : 0; // ya valorado a la tasa de cada movimiento
+      // Valoración histórica: los movimientos a su propia tasa y la apertura heredada
+      // (sin tasa de origen) a la tasa ACTUAL, así su aporte al fxDiff es exactamente 0.
+      slot.usdAtMovs = atMovs[code] ? atMovs[code].sum : 0;
+      if (rate != null) slot.usdAtMovs += (openingLegado[code] || 0) / rate;
       var recomputed = (openings[code] || 0) + (credits[code] || 0) - (debits[code] || 0);
       slot.cuadre = Math.abs(recomputed - slot.native) <= 1e-9;
       if (!slot.cuadre) res.cuadre = false;
@@ -2366,6 +2400,7 @@
     save: save,
     wipe: wipe,
     migrarCuentas: migrarCuentas,
+    ultimaMigracion: ultimaMigracion,
     migrateLegacyOperations: migrateLegacyOperations,
     loadAndMigrate: loadAndMigrate,
     buildFx: buildFx,

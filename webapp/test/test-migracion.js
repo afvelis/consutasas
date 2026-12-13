@@ -271,6 +271,124 @@ test('load() sin cambios no reescribe el almacenamiento', function () {
 });
 
 // ============================================================
+// [12] acc.opening heredado: no inventa revalorización FX
+// ============================================================
+console.log('[12] acc.opening heredado: aporta 0 al fxDiff (no es ganancia FX)');
+
+const FX_PEN = engine.buildFx({ fixture: true, pairs: {
+  PEN: { code: 'PEN', compra: 3.4, venta: 3.4197 },
+  VES: { code: 'VES', compra: 1000, venta: 1100 }
+} });
+
+test('peru.opening = 5000 PEN (sin tasa histórica): fxDiff PEN = 0, nunca ~1462', function () {
+  const state = libroAntiguo();
+  porId(state, 'peru').opening = 5000; // apertura heredada del libro viejo
+  const bal = engine.balance(state, FX_PEN);
+  assertEq(engine.accountBalance(state, 'peru').native, 5000, 'el saldo nativo no cambia');
+  assertEq(bal.currencies.PEN.native, 5000, 'nativo PEN');
+  assert(Math.abs(bal.currencies.PEN.fxDiff) < 1e-9,
+    'fxDiff PEN debe ser 0, fue ' + bal.currencies.PEN.fxDiff);
+  assert(Math.abs(bal.currencies.PEN.usdAtMovs - 5000 / 3.4197) < 1e-9,
+    'usdAtMovs a la tasa ACTUAL: ' + bal.currencies.PEN.usdAtMovs);
+  assert(Math.abs(bal.currencies.PEN.usdNow - 5000 / 3.4197) < 1e-9,
+    'valoración USD intacta: ' + bal.currencies.PEN.usdNow);
+});
+
+test('con movimientos valorados, el fxDiff solo mide los movimientos (no la apertura)', function () {
+  const state = libroAntiguo();
+  porId(state, 'peru').opening = 5000;
+  engine.appendMovement(state, { date: '2026-01-05', type: 'contribution', in: { account: 'peru', currency: 'PEN', amount: 100, rateAt: 3.0 } });
+  const bal = engine.balance(state, FX_PEN);
+  const esperado = (5100 / 3.4197) - (5000 / 3.4197 + 100 / 3.0);
+  assertEq(bal.currencies.PEN.native, 5100, 'nativo PEN');
+  assert(Math.abs(bal.currencies.PEN.fxDiff - esperado) < 1e-9,
+    'fxDiff = solo el movimiento: ' + bal.currencies.PEN.fxDiff + ' vs ' + esperado);
+  assert(Math.abs(bal.currencies.PEN.fxDiff) < 5,
+    'la apertura nunca entra como revalorización: ' + bal.currencies.PEN.fxDiff);
+});
+
+// ============================================================
+// [13] Cuenta archivada CON saldo: se reactiva (no esconde dinero)
+// ============================================================
+console.log('[13] Cuenta archivada con saldo: se reactiva y avisa');
+
+/* Escenario medido: `efectivo-ves` se archivó con saldo 0 y DESPUÉS entraron
+ * movimientos que le dieron saldo: sin reactivarla, ese dinero no aparece en
+ * ningún selector. */
+function cuentaArchivadaConSaldo(saldo) {
+  const state = engine.createInitialState();
+  if (saldo) {
+    engine.appendMovement(state, { date: '2026-01-06', type: 'contribution', in: { account: 'efectivo-ves', currency: 'VES', amount: saldo } });
+  }
+  assertEq(porId(state, 'efectivo-ves').archived, true, 'la cuenta arranca archivada');
+  return state;
+}
+
+test('archivada con saldo 0: sigue archivada y no avisa', function () {
+  const state = cuentaArchivadaConSaldo(0);
+  const r = engine.migrarCuentas(state);
+  assertEq(porId(state, 'efectivo-ves').archived, true, 'archived');
+  assert(!r.avisos.some(function (a) { return /se reactivo/.test(a); }),
+    'no debe avisar de reactivación: ' + JSON.stringify(r.avisos));
+});
+
+test('archivada con saldo 1000: se reactiva, avisa y no la marca primaria', function () {
+  const state = cuentaArchivadaConSaldo(1000);
+  const r = engine.migrarCuentas(state);
+  const acc = porId(state, 'efectivo-ves');
+  assertEq(acc.archived, false, 'archived');
+  assertEq(engine.accountBalance(state, 'efectivo-ves').native, 1000, 'el saldo sigue ahí');
+  assert(r.avisos.some(function (a) { return a === 'cuenta archivada con saldo 1000 VES: se reactivo (efectivo-ves)'; }),
+    'falta el aviso exacto: ' + JSON.stringify(r.avisos));
+  assert(r.cambios.indexOf('archivada: efectivo-ves') < 0, 'no debe re-archivarla');
+  assertEq(porId(state, 'provincial').primary, true, 'la primaria de VES sigue siendo provincial');
+});
+
+test('segunda pasada: no reactiva de nuevo ni cambia accounts', function () {
+  const state = cuentaArchivadaConSaldo(1000);
+  engine.migrarCuentas(state);
+  const antes = JSON.stringify(state.accounts);
+  const r = engine.migrarCuentas(state);
+  assertEq(r.cambios.length, 0, 'cambios de la segunda pasada: ' + JSON.stringify(r.cambios));
+  assert(!r.avisos.some(function (a) { return /se reactivo/.test(a); }),
+    'no debe volver a avisar: ' + JSON.stringify(r.avisos));
+  assertEq(JSON.stringify(state.accounts), antes, 'accounts cambió en la segunda pasada');
+  assertEq(porId(state, 'efectivo-ves').archived, false, 'sigue reactivada');
+});
+
+// ============================================================
+// [14] ultimaMigracion(): la UI puede avisar de lo que pasó al cargar
+// ============================================================
+console.log('[14] ultimaMigracion(): expone el resultado de la última pasada');
+
+test('load() de un libro viejo deja cambios en ultimaMigracion()', function () {
+  const store = storageCon(copia(OLD_ACCOUNTS));
+  const state = engine.load(store);
+  const ult = engine.ultimaMigracion();
+  const r = engine.migrarCuentas(state);
+  assertEq(r.cambios.length, 0, 'la segunda pasada no cambia nada');
+  assertEq(ult.cambios.length, 8, 'cambios de la migración de load(): ' + JSON.stringify(ult.cambios));
+  assert(ult.cambios.indexOf('añadida: provincial') >= 0, 'falta «añadida: provincial»');
+  assert(ult.cambios.indexOf('primary: VES -> provincial') >= 0, 'falta el cambio de primaria de VES');
+});
+
+test('ultimaMigracion() es una copia (no expone el array interno)', function () {
+  const state = libroAntiguo();
+  engine.migrarCuentas(state);
+  const ult = engine.ultimaMigracion();
+  ult.cambios.push('basura');
+  assert(engine.ultimaMigracion().cambios.indexOf('basura') < 0, 'el array interno quedó expuesto');
+});
+
+test('load() sin cambios deja ultimaMigracion() vacía', function () {
+  const store = storageCon(copia(engine.INITIAL_ACCOUNTS));
+  engine.load(store);
+  const ult = engine.ultimaMigracion();
+  assertEq(ult.cambios.length, 0, 'cambios: ' + JSON.stringify(ult.cambios));
+  assertEq(ult.avisos.length, 0, 'avisos: ' + JSON.stringify(ult.avisos));
+});
+
+// ============================================================
 // Reporte
 // ============================================================
 

@@ -6102,6 +6102,47 @@
 
   const TABS = ['casos', 'cuentas', 'balance', 'historico', 'tasas'];
 
+  /* El resultado de la última pasada de `migrarCuentas` (ver `load()`) se perdía:
+   * el usuario no sabía que se añadieron/reactivaron cuentas ni que cambió la
+   * primaria. Va en un bloque propio (no en `#banner`, que el propio refresh de
+   * tasas limpia al cargar) y se muestra UNA vez por sesión: flag `ct_mig_avisado`
+   * en sessionStorage, puesto al mostrarlo. */
+  function avisarMigracion() {
+    const eng = globalThis.CTEngine;
+    const r = (eng && typeof eng.ultimaMigracion === 'function') ? eng.ultimaMigracion() : null;
+    if (!r || (!r.cambios.length && !r.avisos.length)) return;
+    try {
+      if (sessionStorage.getItem('ct_mig_avisado') === '1') return;
+      sessionStorage.setItem('ct_mig_avisado', '1');
+    } catch (e) { /* sin sessionStorage: se avisa igual en cada carga */ }
+    if (el('migracion-aviso')) return;
+    const box = document.createElement('div');
+    box.id = 'migracion-aviso';
+    box.className = 'banner banner-warn';
+    box.setAttribute('role', 'status');
+    const titulo = document.createElement('b');
+    titulo.textContent = 'Libro actualizado al cargar: ' + r.cambios.length + ' cambio(s), ' + r.avisos.length + ' aviso(s)';
+    const lista = document.createElement('ul');
+    lista.style.cssText = 'margin:6px 0 8px;padding-left:18px';
+    r.cambios.concat(r.avisos).forEach(function (linea) {
+      const li = document.createElement('li');
+      li.textContent = linea;
+      lista.appendChild(li);
+    });
+    const cerrar = document.createElement('button');
+    cerrar.type = 'button';
+    cerrar.className = 'btn btn-small';
+    cerrar.textContent = 'Entendido';
+    cerrar.addEventListener('click', function () { if (typeof box.remove === 'function') box.remove(); });
+    box.appendChild(titulo);
+    box.appendChild(lista);
+    box.appendChild(cerrar);
+    const ancla = el('banner');
+    const padre = ancla && ancla.parentNode;
+    if (padre && typeof padre.insertBefore === 'function') padre.insertBefore(box, ancla.nextSibling);
+    else (document.body || document.documentElement).appendChild(box);
+  }
+
   function requireEngine() {
     if (!globalThis.CTEngine) {
       banner('bad', 'Error grave: no se cargó el motor (assets/engine.js). La app no puede funcionar sin él.');
@@ -6121,6 +6162,9 @@
     S.ledger = readLegacyOps().length
       ? globalThis.CTEngine.loadAndMigrate()
       : globalThis.CTEngine.load();
+    // La migración de cuentas del libro se hacía en silencio: si la última pasada
+    // añadió/reactivó cuentas o cambió la primaria, se cuenta UNA vez por sesión.
+    avisarMigracion();
     bindTabs();
     bindRefresh();
     bindCasos();
