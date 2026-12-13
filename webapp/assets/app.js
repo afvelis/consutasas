@@ -4808,6 +4808,7 @@
    * importes se acumulan crudos y se formatean al pintar: un periodo con 0 trades no
    * existe como grupo, y un mov sin `meta.case` no entra. */
   function pintarEstadisticas() {
+    pintarGraficoEstadisticas();
     const tabla = el('estad-tabla');
     if (!tabla) return;
     const agrupa = (el('estad-agrupa') && el('estad-agrupa').value) || 'mes';
@@ -4843,6 +4844,107 @@
     }
   }
 
+  /* Métrica del gráfico: qué magnitud del grupo se dibuja y cómo se rotula. El gráfico
+   * solo LEE los grupos de `calcularEstadisticas`; no recalcula importes. */
+  const ESTAD_GRAFICO_CAMPO = { neto: 'neto', volumen: 'volumenUsd', base: 'base', tercero: 'tercero', diezmo: 'diezmo' };
+  const ESTAD_GRAFICO_TITULO = { neto: 'Neto', volumen: 'Volumen', base: 'Base', tercero: 'Comisión', diezmo: 'Diezmo' };
+  const ESTAD_GRAFICO_MAX = 12; // más barras no dejan etiqueta legible en el ancho del modal
+  const ESTAD_GRAFICO_ANCHO = 640;
+  const ESTAD_GRAFICO_M = { izq: 64, der: 12, sup: 18, inf: 34 };
+  const ESTAD_GRAFICO_ALTO = 220;
+
+  /* Etiqueta corta del periodo para el eje X: `13/12` (día), `dic 26` (mes), `2026` (año). */
+  function etiquetaPeriodoCorta(periodo, agrupa) {
+    const p = String(periodo);
+    if (agrupa === 'dia') return p.slice(8, 10) + '/' + p.slice(5, 7);
+    if (agrupa === 'ano') return p.slice(0, 4);
+    const m = MESES[Number(p.slice(5, 7)) - 1] || '?';
+    return m.slice(0, 3) + ' ' + p.slice(2, 4);
+  }
+
+  /* Valor del eje Y en poco ancho: sin centavos cuando ya hay miles. */
+  function etiquetaEjeValor(v) {
+    return Math.abs(v) >= 1000 ? fmt(v, 0) : fmt(v, 2);
+  }
+
+  /* Gráfico de barras del modal de Estadísticas: SVG generado a mano (sin librerías).
+   * Una barra por periodo (antiguo → reciente) de la métrica elegida en #estad-metrica;
+   * `width="100%"` + viewBox lo hacen responsive y el contenedor oculta el desborde, así
+   * que nunca provoca scroll horizontal. Con más de 12 periodos se dibujan los 12 más
+   * recientes y se avisa debajo; con max 0 solo hay línea base y «Sin datos para graficar.». */
+  function pintarGraficoEstadisticas() {
+    const caja = el('estad-grafico');
+    if (!caja) return;
+    const agrupa = (el('estad-agrupa') && el('estad-agrupa').value) || 'mes';
+    const metrica = (el('estad-metrica') && el('estad-metrica').value) || 'neto';
+    const campo = ESTAD_GRAFICO_CAMPO[metrica] || 'neto';
+    const grupos = calcularEstadisticas(S.ledger, agrupa);
+    const truncado = grupos.length > ESTAD_GRAFICO_MAX;
+    const serie = grupos.slice(0, ESTAD_GRAFICO_MAX).reverse();
+    const valores = serie.map(function (g) { return Number(g[campo]) || 0; });
+    const max = Math.max(...valores, 0);
+
+    const vbw = ESTAD_GRAFICO_ANCHO;
+    const vbh = truncado ? ESTAD_GRAFICO_ALTO + 16 : ESTAD_GRAFICO_ALTO;
+    const anchoUtil = vbw - ESTAD_GRAFICO_M.izq - ESTAD_GRAFICO_M.der;
+    const altoUtil = ESTAD_GRAFICO_ALTO - ESTAD_GRAFICO_M.sup - ESTAD_GRAFICO_M.inf;
+    const base = ESTAD_GRAFICO_M.sup + altoUtil; // y de la línea base (valor 0)
+    const piezas = ['<svg viewBox="0 0 ' + vbw + ' ' + vbh + '" width="100%" height="' + vbh +
+      '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' +
+      esc('Gráfico de ' + (ESTAD_GRAFICO_TITULO[metrica] || 'Neto') + ' por ' + agrupa) + '">'];
+
+    if (!serie.length || max === 0) {
+      piezas.push('<line x1="' + ESTAD_GRAFICO_M.izq + '" y1="' + base + '" x2="' + (vbw - ESTAD_GRAFICO_M.der) +
+        '" y2="' + base + '" stroke="currentColor" stroke-opacity="0.25" stroke-width="1"/>');
+      piezas.push('<text class="estad-etiqueta" x="' + (vbw / 2) + '" y="' + (base - 12) +
+        '" text-anchor="middle" font-size="13">Sin datos para graficar.</text>');
+      piezas.push('</svg>');
+      caja.innerHTML = piezas.join('');
+      return;
+    }
+
+    // Guías horizontales suaves con su valor a la izquierda (4 tramos sobre el máximo).
+    for (let i = 1; i <= 4; i++) {
+      const v = max * i / 4;
+      const y = base - altoUtil * i / 4;
+      piezas.push('<line x1="' + ESTAD_GRAFICO_M.izq + '" y1="' + y.toFixed(1) + '" x2="' + (vbw - ESTAD_GRAFICO_M.der) +
+        '" y2="' + y.toFixed(1) + '" stroke="currentColor" stroke-opacity="0.12" stroke-width="1"/>');
+      piezas.push('<text class="estad-etiqueta" x="' + (ESTAD_GRAFICO_M.izq - 8) + '" y="' + (y + 3.5).toFixed(1) +
+        '" text-anchor="end" font-size="10">' + esc(etiquetaEjeValor(v)) + '</text>');
+    }
+    piezas.push('<line x1="' + ESTAD_GRAFICO_M.izq + '" y1="' + base + '" x2="' + (vbw - ESTAD_GRAFICO_M.der) +
+      '" y2="' + base + '" stroke="currentColor" stroke-opacity="0.25" stroke-width="1"/>');
+
+    const slot = anchoUtil / serie.length;
+    const anchoBarra = Math.min(slot * 0.62, 44);
+    serie.forEach(function (g, i) {
+      const v = Number(g[campo]) || 0;
+      const alto = Math.max(0, v / max) * altoUtil;
+      const x = ESTAD_GRAFICO_M.izq + slot * i + (slot - anchoBarra) / 2;
+      const y = base - alto;
+      const centro = x + anchoBarra / 2;
+      const periodo = etiquetaPeriodoCorta(g.periodo, agrupa);
+      piezas.push('<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + anchoBarra.toFixed(1) +
+        '" height="' + alto.toFixed(1) + '" rx="3" fill="currentColor"><title>' +
+        esc(periodo + ' · ' + fmt(v, 2)) + '</title></rect>');
+      if (serie.length <= 10) {
+        piezas.push('<text class="estad-etiqueta" x="' + centro.toFixed(1) + '" y="' + (y - 5).toFixed(1) +
+          '" text-anchor="middle" font-size="9">' + esc(fmt(v, 2)) + '</text>');
+      }
+      piezas.push('<text class="estad-etiqueta" x="' + centro.toFixed(1) + '" y="' + (base + 15) +
+        '" text-anchor="middle" font-size="10">' + esc(periodo) + '</text>');
+    });
+
+    if (truncado) {
+      piezas.push('<text class="estad-etiqueta" x="' + (vbw / 2) + '" y="' + (vbh - 6) +
+        '" text-anchor="middle" font-size="10">Mostrando los 12 periodos mas recientes de ' +
+        esc(fmt(grupos.length, 0)) + '.</text>');
+    }
+    piezas.push('</svg>');
+    caja.innerHTML = piezas.join('');
+  }
+  CT.pintarGraficoEstadisticas = pintarGraficoEstadisticas;
+
   function abrirEstadisticas() {
     const dialog = el('dialog-estadisticas');
     if (!dialog) return;
@@ -4871,6 +4973,11 @@
     if (agrupa && !agrupa.dataset.bound) {
       agrupa.dataset.bound = '1';
       agrupa.addEventListener('change', pintarEstadisticas);
+    }
+    const metrica = el('estad-metrica');
+    if (metrica && !metrica.dataset.bound) {
+      metrica.dataset.bound = '1';
+      metrica.addEventListener('change', pintarGraficoEstadisticas);
     }
     const cerrar = el('estad-cerrar');
     if (cerrar && !cerrar.dataset.bound) {

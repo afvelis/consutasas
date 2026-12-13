@@ -1043,3 +1043,18 @@ body.modal-open #dialog-confirm-op {
   #hist-lista .opcard { max-width: 100%; overflow-wrap: anywhere; }
   #hist-lista { max-width: 100%; overflow-x: hidden; }
 }
+
+/* ============ ESTADÍSTICAS: GRAFICO DE BARRAS (SVG generado en app.js) ============ */
+
+/* El SVG se dibuja con ancho 100 % y viewBox (se adapta al ancho del modal) y el
+ * contenedor recorta: nunca abre scroll horizontal. `color` alimenta el
+ * `fill="currentColor"` de las barras y `--acc` es el acento de la app. */
+.estad-grafico {
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  margin: 8px 0 16px;
+  color: var(--acc, #4c8dff);
+}
+.estad-grafico svg { display: block; width: 100%; height: auto; }
+.estad-grafico .estad-etiqueta { fill: var(--muted, #93a1b4); }
