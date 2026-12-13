@@ -4376,6 +4376,9 @@
   }
 
   function afterLedgerMutation() {
+    // La barra de alertas vive ahora en <main> (global, fuera de las pestañas):
+    // se repinta en cada mutación del libro aunque el usuario no abra Cuentas.
+    renderAlertasCuentas();
     renderCuentas();
     renderBalance();
     renderHistorico();
@@ -4453,6 +4456,9 @@
     bindPersonas();
     bindHistorico();
     fillCurrencySelects();
+    // La barra de alertas es global y debe estar visible al abrir la app, sin
+    // esperar a que el usuario entre a Cuentas ni a que refresquen las tasas.
+    renderAlertasCuentas();
 
     let tab = null;
     try { tab = sessionStorage.getItem('ct_tab'); } catch (e) { /* sin sessionStorage */ }

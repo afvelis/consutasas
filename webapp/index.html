@@ -32,6 +32,16 @@
   </nav>
 
   <main>
+    <!-- Alertas de cuentas negativas: barra GLOBAL (visible en todas las pestañas desde
+         el arranque), sticky bajo la barra superior. Vive fuera de #tab-cuentas para que
+         aparezca aunque el usuario nunca abra Cuentas. La card queda oculta mientras no
+         haya alertas; el panel conserva su id (#alertas-panel) porque los botones de
+         aporte/flujo se bindean por delegación dentro de él. -->
+    <div class="card alertas-wrap alertas-sticky" id="alertas-wrap" hidden>
+      <div class="alertas-barra"><button type="button" id="alertas-toggle" class="alertas-toggle"><span id="alertas-resumen"></span> <span id="alertas-flecha" class="alertas-flecha">▼</span></button></div>
+      <div id="alertas-panel"></div>
+    </div>
+
     <!-- ============ 1) CASOS ============ -->
     <section id="tab-casos" class="tab active" aria-label="Casos">
       <div class="card">
@@ -115,23 +125,16 @@
     <!-- ============ 2) CUENTAS ============ -->
     <section id="tab-cuentas" class="tab" aria-label="Cuentas" hidden>
       <!-- Los 4 formularios de capital viven fuera de <main> (#dialog-capital-wrap),
-           para que el overlay no los atenúe: desde aquí solo se abre el modal. -->
-      <div class="card">
-        <h2>Capital</h2>
-        <button type="button" id="btn-capital" class="btn btn-primary btn-big">Movimientos de capital</button>
-      </div>
+           para que el overlay no los atenúe: desde aquí solo se abre el modal.
+           Fila de acciones compacta: solo el botón del modal y su explicación corta. -->
       <div id="cuentas-avisos"></div>
+      <div class="card acciones-cuentas">
+        <button type="button" id="btn-capital" class="btn btn-primary">Movimientos de capital</button>
+        <span class="muted">Ver movimientos y transferencias</span>
+      </div>
       <div id="cuentas-lista" aria-label="Tarjetas de cuentas"></div>
 
-      <!-- Alertas de cuentas negativas: barra colapsable. La card queda oculta mientras
-           no haya alertas, así no empuja «Editar apertura». El panel conserva su id
-           (#alertas-panel): los botones de aporte/flujo se bindean por delegación dentro. -->
-      <div class="card alertas-wrap" id="alertas-wrap" hidden>
-        <div class="alertas-barra"><button type="button" id="alertas-toggle" class="alertas-toggle"><span id="alertas-resumen"></span> <span id="alertas-flecha" class="alertas-flecha">▼</span></button></div>
-        <div id="alertas-panel"></div>
-      </div>
-
-      <div class="card">
+      <div class="card" id="card-editar-apertura">
         <h2>Editar apertura</h2>
         <div class="form2col">
           <div>
@@ -146,7 +149,7 @@
         <button type="button" id="cuentas-edit-ok" class="btn btn-primary btn-big">Guardar apertura</button>
       </div>
 
-      <div class="card">
+      <div class="card" id="card-agregar-cuenta">
         <h2>+ Agregar cuenta</h2>
         <form id="cuentas-form" novalidate>
           <label for="cu-nombre">Nombre</label>

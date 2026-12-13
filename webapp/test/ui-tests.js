@@ -1823,9 +1823,18 @@ try {
   check('1b layout Casos: pares/chips a todo el ancho (1/-1) y formulario izquierda / escenarios+resultado derecha',
     /body:not\(\.phone-mode\) #tab-casos > \.card:first-child\s*\{\s*grid-column: 1 \/ -1; min-width: 0;\s*\}/.test(stylesSrc) &&
     /body:not\(\.phone-mode\) #casos-escenario-card,\s*\n\s*body:not\(\.phone-mode\) #casos-resultado\s*\{\s*grid-column: 2; min-width: 0;\s*\}/.test(stylesSrc));
-  check('1b layout Cuentas: lista en columna 1 y formularios en columna 2 (avisos a todo el ancho)',
-    /body:not\(\.phone-mode\) #cuentas-lista\s*\{\s*grid-column: 1; grid-row: 2; min-width: 0;\s*\}/.test(stylesSrc) &&
-    /body:not\(\.phone-mode\) #tab-cuentas > \.card\s*\{\s*grid-column: 2; min-width: 0;\s*\}/.test(stylesSrc));
+  check('1b layout Cuentas: avisos + acciones de capital a todo el ancho, cuentas de dos en dos y formularios en las columnas 1 y 2 (sin la vieja regla que mandaba todo a la columna 2)',
+    /body:not\(\.phone-mode\) #cuentas-avisos,\s*\n\s*body:not\(\.phone-mode\) #tab-cuentas > \.acciones-cuentas\s*\{\s*grid-column: 1 \/ -1; min-width: 0;\s*\}/.test(stylesSrc) &&
+    /body:not\(\.phone-mode\) #cuentas-lista\s*\{\s*grid-column: 1 \/ -1;\s*display: grid;\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);\s*gap: 12px;\s*min-width: 0;\s*\}/.test(stylesSrc) &&
+    /body:not\(\.phone-mode\) #card-editar-apertura\s*\{\s*grid-column: 1; min-width: 0;\s*\}/.test(stylesSrc) &&
+    /body:not\(\.phone-mode\) #card-agregar-cuenta\s*\{\s*grid-column: 2; min-width: 0;\s*\}/.test(stylesSrc) &&
+    !/body:not\(\.phone-mode\) #tab-cuentas > \.card\s*\{\s*grid-column: 2/.test(stylesSrc));
+  check('1b layout Cuentas: alertas globales (sticky fuera de las pestañas) y card de capital como fila de acciones',
+    /<main>[\s\S]*id="alertas-wrap"[\s\S]*<section id="tab-casos"/.test(indexSrc) &&
+    /#alertas-wrap\.alertas-sticky\s*\{\s*position: sticky; top: 8px; z-index: 60;\s*\}/.test(stylesSrc) &&
+    /\.acciones-cuentas\s*\{\s*display: flex;\s*align-items: center;\s*gap: 12px;\s*flex-wrap: wrap;\s*\}/.test(stylesSrc) &&
+    /<div class="card" id="card-editar-apertura">/.test(indexSrc) &&
+    /<div class="card" id="card-agregar-cuenta">/.test(indexSrc));
   check('1b layout Balance: resumen/activos/pasivos/distribución en grid 2 columnas',
     /body:not\(\.phone-mode\) #balance-out\s*\{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);\s*\}/.test(stylesSrc));
   check('1b layout Histórico: filtros densos (col 1) + lista a todo el ancho (1/-1)',
