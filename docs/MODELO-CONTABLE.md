@@ -1,289 +1,315 @@
 # Modelo contable de ConsuTasas
 
+Este documento describe **lo que está construido hoy** en el libro de ConsuTasas: cómo se registra el dinero, cómo nacen las deudas, cómo se pagan y qué cálculos hace el sistema solo. Está escrito para que lo entienda alguien que no es contador.
+
+Fecha de referencia: **2026-12-13** (HEAD `52b5b6c`). Todo lo que figura acá existe en el código. Lo que no existe está marcado como **PENDIENTE** en la sección 15.
+
 ## 1. Que problema resuelve
 
-Haces arbitraje de divisas entre varios paises (Venezuela, Peru, Colombia, Chile, Panama, Mexico, Europa): recibes un pago en una moneda y entregas en otra, con un porcentaje de ganancia que tu defines. Cobras un 25 % de la plusvalia a favor de la persona que te manda el trade, y tambien haces operaciones personales al 0 %. Mezclas dinero personal con dinero del negocio. No eres contador.
+Haces arbitraje de divisas entre varios países (Venezuela, Perú, Colombia, Chile, México, Panamá, Europa): recibes un pago en una moneda y entregas en otra, con un porcentaje de ganancia que tú defines. Cobras una comisión sobre el volumen. De esa ganancia, un 25 % le corresponde a la persona que te manda el trade, y un 10 % del remanente es diezmo para la iglesia. Además mezclas dinero del negocio con dinero tuyo en las mismas cuentas.
 
-Este modelo tiene que responder cuatro preguntas, en cualquier fecha:
+El sistema tiene que responder cuatro preguntas, en cualquier fecha:
 
-| Pregunta | Como se responde |
+| Pregunta | Dónde se responde |
 |---|---|
-| Cuanto tengo y cuanto debo | Saldos por cuenta + saldos por persona |
-| Cuanto le debo a cada persona que me manda trades | Informe por persona (§9) |
-| Gane o perdi este mes | Corte mensual (§8) |
-| Los libros estan bien | Suma de todo = cero (§7d) |
+| ¿Cuánto tengo y cuánto debo? | Cuentas (§2) + personas (§3) + balance |
+| ¿Cuánto le debo a cada persona que me manda trades? | Informe por persona (§10) |
+| ¿Gané o perdí este mes? | Corte mensual (§9) |
+| ¿Los libros están íntegros? | Distintivo **Cuadre / Descuadre** + cadena de huellas del histórico |
 
-No se presenta a la autoridad fiscal. Se quiere igual que cumpla normas contables, porque un libro que cuadra es el unico que sirve para decidir.
+No es una contabilidad para presentar a la autoridad fiscal. Es un libro interno: sirve para decidir, para saber cuánto hay y para que una deuda no se pierda de vista.
+
+Dos principios que el sistema respeta en todo:
+
+- **No inventa datos.** Si falta una tasa, no valoriza y avisa. Si falta un nombre, no reparte: lo deja a la vista en «Sin asignar».
+- **Nada aparece ni desaparece.** Cada movimiento tiene una entrada y/o una salida; el dinero cambia de lugar o se convierte en deuda o en resultado.
 
 ## 2. Las cuentas
 
-Una cuenta es un lugar concreto donde hay dinero tuyo hoy. Son 15 cuentas reales, con saldo medido el 2026-12-11. Cada una de estas cuentas muestra ademas cuanto de su saldo es del negocio y cuanto tuyo (§6).
+Una cuenta es un lugar concreto donde hay dinero. El libro tiene **16 cuentas: 15 en uso y una archivada**. No hay una cuenta «del negocio» y otra «personal»: el negocio vive dentro de las mismas cuentas y se marca movimiento por movimiento (§6).
 
-| Moneda | Cuenta | Saldo 2026-12-11 |
+| Moneda | Cuenta | Qué es |
 |---|---|---|
-| USD | Zelle | 593 |
-| USD | Sobre de efectivo | 455 |
-| USD | Zinli | 20 |
-| USD | Panama | 0 |
-| USDT | Binance | 36 |
-| PEN | Peru | 1000 |
-| CLP | Chile | 336480 |
-| COP | Colombia | 0 |
-| MXN | Mexico | 0 |
-| EUR | Europa | 0 |
-| VES | Provincial | 0 |
-| VES | Mercantil | 0 |
-| VES | Banesco | 0 |
-| VES | Activo | 0 |
-| VES | Venezuela | 0 |
+| USD | Zelle | Cuenta principal en dólares |
+| USD | Efectivo USD (el sobre) | Billetes físicos; el único efectivo en uso |
+| USD | Zinli | Billetera en dólares |
+| USD | Panamá | Cuenta bancaria en dólares |
+| USD | Binance | Exchange; el libro lo lleva en USD |
+| PEN | Perú | Cuenta principal en soles |
+| COP | Colombia | Cuenta principal en pesos colombianos |
+| CLP | Chile | Cuenta principal en pesos chilenos |
+| MXN | México | Cuenta principal en pesos mexicanos |
+| EUR | EUR | Cuenta principal en euros |
+| VES | Provincial | Cuenta de paso en bolívares (principal) |
+| VES | Mercantil | Cuenta de paso en bolívares |
+| VES | Banesco | Cuenta de paso en bolívares |
+| VES | Activo | Cuenta de paso en bolívares |
+| VES | Venezuela | Cuenta de paso en bolívares |
+| VES | Efectivo VES | **Archivada**; no se usa para operar |
 
-Dos hechos que el modelo tiene que respetar:
+Tres hechos que el modelo respeta:
 
-- **Las cinco cuentas en bolivares estan siempre a cero.** Son cuentas de paso: el dinero entra y sale. Nunca tienes bolivares en efectivo. Si una aparece con saldo, no es una ganancia: es un movimiento a medias.
-- **El sobre es el unico efectivo que tienes.** Son dolares fisicos dentro de un sobre. Se cuenta como cuenta, con su saldo, no como caja aparte.
+- **Las cinco cuentas activas en bolívares están siempre a cero.** Son cuentas de paso: el dinero entra y sale. Si una aparece con saldo, no es una ganancia: es un movimiento a medias. (La sexta cuenta en bolívares, Efectivo VES, está archivada.)
+- **El sobre es el único efectivo en uso.** Son dólares físicos dentro de un sobre. Se cuenta como una cuenta más, con su saldo, no como una caja aparte.
+- **Binance se lleva en USD en el libro.** El sistema no tiene una moneda USDT separada: dólar y USDT se tratan 1 a 1.
 
-Referencias de control:
+El saldo de una cuenta no se cambia reescribiendo un número: sale de sumar sus movimientos. La apertura es un asiento fechado (§13). Los saldos de hoy no se copian en este documento porque cambian con cada movimiento; se leen en la pestaña Cuentas.
 
-| Concepto | Valor |
-|---|---|
-| Patrimonio total medido | 1.728,64 USD |
-| Tasas usadas en esa medicion | snapshot 2026-11-26 |
-| Antiguedad de esas tasas | 15 dias |
-| Capital inicial declarado por ti | 2.000 USD |
-| Diferencia | 271,36 USD |
+## 3. Las personas (por pagar / por cobrar)
 
-Esa diferencia de 271,36 USD **no se puede explicar hoy**: no habia registro, asi que no se sabe si fue perdida, gasto o retiro. El modelo no debe inventarle una causa; debe dejarla como diferencia a explicar cuando exista historial.
-
-**Restriccion operativa real:** para Binance solo usas Provincial y Mercantil. Vender bolivares para comprar USDT solo desde Provincial; comprar bolivares vendiendo USDT puede usar Mercantil. Decision tomada: el sistema **avisa, no prohibe**.
-
-## 3. Las personas
-
-Una persona es una contraparte: alguien con quien tienes una deuda pendiente, en cualquier direccion. Una sola lista, con saldo y signo.
+Una persona es una contraparte: alguien con quien tienes una deuda pendiente, en cualquier dirección. **El saldo no se guarda aparte: se calcula del libro cada vez.** Por eso el informe y la lista nunca muestran cifras distintas.
 
 | Signo del saldo | Significado |
 |---|---|
-| Positivo | Le debes tu (ej. el 25 % acumulado de Chiqui) |
-| Negativo | Te debe a ti (ej. el contador que se llevo bolivares, la persona de Peru cuyo encargo pagaste) |
+| Positivo | Le debes tú (por pagar) |
+| Negativo | Te debe a ti (por cobrar) |
+| Cero | Nada pendiente (no aparece en la lista) |
 
-Los cuatro casos reales:
+**El reparto es por persona, no un número global.** Cada trade guarda el nombre de quien lo mandó (`meta.case.terceroNombre`). Con ese nombre se arma el saldo:
 
-- **Chiqui.** Es la persona con la que trabajas siempre; la buscas por ese nombre cuando vas a pagarle. Su saldo es el 25 % de la plusvalia de los trades que **ella** manda. Se acumula mes a mes. No se paga automatico: se paga cuando ella lo pide. Tiene que poder pedir un informe verificable y recibirlo (§9).
-- **El contador.** Le prestas bolivares y te repone despues en USDT, en USD en efectivo o en los mismos bolivares. Mientras no reponga, te debe a ti.
-- **La persona de Peru.** Le pagas cosas en Venezuela con bolivares de tu cuenta; ella decide si te paga por Chile o por Colombia. El dinero esta "en transito": tu ya lo pagaste, ella lo tiene. Contablemente es una **cuenta por cobrar** (plata que salio de tu bolsillo y todavia no volvio), no un gasto.
-- **La iglesia.** El diezmo es una **deuda con la iglesia**, no un fondo propio. Se acumula en el sistema y se paga cuando se junta. Su saldo es positivo (le debes), igual que Chiqui. Al pagar, sale de la cuenta elegida y el saldo baja.
+- **Chiqui (o cualquier nombre).** Acumula el 25 % de la ganancia de los trades que **ella** manda. Se acumula mes a mes y no se paga automático: se paga cuando ella lo pide.
+- **Iglesia.** Es la persona fija que acumula el diezmo. No es un fondo tuyo: es una deuda con la iglesia (§4).
+- **Sin asignar.** Es el cajón donde cae un trade que tiene tercero pero **no tiene nombre**. La deuda no desaparece: queda a la vista y se puede informar, pero no se sabe de quién es.
+- **Cualquier otro nombre.** Acumula su propio 25 %.
 
-**Regla clave: un prestamo no es un gasto.** Un prestamo es dinero que te deben y que va a volver. Si se registra como gasto, el margen del mes miente: pareces mas pobre de lo que eres y el resultado del mes queda mal.
+**Por cobrar:** hoy un saldo negativo solo puede nacer de un **sobrepago** (pagaste más de lo que debías). Los préstamos, que son la otra forma de tener dinero a favor, todavía no existen (§15); por eso el panel separa «por pagar» y «por cobrar», pero la segunda sección se llena solo con sobrepagos.
 
-**Como se paga a Chiqui (y como se paga el diezmo).** El dinero para pagar el 25 % y el diezmo **ya esta** en las cuentas del sistema, porque salio de las ganancias. Las dos son deudas, no reservas propias del usuario: el 25 % es una deuda con una persona concreta y el diezmo es una deuda con la iglesia. Mientras no se pague, el dinero sigue en la cuenta y la deuda sigue registrada: el saldo de Chiqui queda en positivo y no se toca ninguna otra cosa. Al pagar, sale de la cuenta que elijas y el pasivo reservado baja por el mismo monto. No aparece ni desaparece dinero: se mueve de lugar y se cancela la deuda.
+El saldo de una persona se calcula en dólares. Cuando se paga en otra moneda, el pago se convierte con la tasa de ese movimiento (§5).
 
-## 4. Los prestamos
+## 4. Como nace una deuda: el 25 % y el diezmo
 
-Un prestamo es dinero que sale de tu cuenta y que va a volver. Nunca es un gasto (§3): si se registra como gasto, el margen del mes miente. Se puede prestar a **cualquier persona**, no solo al contador.
+En el momento del trade nacen **dos deudas, en dólares**:
 
-Hay **dos tipos** de prestamo, y hay que elegir uno al crear el prestamo:
-
-**Tipo A - tasa fija: la deuda queda cerrada el dia que prestas.** Prestas 10.000 bolivares y fijas la tasa en 1.000 bolivares por dolar, asi que la deuda son 10,00 USD. Se define desde el principio en que se cobra: dolares en efectivo o USDT. La deuda **no cambia** aunque el bolivar se mueva despues. Si el bolivar se derrumba tu ganas; si se dispara pierdes; pero se pacto y no se renegocia.
-
-**Tipo B - tasa abierta: la deuda se cierra el dia que cobras.** Pagas 20.000 bolivares de un condominio por otra persona. La deuda queda en 20.000 bolivares. Esa persona decide si paga por Peru o por Colombia. El dia que cobras, conviertes 20.000 bolivares a la tasa de ese dia y le dices cuanto tiene que depositar; el dinero entra por esa cuenta. Aqui no fijaste nada al prestar: fijas la tasa el dia que cobras. Eso es un arbitraje.
-
-**Los tres datos que guarda todo prestamo:**
-
-| Dato | Tipo A | Tipo B |
+| Concepto | Fórmula | Ejemplo con una ganancia de 70 |
 |---|---|---|
-| Que salio de tu cuenta | 10.000 bolivares | 20.000 bolivares |
-| En que se convierte la deuda | 10,00 USD, fijado | 20.000 bolivares, abierto |
-| En que se espera cobrar | USD efectivo o USDT | PEN o COP, lo decide la otra persona |
+| Ganancia del trade (base) | `max(plusvalía, 0)` | 70,00 |
+| 25 % de quien manda el trade | base × 0,25 | 17,50 |
+| Diezmo (iglesia) | (base − 25 %) × 0,10 | 5,25 |
+| Neto para ti | base − 25 % − diezmo | 47,25 |
 
-**El resultado del prestamo.** Al cobrar, el sistema compara lo que salio (valorado en USD el dia que salio) con lo que entro. La diferencia es **ganancia o perdida del prestamo**, y se registra como resultado propio del prestamo, no como ingreso de una operacion normal. Ejemplo:
+La ganancia del trade es, en un trade normal, **la comisión que cobras sobre el volumen**. Si cambias 1.000 USD y cobras un 7 %, la ganancia son 70 USD. De esos 70, el 25 % (17,50) es de quien te mandó el trade, y el 10 % de lo que queda (5,25) es diezmo.
 
-| Momento | Dolar | Los 20.000 Bs valen | Resultado |
-|---|---|---|---|
-| Prestamo | 1.000 | 20 USD | — |
-| Cobro, un mes despues | 1.250 | 16 USD | Pierdes 4 |
-| Cobro, si el dolar baja | 800 | 25 USD | Ganas 5 |
+> **La deuda nace en dólares el día del trade y no se revaloriza.** Aunque el pago se haga en bolívares, la deuda no sube cuando el bolívar se devalúa: la pérdida por devaluación la asume el usuario. No hay revaluación del pasivo.
 
-**Estado del prestamo:** pendiente (no ha vuelto) o cobrado. Mientras este pendiente, aparece en la lista de personas con saldo **negativo** (te debe a ti), segun §3.
+> **El 25 % se debe siempre que el trade tenga ganancia, aunque tu tesorería esté en pérdida.** Ejemplo: un trade deja 100 de ganancia, así que debes 25. Si al mismo tiempo tus bolívares se devaluaron y perdiste 500, igual debes 25: la persona que manda el trade no maneja tus cuentas ni tus pérdidas.
 
-**Como se registra un prestamo (confirmado):**
+> **El diezmo es deuda con la iglesia, no una reserva propia.** Se acumula y se paga cuando se junta. Mientras no se pague, el dinero sigue en tu cuenta y la deuda sigue registrada.
 
-- Se registra **en bolivares del dia**. Ejemplo: anota "contador me debe 10.000 bolivares = 10 USDT".
-- Desde el principio se fija **en que se cobra**: 10 USDT, o 10 USD en efectivo. La persona sabe desde el primer momento que debe devolver dolares, no bolivares.
-- Si presta en **otra moneda**, cobra **esa misma moneda**. La tasa no importa.
-- **Excepcion - Chiqui.** A ella si le entregas bolivares y te los devuelve en **bolivares**, el mismo dia o al dia siguiente, **a la tasa del dia de la devolucion**. Es el unico caso en que un prestamo en bolivares se cobra en bolivares.
+**Cuando no hay ganancia**, la base es 0 y por lo tanto el 25 % y el diezmo son 0. La base nunca es negativa: `base = max(plusvalía, 0)`. Si el trade se registró con pérdida, el neto queda negativo (§14).
 
-## 5. Las tres patas
+El motor guarda el valor exacto de cada deuda y redondea solo al mostrar. La comisión se muestra a centavos y el diezmo a milésimos; por eso la suma de las líneas de un informe puede diferir en centavos del total (§14).
 
-Una **pata** es un lado de una operacion. La regla es unica: toda operacion tiene patas y **suman cero**. Nada aparece ni desaparece; solo cambia de lugar o se convierte en resultado.
+## 5. Los pagos (parciales y en cuotas)
 
-| Pata | Que es | Donde va |
-|---|---|---|
-| 1 | Lo que sale de una cuenta tuya | Sale de esa cuenta |
-| 2 | Lo que entra a otra cuenta tuya | Entra a esa cuenta |
-| 3 | La diferencia | Ganancia (positiva) o Perdida (negativa) |
+Un pago a una persona es un movimiento de salida (`withdrawal`) con `meta.person`. **No es un gasto: baja la deuda.** El dinero sale de la cuenta elegida y la deuda de la persona disminuye en su equivalente en dólares.
 
-Las patas pueden estar en monedas distintas. Para poder compararlas, cada pata se valora en USD usando la tasa registrada en el movimiento. El cuadre exacto, al centavo, es **por moneda**: dentro de cada moneda, lo que sale y lo que entra cuadran. Sumar cuentas de monedas distintas sin valorarlas no es una comprobacion valida.
+**Se admite pago parcial.** Si debes 100, puedes pagar 50 y quedan 50 pendientes.
 
-Ejemplo verificado con el motor, sobre una plusvalia de 310,95:
+**Se admiten cuotas desde varias cuentas.** El modal «Pagar a…» deja cargar varias cuotas, cada una desde la cuenta que elijas:
 
-| Concepto | Monto | Como se obtiene |
-|---|---|---|
-| Plusvalia | 310,95 | Lo que ganas entre lo que entregas y lo que recibes, valorado en USD |
-| Tercero (25 %) | 77,74 | 25 % de la plusvalia |
-| Diezmo | 23,321 | 10 % del remanente **despues** de restar el tercero, no 10 % de la base |
-| Neto para ti | 209,889 | 310,95 − 77,74 − 23,321 |
+1. Cada cuota se acumula **en memoria** y se ve en pantalla con su cuenta y su equivalente en dólares.
+2. Al pulsar «Confirmar pago» se registran **todas** las cuotas como movimientos `withdrawal` con `meta.person`.
+3. «Recalcular» vacía las cuotas cargadas y no deja rastro en el libro.
+4. Cerrar o cancelar la ventana tampoco escribe nada.
 
-Esa cascada ya funciona en el motor. Cuando no hay tercero, el paso del tercero vale cero y la cascada sigue igual.
+**Conversión a dólares.** La deuda está en USD; cada cuota sale en la moneda de su cuenta y se convierte con la tasa de ese movimiento (`out.rateAt`). Por eso un pago de 3.500 bolívares a 100 Bs/USD descuenta 35 USD, no 3.500 dólares. El saldo de la persona y el pasivo global del balance bajan por el valor en dólares del pago.
 
-**Confirmado por ti: el 25 % se calcula sobre la plusvalia BRUTA del trade**, el total generado, no sobre la plusvalia neta de gastos. De tu resto sale el diezmo; cualquier otro costo sale de tu ganancia.
+**El histórico no se borra.** Los pagos quedan en el libro y se muestran siempre en el informe y en el historial, aunque la deuda ya esté en cero.
 
-**Cuando hay perdida**, la tercera pata es negativa y aparece como perdida. No hay casos especiales, ni formulas alternativas, ni excepciones por moneda.
+**Imputación por nombre.** Hoy 'Iglesia' descuenta diezmo y cualquier otro nombre descuenta el 25 %. Un pago **no dice a qué concepto va**: si quieres pagar el 25 % y el diezmo, tienes que hacer dos pagos con nombres distintos. Esa limitación está en §15.
 
-**Regla de la perdida: la base es `base = max(plusvalia, 0)`.** La plusvalia es la ganancia de la operacion; si esa resta da negativa, se toma como 0. Si la plusvalia es cero o negativa, la base es 0 y por lo tanto **tercero = 0 y diezmo = 0**. La plusvalia no depende de que haya comision: una operacion Zelle con comision 0 % igual genera plusvalia por el margen, y en la entrega fijada la plusvalia la fija el usuario. El 25 % y el diezmo solo nacen de plusvalia positiva: si no ganaste, no hay nada que repartir ni que reservar.
+Si pagas de más, el saldo de la persona queda negativo y pasa a la sección «Por cobrar».
 
-Esta regla **ya esta implementada en el motor** (`Math.max(plusvalia, 0)` en cada rama de calculo) y se verifico ejecutandolo: con plusvalia positiva la cascada cuadra al centavo (base − tercero − diezmo = neto). Lo que todavia no cuadra es la fila cuando hay perdida (§11, defecto extra).
+## 6. Negocio y personal
 
-## 6. Personal y negocio
+Todas tus cuentas son tuyas. El dinero del negocio no está en una cuenta aparte: vive dentro de las mismas cuentas. Por eso **la marca no va en la cuenta: va en cada movimiento** (`meta.ambito`), con dos valores posibles: negocio o personal.
 
-Todas tus cuentas son personales: son tuyas y las usas para mover dinero tuyo y dinero ajeno. El dinero del negocio no esta en una cuenta aparte, vive dentro de las mismas cuentas. Por eso la marca no va en la cuenta: va en **cada movimiento**. Un solo campo, con dos valores posibles: negocio o personal.
+Cada cuenta muestra tres cifras:
 
-**Reparto por cuenta.** Cada cuenta muestra dos cifras:
-
-| Cifra | Que es |
+| Cifra | Qué es |
 |---|---|
-| Saldo total fisico | El dinero que hay de verdad en esa cuenta |
+| Saldo | El dinero que hay de verdad en esa cuenta |
 | De eso, del negocio | La parte de ese dinero que pertenece al negocio |
+| Tuyo | La diferencia: tu parte personal |
 
-La diferencia entre las dos es tu parte personal. Ejemplo:
+El cálculo es una suma de movimientos, no una estimación:
 
-```
-Zelle
-  Tiene        593,00 USD
-  Del negocio  500,00
-  Tuyo          93,00
-```
+> saldo del negocio de una cuenta = entradas marcadas negocio − salidas marcadas negocio
 
-El calculo es una suma, no una estimacion:
+Los cruces entre las dos mitades son movimientos fechados:
 
-> saldo del negocio de una cuenta = suma de las entradas marcadas negocio − suma de las salidas marcadas negocio
-
-Los cruces entre las dos mitades son siempre movimientos fechados:
-
-| Movimiento | Que significa | Efecto |
+| Movimiento | Qué significa | Efecto |
 |---|---|---|
-| Dinero personal que entra a la parte del negocio | Aporte de capital | El capital del negocio sube; no es ingreso |
+| Dinero personal que entra al negocio | Aporte de capital | Sube el capital del negocio; no es ingreso |
 | Dinero del negocio que pasa a tu parte | Retiro | Sale del negocio; no es gasto |
-| Dinero que se mueve entre dos cuentas personales | Nada del negocio | Queda fuera y no toca el margen |
+| Dinero que se mueve entre dos cuentas personales | Nada del negocio | Queda fuera y no ensucia el margen |
 
-El tercer caso es el que hay que proteger: mandas plata a tu mujer en Colombia al 0 %. Eso no es una operacion del negocio, no genera ingreso ni gasto, y **no debe ensuciar el margen** (el margen es la ganancia real del negocio en el periodo). Si se registra como operacion del negocio, el mes miente dos veces: infla el volumen y ensucia el resultado.
+**Los trades son siempre del negocio.** Un movimiento sin marca (o con una marca desconocida) **no se reparte**: cae en «Sin clasificar» y se muestra en la cuenta. El sistema no le inventa un dueño.
 
-**Limitacion honesta:** el reparto refleja lo que el usuario declara, no lo que el programa adivine. Si mete dinero propio sin registrarlo, el sistema no lo detecta.
+**Si una parte queda negativa**, el signo solo no se entiende; por eso la pantalla lo explica con una línea aparte:
 
-## 7. Las cinco alertas
+- «Usaste del negocio»: tu parte personal quedó negativa porque el negocio te financió.
+- «El negocio usó de lo tuyo»: la parte del negocio quedó negativa porque tú la financiaste.
 
-| Alerta | Cuando salta | Que dice el sistema |
+**Limitación honesta:** el reparto refleja lo que declaras en cada movimiento. Si entra dinero propio sin registrarlo, el sistema no lo adivina.
+
+## 7. La tesoreria: coste promedio, variaciones y descubiertos
+
+La tesorería responde: ¿cuánto vale lo que tengo en cada cuenta y cuánto gané o perdí por tenerlo? Usa el método del **coste promedio ponderado**, cuenta por cuenta. No es FIFO ni LIFO: cada entrada suma unidades y su coste en dólares; cada salida resta al coste promedio del momento.
+
+| Campo | Qué significa |
+|---|---|
+| `units` | Unidades que hay, **con signo**. Negativo = debes unidades (descubierto) |
+| `costUsd` | Lo que costaron esas unidades, **con signo**. En un corto, negativo |
+| `avgRate` | Tasa media de coste (`units ÷ costUsd`). Solo en largo; en corto no hay precio de compra |
+| `marketUsd` | Valor de hoy: unidades ÷ tasa actual. Si las unidades son negativas, es deuda |
+| `unrealized` | No realizada: `marketUsd − costUsd` |
+| `realized` | Realizada: lo que ya se cerró |
+
+**Largo (tienes existencias).** Una salida realiza `valor de venta − coste promedio de lo vendido`. Ejemplo: compraste 1.000 PEN a 4 PEN/USD (coste 250 USD); vendes 400 PEN a 3,5 PEN/USD (114,29 USD). El coste de esos 400 era 100 USD, así que realizas **+14,29 USD**.
+
+**Corto o descubierto (entregas lo que no tienes).** Una salida sin existencias **no es una ganancia: es una deuda**. Al abrirse no se realiza nada. Se realiza al cubrirse: `lo que cobraste al vender el corto − lo que pagaste por recomprarlo`. Ejemplo: entregas 500 VES que no tenías a 100 Bs/USD (cobras 5 USD); después compras 500 VES a 120 Bs/USD (pagas 4,17 USD). Realizas **+0,83 USD**.
+
+**Los avisos de descubierto se emiten al final**, mirando cómo termina la cuenta. Si abres un corto y lo cubres en la misma pasada, no queda un aviso falso.
+
+**La apertura heredada sin tasa** (`acc.opening`, un número suelto de cuentas viejas) se valora a la tasa actual y **avisa**. No se ignora en silencio. Si la tasa de una moneda falta, el valor de mercado queda vacío y avisa; no se cuenta como cero.
+
+## 8. Compensar un descubierto
+
+Compensar es comprar la moneda que debes. **No es un movimiento especial:** se registra un `exchange` normal con `meta.compensacion = true`.
+
+- Entra a la cuenta descubierta la moneda que se debía.
+- Sale de la cuenta que paga el dinero con que se compra.
+- La tasa es la real y se puede editar.
+- La diferencia la calcula el motor como variación realizada.
+
+Se puede **compensar parcialmente**: bajas el monto y el resto queda como deuda. Si la cuenta de pago no alcanza, el botón «Compensar» queda bloqueado con un aviso y no se registra nada a medias.
+
+## 9. El corte mensual y las tasas de cierre
+
+El corte responde: ¿cómo fue el mes? Se abre desde **Histórico → Corte mensual** y tiene tres bloques:
+
+| Bloque | Qué muestra |
+|---|---|
+| Resultado del mes | Trades, volumen, base, 25 %, diezmo y neto |
+| Tesorería del mes | Valor al inicio, valor al cierre, variación no realizada, realizada y total |
+| Pendiente al cierre | Tercero pendiente, diezmo pendiente y personas con saldo |
+
+**La variación del mes es la diferencia de la NO REALIZADA entre inicio y cierre**, no la del valor de mercado. Razón: si compras moneda durante el mes, el valor de mercado sube por el capital que aportaste; contarlo como resultado confunde aportar con ganar. La no realizada solo se mueve con la tasa. La realizada es la diferencia de lo ya cerrado, y el total es no realizada + realizada.
+
+**Tasas de cierre mensuales automáticas.** Mientras corre el mes, la app guarda la última tasa del mes en la clave de ese mes; al terminar queda la del último día. Al hacer el corte, valora el inicio con la tasa del **mes anterior** y el cierre con la del **mes**. Si falta alguna, usa la tasa actual y **avisa**. El corte muestra de qué fecha es cada tasa. Si miras el mes en curso, el «cierre» es la última tasa guardada, no una tasa futura.
+
+**Cerrar el mes es manual y bloquea los movimientos de ese mes.** El botón «Cerrar mes» guarda el cierre y, desde ese momento, no se aceptan movimientos con fecha de ese mes. No es automático a propósito: cerrar un mes es una decisión, no un efecto de pasar la fecha. La barra de avisos recuerda el mes anterior sin cerrar.
+
+## 10. Los informes
+
+Hay dos informes de persona, según a quién se le deba:
+
+| Informe | Qué muestra |
+|---|---|
+| Quien manda el trade | Fecha, par, **monto origen / entregado** (los dos en su moneda nativa) y su **comisión generada**. No muestra «25 %» |
+| Iglesia (diezmo) | Fecha, par, base, **costos (la comisión 25 %)** y diezmo, con **acumulado del mes** y **total acumulado** |
+
+Los dos tienen el botón **Pagar** arriba y el **histórico de pagos siempre visible**, aunque ya no se deba nada. Las cifras salen del mismo cálculo que la lista de personas: el informe no recalcula por su cuenta.
+
+En el panel de Personas hay un botón **«Historial de pagos»** que permite ver los pagos de cualquiera, **con saldo 0 incluido**, y filtrar por persona. Muestra fecha, persona, monto, cuenta y el equivalente en dólares, con el total al pie.
+
+## 11. Las estadisticas
+
+El botón **«Estadísticas»** de Histórico agrupa por **día, mes o año** y muestra, por periodo: trades, volumen, base, 25 %, diezmo y neto, con una fila de totales.
+
+El gráfico es de **barras en SVG puro**, sin librerías, y tiene un **selector de métrica**: neto, volumen, base, comisión o diezmo. Se muestran hasta 12 barras para que las etiquetas se lean.
+
+Solo entran las operaciones con su caso guardado (`meta.case`). Las operaciones migradas de la versión vieja no entran (§15).
+
+## 12. Las alertas y su regla de oro
+
+Arriba de todo hay una **barra compacta de una línea** con el resumen y un botón **Ver** (por ejemplo, `⚠ 2 alertas de cuenta · Ver`). Si no hay nada que avisar, la barra no aparece. «Ver» abre un **modal** con las tarjetas.
+
+| Alerta | Estado | Qué hace |
 |---|---|---|
-| a) Saldo insuficiente | Una salida deja una cuenta por debajo de cero | Ya existe y funciona |
-| b) Movimiento sin contrapartida | Algo entra o sale sin que se sepa de donde | Nada entra ni sale sin decir de donde |
-| c) Superavit sin origen | Entra dinero que no salio de ninguna cuenta del negocio | "Entraron N USDT al negocio que no salieron de ninguna cuenta del negocio; los aportas como capital o los retiras?" |
-| d) No cuadra | La suma de todos los saldos no da cero | Algo esta mal: hay una pata sin registrar o un monto mal puesto |
-| e) El sobre en negativo | El sobre de efectivo queda por debajo de cero | Se permite y se avisa en rojo: un sobre fisico no entrega billetes que no tiene |
+| Cuenta en negativo | Construida | Dice cuánto falta y ofrece **Registrar aporte** o **Flujo interno**; los dos abren el modal de capital |
+| Mes anterior sin tasa de cierre | Construida | Aviso informativo, sin botón: el corte de ese mes usará la tasa de hoy |
+| Mes anterior sin cerrar | Construida | Recuerda que cerrarlo bloquea registrar movimientos de ese mes |
+| Superávit sin origen | **PENDIENTE** | Dinero que entra al negocio sin salir de una cuenta tuya. No existe todavía (§15) |
+| Operación sin cuenta | **PENDIENTE** | Hoy se puede guardar con «externo (sin cuenta)» y no hay aviso (§15) |
 
-La alerta (b) es una decision tomada: si registras una operacion sin elegir cuenta de entrada o de salida, el sistema **NO impide guardarla**, pero avisa: "esta operacion no toco ninguna cuenta, el dinero no se movio". Se avisa y no se bloquea porque hay dias en que todavia no se sabe por donde entro el dinero, y bloquear obligaria a inventar una cuenta.
+> **Regla de oro: un aviso debe desaparecer cuando su problema desaparece.** Las alertas se calculan cada vez desde el estado actual; no hay botón de «ya lo vi» ni un pendiente que se cierre a mano. Si el saldo vuelve a cero, el aviso desaparece. Cuando la causa deja de existir, el aviso desaparece. Un aviso que sobrevive a su causa enseña a ignorar los avisos.
 
-La alerta (c) es un caso real: aparece dinero en el negocio que no viene de ninguna cuenta tuya. Solo hay dos respuestas legitimas, aportarlo como capital o retirarlo; el sistema no elige por ti, pregunta.
+Los avisos del mes anterior solo miran el **mes inmediatamente anterior**; un mes más viejo sin cerrar no aparece en la barra (§14).
 
-La alerta (d) es la red de seguridad de todo el modelo: si toda operacion tiene patas que suman cero, la suma de todos los saldos —cuentas y personas, con signo— tiene que dar **cero**. Si no da cero, no es un redondeo: es un error de registro.
+## 13. El saldo inicial
 
-La alerta (e) es sobre el sobre de efectivo, y la decision es **permitir y avisar, nunca bloquear**. El sobre **puede** quedar negativo: el sistema lo permite y lo marca en rojo. Un sobre fisico no puede entregar billetes que no tiene, asi que un saldo negativo **no** significa que falte dinero: significa que falta un registro. Hay tres casos posibles: (1) se entrego de mas; (2) un pago salio de dos cuentas y se cargo todo al sobre; (3) se registro la salida antes que la entrada.
+El saldo inicial de cada cuenta es **un asiento más del libro**: tipo `opening`, con fecha y encadenado. Lo que se guarda no es un número suelto que se pueda reescribir: es un movimiento.
 
-Aqui hay un detalle que hay que decir claro: las patas pueden estar en monedas distintas. Para poder compararlas, cada pata se valora en USD usando la tasa registrada en el movimiento. El cuadre exacto, al centavo, es **por moneda**: dentro de cada moneda, lo que sale y lo que entra cuadran. Sumar cuentas de monedas distintas sin valorarlas no es una comprobacion valida.
+Para ajustar el saldo, la pantalla pide el saldo que debería haber. Al guardar, la app calcula la diferencia y postea **un asiento por la diferencia**:
 
-### Los pendientes de compensar
+- Si el saldo sube: un asiento `opening` por la diferencia.
+- Si el saldo baja: un `withdrawal` por la diferencia (una apertura solo puede sumar).
 
-**Los pendientes no son avisos que pasan: son una lista.**
+El asiento queda en el histórico con su fecha y su huella. **La cadena de huellas** funciona así: cada movimiento lleva una huella calculada con su contenido y la huella del movimiento anterior. Si alguien cambia un monto, la huella deja de coincidir y la cadena se rompe a la vista. El saldo inicial ya no queda fuera de esa cadena (salvo la apertura heredada de cuentas viejas, que se trata en §14).
 
-Una alerta que aparece y desaparece se olvida. Por eso las alertas de los tipos (b), (c) y (e) —operacion sin cuenta, superavit sin origen y cuenta en negativo— no son mensajes sueltos: se acumulan en un panel de **Pendientes de compensar**, con un contador visible en la cabecera (por ejemplo "3 pendientes"). El usuario las encuentra cada vez que entra, hasta que dejan de existir.
+Las cuentas viejas todavía pueden traer `acc.opening` como número suelto; la tesorería lo valora a la tasa actual y avisa (§14).
 
-| Pendiente | Se resuelve cuando |
-|---|---|
-| El sobre esta en −45 | Se registra de donde salieron esos 45 |
-| Esta operacion no toco ninguna cuenta | Se le asigna la cuenta |
-| Entraron 400 USDT sin origen | Se aportan como capital o se retiran |
+## 14. Defectos conocidos que quedan
 
-**Regla confirmada: el pendiente se borra SOLO cuando el problema ya no existe.** No hay boton de "cerrar" ni de "ya lo vi": si el saldo vuelve a cero o se asigna la cuenta, el pendiente desaparece por si mismo. Asi no depende de que el usuario se acuerde de limpiarlo.
-
-## 8. El corte mensual
-
-> **El diezmo es un pasivo reservado, no un gasto operativo.** Un pasivo reservado es plata apartada que hay que entregar y que por tanto ya no es tuya, aunque siga en tu cuenta. En el caso del diezmo, ese pasivo es una **deuda con la iglesia**; el resto de los pasivos reservados son deudas con personas concretas (por ejemplo, el 25 % de Chiqui). Un gasto operativo es lo que te cuesta operar (comisiones, envios, transporte). Por eso el diezmo **no** se mezcla con los egresos: en el corte va **arriba y aparte**, en su propia linea, porque es deuda con la iglesia que hay que entregar. Si se suma a los egresos, el resultado del mes parece mejor de lo que es.
-
-Un corte mensual es el resumen de un mes concreto. Son seis numeros, ni uno mas:
-
-| Numero | Que mide |
-|---|---|
-| Ingresos del mes | Todo lo que entro como ingreso del negocio |
-| Egresos del mes | Lo que salio como gasto operativo del negocio (sin el diezmo) |
-| Resultado | Ganancia o perdida del mes |
-| 25 % acumulado pendiente a esa fecha | Lo que se debe a Chiqui y a las demas personas que mandan trades |
-| Diezmo acumulado pendiente | **Pasivo reservado**, no gasto: deuda con la iglesia acumulada y todavia no saldada |
-| Volumen movido | Cuanto dinero paso por tus manos, aunque no fuera tuyo |
-
-Volumen no es ganancia: mover mucho dinero en un mes no dice nada del resultado. Se informa igual, porque mide el tamano de la operacion.
-
-**Hoy nada de esto existe.** `accountBalance` (engine.js:1294) no acepta fechas y no hay ninguna funcion con rango de fechas en el motor. Todo lo que hay es un saldo a hoy, sin periodo.
-
-## 9. El informe por persona
-
-El informe responde una pregunta concreta: cuanto le debes a esta persona entre estas dos fechas, y como se llego a ese numero. Ejemplo (cifras ilustrativas):
-
-```
-Chiqui - del 1 al 30 de noviembre
-  Trades registrados        25
-  Plusvalia generada        25,00 US$
-  Tu 25 %                    6,25 US$
-  Pagado                     0,00
-  Pendiente                  6,25 US$
-```
-
-Cada linea se puede verificar: los trades registrados son una lista con nombre y fecha, la plusvalia es la suma de esos trades, el 25 % se calcula sobre esa suma, lo pagado son los pagos registrados, y lo pendiente es la resta. Chiqui puede pedir el informe y comprobar linea por linea que no hay nada inventado.
-
-Para que esto exista hace falta que cada operacion sepa **quien** la mando. Hoy no lo sabe (§11, defecto 1).
-
-## 10. El asiento de saldo inicial
-
-Un **asiento** es una linea del libro: fecha, cuentas que toca, montos y motivo. Hoy la apertura de cada cuenta es un simple numero editable (app.js:3459, `acc.opening = v`) que cambia el saldo sin registro, sin fecha, sin hash y sin romper `verifyChain`.
-
-Consecuencia: se puede mover el saldo de una cuenta y el libro sigue diciendo que esta integro. `verifyChain` comprueba que la cadena de asientos no fue alterada; la apertura editable queda fuera de esa cadena, asi que es un hueco por donde se puede cambiar el pasado sin dejar rastro.
-
-Debe pasar a ser un **asiento fechado y encadenado, una sola vez**:
-
-> Saldo inicial al 2026-12-11: Zelle 593, Sobre 455, Zinli 20, Binance 36, Peru 1000 PEN, Chile 336480 CLP, resto 0.
-
-Encadenado significa que el asiento lleva una huella (hash) calculada sobre su contenido mas la huella del asiento anterior. Si alguien cambia un monto, la huella deja de coincidir y la cadena se rompe a la vista. Fechado y unico significa que la foto inicial se toma una vez y no se retoca: todo lo que venga despues son movimientos con fecha.
-
-## 11. Defectos conocidos que hay que corregir
-
-| # | Defecto | Donde esta | Que pasa hoy |
+| # | Defecto | Qué pasa | Impacto |
 |---|---|---|---|
-| 1 | No identifica persona | engine.js:1352, `res.liabilities.tercero +=` | El motor acumula **un solo numero global** de tercero. `meta.case` tiene 18 campos y ninguno dice quien mando el trade. El formulario de Casos no tiene campo de nombre: solo montos, cuentas propias, la casilla "Tercero (25 %)" y una observacion de texto libre que no se puede filtrar ni agrupar. Por eso el informe de §9 no se puede emitir. |
-| 2 | Pierde centavos por redondeo | ramas de escenario del motor | El motor redondea el tercero a 2 decimales y no guarda el valor exacto. Medido: 25 trades con base 1,01 → el sistema acumula 6,25 cuando el 25 % real es 6,3125. Se pierden 0,0625 en 25 trades; en un ano de operacion, mas. |
-| 3 | Dos calculos distintos del diezmo | motor vs app.js:162-186 `computeOperation` | El motor hace 10 % de (base − tercero). La pestana heredada "Operaciones" hace 10 % de la plusvalia completa, **sin restar el tercero**. Dos verdades para el mismo impuesto: una de las dos esta mal y el usuario no puede saber cual. |
-| 4 | Basura decimal | acumulado del diezmo | El diezmo acumulado de 25 × 0,075 da 1,8749999999999993 en vez de 1,875. Es el error clasico de guardar decimales en coma flotante; se ve feo y no cuadra al centavo. |
-| extra | No reconcilia en perdida | el caso de prueba con perdida de 50 | En una perdida de 50 el motor devuelve base = 0 pero neto = −50, asi que la fila no reconcilia consigo misma: neto ≠ base − tercero − diezmo. La identidad de las tres patas no se sostiene en ese caso. |
+| 1 | Un trade con pérdida no reconcilia | Base 0, 25 % 0, diezmo 0, pero neto negativo | La fila no cumple `base − 25 % − diezmo = neto`. El neto sí muestra la pérdida. Se puede provocar con los importes fijos, fijando una entrega mayor que el valor del depósito |
+| 2 | Líneas del informe redondeadas | Cada línea se muestra a centavos y el total se calcula exacto | La suma de las líneas puede diferir del total en centavos |
+| 3 | Avisos solo del mes anterior | No mira meses más viejos | Un mes viejo sin cerrar no aparece en la barra |
+| 4 | Apertura heredada sin tasa | `acc.opening` numérico se valora a la tasa actual | El coste y la no realizada de cuentas viejas pueden quedar aproximados; el sistema avisa |
+| 5 | Foto del cierre | Al cerrar un mes se guardan los saldos de hoy, no los del último día del mes | El corte no usa esa foto (recalcula desde los movimientos), pero la foto guardada no es la del cierre |
+| 6 | Fórmula vieja en el código | `computeOperation` calcula el diezmo sin restar el 25 % | Ninguna pantalla la usa (solo pruebas), pero sigue en `app.js`: dos verdades para el mismo impuesto |
+| 7 | Pago a «Sin asignar» | Se puede pagar el cajón | La deuda baja sin identificar al acreedor |
 
-## 12. Decisiones cerradas y pendientes
+## 15. Lo que NO esta construido
 
-### Decisiones cerradas (confirmadas por el usuario)
+Todo lo que sigue está **PENDIENTE**. No existe en el código de hoy; no lo busques en las pantallas.
 
-| Decision | Resultado |
-|---|---|
-| Prestamos | Se registran en bolivares del dia; se fija al prestar si se cobra en USDT o en USD efectivo; si se presta otra moneda se cobra esa misma; unica excepcion: Chiqui devuelve bolivares a la tasa del dia de la devolucion |
-| Base del 25 % | Plusvalia bruta del trade |
-| Diezmo | Deuda con la iglesia; se acumula y se paga cuando se junta |
-| Operacion sin cuenta asignada | Se avisa, no se bloquea |
-| Sobre de efectivo en negativo | Se permite y se avisa, no se bloquea |
+### PENDIENTE — Préstamos
 
-### Lo que queda abierto
+No hay pantalla ni movimiento de préstamo. El diseño decidido es:
 
-Ninguna decision pendiente por ahora. Las que aparezcan se anotaran aqui antes de escribir codigo.
+| Tipo | Cómo nace | Cómo se cierra |
+|---|---|---|
+| A - tasa fija | La deuda se fija en dólares el día que prestas | No cambia aunque el bolívar se mueva |
+| B - tasa abierta | La deuda queda en la moneda prestada | Se cierra el día que cobras, a la tasa de ese día |
+| Excepción Chiqui | Le entregas bolívares | Te los devuelve en bolívares, a la tasa del día de la devolución |
 
-> Documento de diseno. No describe el codigo actual: describe lo que hay que construir.
+Un préstamo **no es un gasto**: es dinero que sale y que va a volver. Si se registra como gasto, el margen del mes miente.
+
+### PENDIENTE — Deudas a tu favor (por cobrar)
+
+El panel ya separa «por pagar» y «por cobrar», pero los préstamos no existen. Hoy el único saldo a favor es un **sobrepago**. Las deudas por cobrar de verdad (plata que prestaste) todavía no se pueden registrar.
+
+### PENDIENTE — Reparto de un pago entre concepto tercero y diezmo
+
+Hoy un pago se imputa **por nombre**: 'Iglesia' descuenta diezmo y cualquier otro nombre descuenta el 25 %. Un pago no dice a qué concepto va. Si quieres pagar las dos cosas, hay que hacer dos pagos con nombres distintos. Falta que un pago pueda repartirse entre los dos conceptos.
+
+### PENDIENTE — Operaciones pagadas con varias cuentas de origen
+
+Hoy una operación es **un solo par de cuentas**: una de entrada y una de salida. Si el cliente paga con dos cuentas, hay que registrar la operación en varias partes (o varias operaciones). No hay un movimiento que reparta el pago entre cuentas.
+
+### PENDIENTE — Aviso de superávit sin origen
+
+El diseño preveía un aviso cuando entra dinero al negocio sin que salga de ninguna cuenta tuya. **Hoy no está construido**: la barra solo detecta cuentas en negativo y los avisos del mes anterior. Si entra dinero sin origen, el sistema no lo marca.
+
+### PENDIENTE — Aviso de operación sin cuenta
+
+Se puede guardar una operación con «externo (sin cuenta)». El diseño decía **avisar, no bloquear**. Hoy no avisa: no hay alerta de movimiento sin cuenta.
+
+### PENDIENTE — Operaciones migradas de la v1
+
+Las operaciones de la versión vieja se conservan como `legacy`, con su dato original, pero no tienen `meta.case`: **no generan 25 % ni diezmo, no salen en informes ni estadísticas ni en el corte**. Si se quiere que cuenten, hay que decidirlo y construir el puente.
+
+### No está construido y es a propósito
+
+Estas dos cosas no son tareas pendientes: son decisiones tomadas.
+
+- **Revaluación del pasivo.** La deuda nace en dólares y no se revaloriza (§4).
+- **Cierre automático del mes.** Cerrar es manual y bloquea; la barra solo recuerda (§9).
+
+> Documento de estado. Describe lo que hay construido a la fecha y lo que falta.
+
+Fecha: 2026-12-13.
