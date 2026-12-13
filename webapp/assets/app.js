@@ -2925,10 +2925,35 @@
     document.body.classList.remove('modal-open');
   }
 
+  /** Alertas de integridad del libro (`CTEngine.alertasMovimientos`): patas faltantes en
+   * movimientos de dos patas y patas sin cuenta. Sin motor (o sin libro) no hay nada que
+   * alertar y la forma del resultado se mantiene igual. */
+  function detectarAlertasMovimientos() {
+    var eng = globalThis.CTEngine;
+    if (!S.ledger || !eng || typeof eng.alertasMovimientos !== 'function') {
+      return { sinContrapartida: [], sinCuenta: [], total: 0 };
+    }
+    return eng.alertasMovimientos(S.ledger);
+  }
+
+  /* Tarjetas informativas de cada movimiento alertado: máximo 5 por grupo y «… y N más»
+   * al final para no inundar la barra. Sin botones: no hay acción que ofrecer. */
+  var MAX_TARJETAS_MOVIMIENTO = 5;
+
+  function tarjetasAlertasMovimiento(lista, textoDe) {
+    var visibles = lista.slice(0, MAX_TARJETAS_MOVIMIENTO);
+    var html = visibles.map(function (a) {
+      return '<div class="alert-card alert-info">' + esc(textoDe(a)) + '</div>';
+    }).join('');
+    var resto = lista.length - visibles.length;
+    if (resto > 0) html += '<div class="alert-card alert-info">… y ' + resto + ' más</div>';
+    return html;
+  }
+
   /**
    * Renderiza la fila de alertas y las tarjetas del modal.
-   * La fila se oculta solo si no hay NADA que avisar: ni cuentas en negativo ni avisos
-   * del mes anterior.
+   * La fila se oculta solo si no hay NADA que avisar: ni cuentas en negativo, ni avisos
+   * del mes anterior, ni alertas de integridad de movimientos (`alertasMovimientos`).
    * Las tarjetas se pintan aunque el modal esté cerrado: el conteo y el contenido
    * quedan listos para el «Ver».
    */
@@ -2948,7 +2973,8 @@
     }
     var alerts = detectarAlertasCuentas();
     var avisosMes = avisosMesAnterior();
-    if (!alerts.length && !avisosMes.length) {
+    var movs = detectarAlertasMovimientos();
+    if (!alerts.length && !avisosMes.length && !movs.total) {
       if (wrap) wrap.hidden = true;
       panel.innerHTML = '';
       return;
@@ -2959,10 +2985,14 @@
       var cuenta = alerts.length
         ? '⚠ ' + alerts.length + ' ' + (alerts.length === 1 ? 'alerta' : 'alertas') + ' de cuenta'
         : '';
+      var sinCuenta = movs.sinCuenta.length
+        ? movs.sinCuenta.length + ' ' + (movs.sinCuenta.length === 1 ? 'movimiento' : 'movimientos') + ' sin cuenta'
+        : '';
+      var sinContra = movs.sinContrapartida.length ? movs.sinContrapartida.length + ' sin contrapartida' : '';
       var mes = avisosMes.length
         ? 'ⓘ ' + avisosMes.length + ' ' + (avisosMes.length === 1 ? 'aviso' : 'avisos') + ' del mes anterior'
         : '';
-      resumen.textContent = [cuenta, mes].filter(Boolean).join(' · ');
+      resumen.textContent = [cuenta, sinCuenta, sinContra, mes].filter(Boolean).join(' · ');
     }
     panel.innerHTML =
       alerts.map(function (a) {
@@ -2977,7 +3007,16 @@
       // Avisos del mes anterior: informativos, SIN botones (no hay acción que ofrecer).
       avisosMes.map(function (texto) {
         return '<div class="alert-card alert-info">' + esc(texto) + '</div>';
-      }).join('');
+      }).join('') +
+      // Movimientos apuntados por `alertasMovimientos`: informativos, SIN botones.
+      tarjetasAlertasMovimiento(movs.sinCuenta, function (a) {
+        return '⚠ Movimiento #' + a.seq + ' del ' + (a.date || 'sin fecha') + ' (' + tipoLabel(a.type) + '): la ' +
+          a.lado + ' no tiene cuenta. Ese dinero no se movió de ninguna cuenta tuya.';
+      }) +
+      tarjetasAlertasMovimiento(movs.sinContrapartida, function (a) {
+        return '⚠ Movimiento #' + a.seq + ' del ' + (a.date || 'sin fecha') + ' (' + tipoLabel(a.type) + '): ' +
+          a.motivo + '. Debería tener dos patas.';
+      });
     // Bind alert action buttons (CSP-safe: addEventListener, no inline onclick)
     if (!panel.dataset.listenersBound) {
       panel.dataset.listenersBound = '1';

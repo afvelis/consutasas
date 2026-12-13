@@ -2310,6 +2310,59 @@
     return !!(state.periods[periodId] && state.periods[periodId].closedAt);
   }
 
+  // ==================== Alertas de integridad de movimientos ====================
+
+  /* Regla única: `MOVEMENT_TYPES` se parte en tipos de UNA pata —legítimos, no se
+   * alerta— (`contribution` solo entra: viene del dueño; `withdrawal` solo sale;
+   * `opening` solo entra: arranque de la cuenta) y tipos de DOS patas
+   * (`operation`, `transfer`, `exchange`), que deben traer `in` y `out`.
+   * `legacy` también es de dos patas, pero queda FUERA de la alerta de contrapartida
+   * a propósito: el legado v1 se migró con una sola pata y `account: null` por diseño
+   * (`migrateLegacyOperations`), así que reclamarlo sería ruido sobre un dato conocido;
+   * sí se informa una pata suya sin cuenta, que ahí sí es información útil. */
+  var UNA_PATA_TYPES = ['contribution', 'withdrawal', 'opening'];
+  // Dos patas alertables = `MOVEMENT_TYPES` menos las de una pata y menos `legacy`.
+  var DOS_PATAS_TYPES = MOVEMENT_TYPES.filter(function (t) {
+    return UNA_PATA_TYPES.indexOf(t) < 0 && t !== 'legacy';
+  });
+
+  function _pataConCuenta(entry) {
+    return !!(entry && entry.account != null && String(entry.account).trim() !== '');
+  }
+
+  /* Recorre el libro en orden de `seq` y devuelve las dos alertas de integridad:
+   *  - `sinContrapartida`: movimiento de dos patas al que le falta una;
+   *  - `sinCuenta`: pata existente con `account` nulo/vacío (cualquier tipo).
+   * Una pata existe cuando el objeto está y su `amount` es > 0. */
+  function alertasMovimientos(state) {
+    var sinContrapartida = [], sinCuenta = [];
+    var movs = (state && Array.isArray(state.movements) ? state.movements : []).slice()
+      .sort(function (a, b) { return (num(a.seq) || 0) - (num(b.seq) || 0); });
+    movs.forEach(function (m) {
+      var tieneIn = !!(m.in && num(m.in.amount) > 0);
+      var tieneOut = !!(m.out && num(m.out.amount) > 0);
+      var inSinCuenta = tieneIn && !_pataConCuenta(m.in);
+      var outSinCuenta = tieneOut && !_pataConCuenta(m.out);
+      if (inSinCuenta || outSinCuenta) {
+        sinCuenta.push({
+          seq: m.seq, date: m.date, type: m.type, note: m.note || '',
+          lado: inSinCuenta && outSinCuenta ? 'ambas' : (inSinCuenta ? 'entrada' : 'salida')
+        });
+      }
+      if (DOS_PATAS_TYPES.indexOf(m.type) >= 0 && (!tieneIn || !tieneOut)) {
+        sinContrapartida.push({
+          seq: m.seq, date: m.date, type: m.type, note: m.note || '',
+          motivo: !tieneIn ? 'falta la entrada' : 'falta la salida'
+        });
+      }
+    });
+    return {
+      sinContrapartida: sinContrapartida,
+      sinCuenta: sinCuenta,
+      total: sinContrapartida.length + sinCuenta.length
+    };
+  }
+
   // ==================== Export / import (JSON/CSV) + manifiesto ====================
 
   function manifest(state) {
@@ -2401,6 +2454,7 @@
     wipe: wipe,
     migrarCuentas: migrarCuentas,
     ultimaMigracion: ultimaMigracion,
+    alertasMovimientos: alertasMovimientos,
     migrateLegacyOperations: migrateLegacyOperations,
     loadAndMigrate: loadAndMigrate,
     buildFx: buildFx,
