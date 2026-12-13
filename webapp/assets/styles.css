@@ -1133,3 +1133,40 @@ body.modal-open #dialog-confirm-op {
   overflow: auto;
 }
 .dialog-compensar[hidden] { display: none !important; }
+
+/* ============ PRÉSTAMOS A PERSONAS ============ */
+
+/* La tabla (Fecha | Persona | Tipo | Moneda | Monto | Tasa origen | US$ origen |
+ * US$ hoy | Cobrado | Pendiente | Resultado | Estado | Cobrar) no cabe en un teléfono:
+ * el scroll horizontal se resuelve DENTRO de `.tabla-scroll` (overflow-x auto), nunca
+ * en el body. Mismo criterio que Tesorería: cifras, fecha y encabezados en UNA línea
+ * (sin esto `.mov-table td` parte «2026-12-13» en dos renglones y el botón «Cobrar» en
+ * «Cobra / r»); el ancho extra lo absorbe el scroll interno. */
+#card-prestamos .tabla-scroll { overflow-x: auto; max-width: 100%; }
+#prestamos-tabla table { min-width: 100%; }
+#prestamos-tabla table th,
+#prestamos-tabla table td { white-space: nowrap; word-break: normal; }
+@media (max-width: 480px) {
+  #prestamos-tabla table th,
+  #prestamos-tabla table td { padding: 4px 6px; font-size: 0.72em; }
+}
+
+/* Modales «Nuevo prestamo» y «Cobrar prestamo» */
+
+/* «Nuevo prestamo» y «Cobrar prestamo»: modales centrados con scroll, mismo patrón
+ * que .dialog-compensar (z-index por encima de #modal-overlay = 9998) y fuera de
+ * <main> para que body.modal-open no los atenúe. El resumen reutiliza .rowline y
+ * los colores .pos/.neg del tema: aquí no se duplican. */
+.dialog-prestamo,
+.dialog-cobro {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10050;
+  width: min(560px, 94vw);
+  max-height: 85vh;
+  overflow: auto;
+}
+.dialog-prestamo[hidden],
+.dialog-cobro[hidden] { display: none !important; }

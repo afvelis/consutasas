@@ -1451,22 +1451,47 @@
     });
   }
 
+  /* Valor en USD de un préstamo (`meta.prestamo`):
+   *   origen = lo prestado valuado el día del préstamo (A: `monto`; B: `monto / tasaOrigen`)
+   *   hoy    = valor de mercado (A: `monto`, importe FIJO en USD; B: `monto / fx.unitsPerUsd`)
+   * Sin `fx` el tipo B no se puede revaluar: `hoy` queda null (el llamador decide qué
+   * hacer, nunca se cuenta como 0). Sin `monto`/`tasaOrigen` usables `origen` queda null:
+   * falta el dato, no es un préstamo de 0. */
+  function _prestamoUsd(p, fx) {
+    var monto = num(p && p.monto);
+    if (monto == null) return { origen: null, hoy: null };
+    if ((p.tipo || 'A') !== 'B') return { origen: monto, hoy: monto };
+    var tasaOrigen = finitePositive(p.tasaOrigen);
+    var rate = (p.moneda === 'USD') ? 1 : finitePositive(fx && fx.unitsPerUsd ? fx.unitsPerUsd[p.moneda] : null);
+    return { origen: tasaOrigen != null ? monto / tasaOrigen : null, hoy: rate != null ? monto / rate : null };
+  }
+
   /* Saldo por persona DERIVADO del libro (no se guarda estado nuevo):
    * owed25 = 25 % de los trades que manda esa persona; owedDiezmo = diezmo de todos
    * los trades (deuda con 'Iglesia'); paid = pagos ya registrados a esa persona
-   * (`meta.person`) valorados en USD; balance > 0 = se le debe, < 0 = él debe.
+   * (`meta.person` con concepto 'pago' o sin concepto) valorados en USD; balance > 0 =
+   * se le debe, < 0 = él debe.
+   * Préstamos (`meta.concepto`): `prestamos` = USD prestado todavía vigente (el tipo A es
+   * fijo; el tipo B se revalúa con `fx`) y `cobros` = USD ya devuelto; ambos RESTAN y
+   * SUMAN al saldo porque un préstamo es deuda a favor de quien prestó.
+   *   balance = owed25 + owedDiezmo − paid − prestamos + cobros
    * Se acumula el valor EXACTO (`meta.case.raw`, igual que `balance` y `manifest`) y
    * se redondea solo al devolver: owed25/owedDiezmo/paid = round3, así la suma de
-   * personas cuadra con los pasivos del balance (el detalle del informe va en round2). */
-  function personLedger(state) {
+   * personas cuadra con los pasivos del balance (el detalle del informe va en round2).
+   * `fx` es OPCIONAL: sin tasas el tipo B se valora a su tasa de origen (aviso en
+   * `warnings`, colgado como propiedad NO enumerable para que quien recorre
+   * `Object.keys(ledger)` siga viendo solo personas). */
+  function personLedger(state, fx) {
     var acc = {};
+    var warnings = [];
     function slot(name) {
-      if (!acc[name]) acc[name] = { name: name, owed25: 0, owedDiezmo: 0, paid: 0 };
+      if (!acc[name]) acc[name] = { name: name, owed25: 0, owedDiezmo: 0, paid: 0, prestamos: 0, cobros: 0 };
       return acc[name];
     }
     var movs = (state && Array.isArray(state.movements)) ? state.movements : [];
     movs.forEach(function (m) {
-      var c = m.meta && m.meta.case;
+      var meta = m.meta || {};
+      var c = meta.case;
       if (m.type === 'operation' && c) {
         var raw = c.raw || { diezmo: c.diezmo, tercero: c.tercero };
         var tercero = num(raw.tercero) || 0;
@@ -1475,13 +1500,31 @@
         else if (tercero > 0) slot(SIN_ASIGNAR).owed25 += tercero; // deuda sin dueño: no desaparece
         if (diezmo > 0) slot(IGLESIA).owedDiezmo += diezmo; // 'Iglesia' existe solo si hay diezmo
       }
-      if (m.meta && m.meta.person && m.out) {
+      // Sin `concepto` (o 'pago') el movimiento es un pago: comportamiento de siempre.
+      var concepto = meta.concepto || 'pago';
+      if (meta.person && m.out && concepto === 'pago') {
         // La deuda está en USD y el pago sale en la moneda de la cuenta: mismo criterio
         // que `balance` (USD = amount / rateAt, unitsPerUsd). Sin `rateAt` en una moneda
         // que no es USD no hay tasa registrada: se asume 1 (queda a la vista en el saldo).
         var amt = num(m.out.amount) || 0;
         var rate = finitePositive(m.out.rateAt);
-        slot(m.meta.person).paid += (rate != null) ? amt / rate : amt;
+        slot(meta.person).paid += (rate != null) ? amt / rate : amt;
+      }
+      // Préstamo hecho a la persona: suma deuda a su cargo (resta en el saldo).
+      if (meta.person && concepto === 'prestamo') {
+        var v = _prestamoUsd(meta.prestamo, fx);
+        var vigente = v.hoy;
+        if (vigente == null) {
+          vigente = v.origen;
+          if (vigente != null) warnings.push('prestamos tipo B sin fx: valorados a su tasa de origen');
+        }
+        if (vigente != null) slot(meta.person).prestamos += vigente;
+      }
+      // Cobro (devolución) del préstamo: dinero que ENTRA, valorado a la tasa de ese día.
+      if (meta.person && concepto === 'cobro' && m.in) {
+        var devuelto = num(m.in.amount) || 0;
+        var rateIn = finitePositive(m.in.rateAt);
+        slot(meta.person).cobros += (rateIn != null) ? devuelto / rateIn : devuelto;
       }
     });
     var res = {};
@@ -1490,15 +1533,21 @@
       var owed25 = round3(s.owed25);
       var owedDiezmo = round3(s.owedDiezmo);
       var paid = round3(s.paid);
+      var prestamosUsd = round3(s.prestamos);
+      var cobrosUsd = round3(s.cobros);
       res[name] = {
         name: name,
         owed25: owed25,
         owedDiezmo: owedDiezmo,
         paid: paid,
-        balance: round3(owed25 + owedDiezmo - paid),
+        prestamos: prestamosUsd,
+        cobros: cobrosUsd,
+        balancePrestamos: round3(cobrosUsd - prestamosUsd),
+        balance: round3(owed25 + owedDiezmo - paid - prestamosUsd + cobrosUsd),
         trades: personTrades(state, name).length
       };
     });
+    Object.defineProperty(res, 'warnings', { value: warnings, enumerable: false });
     return res;
   }
 
@@ -1506,8 +1555,9 @@
    * diezmo, más los dos lados del movimiento en su moneda nativa) y sus pagos,
    * ambos ordenados por fecha y luego por seq. Los agregados salen de personLedger,
    * así el informe y la lista nunca muestran cifras distintas; una persona
-   * inexistente devuelve ceros con los arrays vacíos. */
-  function personReport(state, name) {
+   * inexistente devuelve ceros con los arrays vacíos. `fx` es OPCIONAL y solo sirve
+   * para revaluar los préstamos tipo B: sin él se valoran a su tasa de origen. */
+  function personReport(state, name, fx) {
     var nombre = (name == null) ? '' : String(name);
     var trades = personTrades(state, nombre).map(function (m) {
       var c = (m.meta && m.meta.case) || {};
@@ -1537,7 +1587,7 @@
     };
     trades.sort(byDateSeq);
     payments.sort(byDateSeq);
-    var agg = personLedger(state)[nombre] || { owed25: 0, owedDiezmo: 0, paid: 0, balance: 0 };
+    var agg = personLedger(state, fx)[nombre] || { owed25: 0, owedDiezmo: 0, paid: 0, balance: 0 };
     return {
       name: nombre,
       trades: trades,
@@ -1547,6 +1597,100 @@
       balance: agg.balance,
       payments: payments
     };
+  }
+
+  /* Préstamos a personas: un movimiento por préstamo (`meta.concepto = 'prestamo'` con
+   * `meta.prestamo = { tipo, moneda, monto, tasaOrigen }`) y sus devoluciones
+   * (`meta.concepto = 'cobro'` con el mismo `meta.prestamoId`; puede haber varios cobros
+   * parciales). Se recorre en orden de `seq`, así el orden del array de movimientos no
+   * altera las cifras. Por préstamo:
+   *   usdOrigen  = lo prestado el día del préstamo (A: `monto`; B: `monto / tasaOrigen`)
+   *   usdHoy     = lo que vale hoy (A: `monto`, FIJO; B: `monto / fx.unitsPerUsd[moneda]`)
+   *   cobradoUsd = lo devuelto, cada cobro con su `in.rateAt` (amount / rateAt)
+   *   pendienteUsd = usdHoy − cobradoUsd (en el tipo B se revalúa lo que falta)
+   *   resultadoUsd = cobradoUsd − usdOrigen (ganancia/pérdida por el cambio)
+   * `estado` = 'cobrado' cuando no queda pendiente (≤ 0,01 USD de ruido de coma flotante).
+   * Lo que no se puede valorar queda null + aviso (nunca 0); los totales suman las
+   * cifras YA redondeadas de cada préstamo y quedan null si algún préstamo no se pudo
+   * valorar, para no dar por buena una suma incompleta. */
+  function prestamos(state, fx) {
+    var res = { prestamos: [], totals: { usdOrigen: 0, cobradoUsd: 0, pendienteUsd: 0, resultadoUsd: 0 }, warnings: [] };
+    var warn = function (msg) { if (res.warnings.indexOf(msg) < 0) res.warnings.push(msg); };
+    var movs = ((state && Array.isArray(state.movements)) ? state.movements : [])
+      .slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
+    // Los cobros se indexan antes de recorrer los préstamos: en el libro pueden ir después.
+    var cobradoPorId = {};
+    movs.forEach(function (m) {
+      var meta = m.meta || {};
+      if (meta.concepto !== 'cobro' || !meta.prestamoId || !m.in) return;
+      var amt = num(m.in.amount) || 0;
+      var rate = finitePositive(m.in.rateAt);
+      cobradoPorId[meta.prestamoId] = (cobradoPorId[meta.prestamoId] || 0) + ((rate != null) ? amt / rate : amt);
+    });
+    var items = [];
+    movs.forEach(function (m) {
+      var meta = m.meta || {};
+      if (meta.concepto !== 'prestamo') return;
+      var p = meta.prestamo || {};
+      var v = _prestamoUsd(p, fx);
+      if (v.origen == null) {
+        warn('prestamo ' + (meta.prestamoId || '?') + ' sin monto/tasaOrigen utilizable: no se valora');
+        return;
+      }
+      var tipo = (p.tipo || 'A');
+      if (tipo === 'B' && v.hoy == null) {
+        warn('prestamo ' + (meta.prestamoId || '?') + ' tipo B sin tasa para ' + (p.moneda || '?') + ': usdHoy no disponible');
+      }
+      var usdOrigen = round3(v.origen);
+      var usdHoy = v.hoy != null ? round3(v.hoy) : null;
+      var cobradoUsd = round3(cobradoPorId[meta.prestamoId] || 0);
+      var pendienteUsd = usdHoy != null ? round3(usdHoy - cobradoUsd) : null;
+      items.push({
+        id: meta.prestamoId || null,
+        persona: meta.person || null,
+        tipo: tipo,
+        moneda: p.moneda || null,
+        monto: num(p.monto),
+        tasaOrigen: finitePositive(p.tasaOrigen),
+        date: m.date || null,
+        seq: m.seq || 0,
+        usdOrigen: usdOrigen,
+        usdHoy: usdHoy,
+        cobradoUsd: cobradoUsd,
+        pendienteUsd: pendienteUsd,
+        resultadoUsd: round3(cobradoUsd - usdOrigen),
+        estado: (pendienteUsd != null && pendienteUsd <= 0.01) ? 'cobrado' : 'pendiente'
+      });
+    });
+    items.sort(function (a, b) {
+      if ((a.date || '') !== (b.date || '')) return (a.date || '') < (b.date || '') ? -1 : 1;
+      return a.seq - b.seq;
+    });
+    var suma = { usdOrigen: 0, cobradoUsd: 0, pendienteUsd: 0, resultadoUsd: 0 };
+    var pendienteIncompleto = false;
+    items.forEach(function (it) {
+      suma.usdOrigen += it.usdOrigen;
+      suma.cobradoUsd += it.cobradoUsd;
+      suma.resultadoUsd += it.resultadoUsd;
+      if (it.pendienteUsd == null) pendienteIncompleto = true;
+      else suma.pendienteUsd += it.pendienteUsd;
+    });
+    // `seq` solo sirve para ordenar: no forma parte del contrato del listado.
+    res.prestamos = items.map(function (it) {
+      return {
+        id: it.id, persona: it.persona, tipo: it.tipo, moneda: it.moneda,
+        monto: it.monto, tasaOrigen: it.tasaOrigen, date: it.date,
+        usdOrigen: it.usdOrigen, usdHoy: it.usdHoy, cobradoUsd: it.cobradoUsd,
+        pendienteUsd: it.pendienteUsd, resultadoUsd: it.resultadoUsd, estado: it.estado
+      };
+    });
+    res.totals = {
+      usdOrigen: round3(suma.usdOrigen),
+      cobradoUsd: round3(suma.cobradoUsd),
+      pendienteUsd: pendienteIncompleto ? null : round3(suma.pendienteUsd),
+      resultadoUsd: round3(suma.resultadoUsd)
+    };
+    return res;
   }
 
   // ==================== Tesorería: coste promedio y variación ====================
@@ -2151,6 +2295,7 @@
     balance: balance,
     personLedger: personLedger,
     personReport: personReport,
+    prestamos: prestamos,
     treasury: treasury,
     ambitoPorCuenta: ambitoPorCuenta,
     corteMensual: corteMensual,

@@ -230,6 +230,17 @@
         <div class="tabla-scroll"><div id="tesoreria-tabla"></div></div>
         <div id="tesoreria-avisos" class="muted hint"></div>
       </div>
+
+      <!-- Préstamos: dinero prestado a personas y su revalorización por tasa -->
+      <div class="card" id="card-prestamos">
+        <div class="personas-cabecera">
+          <h2>Prestamos</h2>
+          <button type="button" id="btn-nuevo-prestamo" class="btn btn-small">Nuevo prestamo</button>
+        </div>
+        <p class="muted hint">Dinero que prestaste y todavia te deben. El resultado es lo que ganaste o perdiste por el cambio de tasa.</p>
+        <div class="tabla-scroll"><div id="prestamos-tabla"></div></div>
+        <div id="prestamos-avisos" class="muted hint"></div>
+      </div>
     </section>
 
     <!-- ============ 4) HISTÓRICO ============ -->
@@ -672,6 +683,78 @@
     <div id="comp-resumen"></div>
     <button type="button" id="comp-ok" class="btn btn-primary btn-big">Compensar</button>
     <button type="button" id="comp-cancel" class="btn btn-big">Cancelar</button>
+  </div>
+
+  <!-- Dialog: Nuevo prestamo — FUERA de <main>, mismo patrón que #dialog-compensar.
+       Un préstamo es UN movimiento `withdrawal` con `meta.concepto='prestamo'`; el
+       motor lo deriva como deuda a favor tuyo (CTEngine.prestamos/personLedger). -->
+  <div class="card dialog-prestamo" id="dialog-prestamo" hidden>
+    <h2>Nuevo prestamo</h2>
+    <div class="form2col">
+      <div>
+        <label for="pr-persona">Persona</label>
+        <input id="pr-persona" type="text" autocomplete="off" placeholder="Nombre">
+      </div>
+      <div>
+        <label for="pr-tipo">Tipo</label>
+        <select id="pr-tipo">
+          <option value="A">Tasa fija (se debe en USD)</option>
+          <option value="B">Tasa abierta (se debe en su moneda)</option>
+        </select>
+      </div>
+      <div id="pr-moneda-campo">
+        <label for="pr-moneda">Moneda</label>
+        <select id="pr-moneda"></select>
+      </div>
+      <div>
+        <label for="pr-monto">Monto <span id="pr-monto-moneda">(USD)</span></label>
+        <input id="pr-monto" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00">
+      </div>
+      <div id="pr-tasa-campo">
+        <label for="pr-tasa">Tasa de origen (unidades por USD)</label>
+        <input id="pr-tasa" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="Ej: 1.200">
+      </div>
+      <div>
+        <label for="pr-cuenta">Cuenta de la que sale</label>
+        <select id="pr-cuenta"></select>
+      </div>
+      <div>
+        <label for="pr-fecha">Fecha</label>
+        <input id="pr-fecha" type="date" autocomplete="off">
+      </div>
+    </div>
+    <p class="muted hint">En el tipo A el monto está en USD y la deuda no cambia; en el tipo B el monto está en la moneda elegida y se revalúa a la tasa de hoy.</p>
+    <div id="pr-resumen"></div>
+    <button type="button" id="pr-ok" class="btn btn-primary btn-big">Crear prestamo</button>
+    <button type="button" id="pr-cancel" class="btn btn-big">Cancelar</button>
+  </div>
+
+  <!-- Dialog: Cobrar prestamo — FUERA de <main>, mismo patrón. Registra UN movimiento
+       `contribution` con `meta.concepto='cobro'` y el `prestamoId` del préstamo. -->
+  <div class="card dialog-cobro" id="dialog-cobro" hidden>
+    <h2>Cobrar prestamo</h2>
+    <p class="muted hint" id="co-prestamo-info"></p>
+    <div class="form2col">
+      <div>
+        <label for="co-cuenta">Cuenta en la que entra</label>
+        <select id="co-cuenta"></select>
+      </div>
+      <div>
+        <label for="co-monto">Monto <span id="co-monto-moneda"></span></label>
+        <input id="co-monto" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00">
+      </div>
+      <div>
+        <label for="co-tasa">Tasa de hoy (unidades por USD)</label>
+        <input id="co-tasa" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="Ej: 1.200">
+      </div>
+      <div>
+        <label for="co-fecha">Fecha</label>
+        <input id="co-fecha" type="date" autocomplete="off">
+      </div>
+    </div>
+    <div id="co-resumen"></div>
+    <button type="button" id="co-ok" class="btn btn-primary btn-big">Cobrar</button>
+    <button type="button" id="co-cancel" class="btn btn-big">Cancelar</button>
   </div>
 
 </body>
