@@ -2814,33 +2814,46 @@
     return alerts;
   }
 
-  // La barra de alertas arranca expandida; el usuario la colapsa y ese estado manda
-  // hasta el próximo repintado de la pestaña (no se persiste).
-  var alertasExpandido = true;
+  /** Abre el modal de alertas: mismo patrón de overlay que los demás modales. */
+  function abrirAlertasModal() {
+    var dialog = el('dialog-alertas');
+    if (!dialog) return;
+    dialog.hidden = false;
+    var overlay = el('modal-overlay');
+    if (overlay) overlay.classList.add('active');
+    document.body.classList.add('modal-open');
+  }
 
-  /** Aplica el estado expandido/colapsado: oculta el panel y cambia la flecha. */
-  function aplicarEstadoAlertas() {
-    var panel = el('alertas-panel');
-    var flecha = el('alertas-flecha');
-    if (panel) panel.hidden = !alertasExpandido;
-    if (flecha) flecha.textContent = alertasExpandido ? '▼' : '▶';
+  /** Cierra el modal de alertas. Lo usan «Cerrar» y los botones de las tarjetas,
+   * que abren el modal de capital con el mismo overlay: alertas → aporte sin dos
+   * modales peleando. */
+  function cerrarAlertasModal() {
+    var dialog = el('dialog-alertas');
+    if (dialog) dialog.hidden = true;
+    var overlay = el('modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+    document.body.classList.remove('modal-open');
   }
 
   /**
-   * Renderiza la barra y el panel de alertas de cuentas negativas.
-   * Sin alertas la card entera queda oculta (no empuja el layout de la pestaña).
+   * Renderiza la fila de alertas y las tarjetas del modal.
+   * Sin alertas la fila entera queda oculta (no empuja el layout de la pestaña).
+   * Las tarjetas se pintan aunque el modal esté cerrado: el conteo y el contenido
+   * quedan listos para el «Ver».
    */
   function renderAlertasCuentas() {
     var wrap = el('alertas-wrap');
     var panel = el('alertas-panel');
     if (!panel) return;
-    var toggle = el('alertas-toggle');
-    if (toggle && !toggle.dataset.bound) {
-      toggle.dataset.bound = '1';
-      toggle.addEventListener('click', function () {
-        alertasExpandido = !alertasExpandido;
-        aplicarEstadoAlertas();
-      });
+    var ver = el('alertas-ver');
+    if (ver && !ver.dataset.bound) {
+      ver.dataset.bound = '1';
+      ver.addEventListener('click', abrirAlertasModal);
+    }
+    var cerrar = el('alertas-cerrar');
+    if (cerrar && !cerrar.dataset.bound) {
+      cerrar.dataset.bound = '1';
+      cerrar.addEventListener('click', cerrarAlertasModal);
     }
     var alerts = detectarAlertasCuentas();
     if (!alerts.length) {
@@ -2854,7 +2867,6 @@
       resumen.textContent = '⚠ ' + alerts.length + ' ' +
         (alerts.length === 1 ? 'alerta' : 'alertas') + ' de cuenta';
     }
-    aplicarEstadoAlertas();
     panel.innerHTML =
       alerts.map(function (a) {
         return '<div class="alert-card">' +
@@ -2873,8 +2885,10 @@
         if (!btn) return;
         var aid = btn.dataset.aid;
         if (btn.classList.contains('alert-action-aporte')) {
+          cerrarAlertasModal();
           abrirAporte(aid, parseFloat(btn.dataset.amt || 0), btn.dataset.cur);
         } else if (btn.classList.contains('alert-action-flujo')) {
+          cerrarAlertasModal();
           abrirFlujoInterno(aid, btn.dataset.cur);
         }
       });

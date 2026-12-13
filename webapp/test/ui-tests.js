@@ -1829,9 +1829,14 @@ try {
     /body:not\(\.phone-mode\) #card-editar-apertura\s*\{\s*grid-column: 1; min-width: 0;\s*\}/.test(stylesSrc) &&
     /body:not\(\.phone-mode\) #card-agregar-cuenta\s*\{\s*grid-column: 2; min-width: 0;\s*\}/.test(stylesSrc) &&
     !/body:not\(\.phone-mode\) #tab-cuentas > \.card\s*\{\s*grid-column: 2/.test(stylesSrc));
-  check('1b layout Cuentas: alertas globales (sticky fuera de las pestañas) y card de capital como fila de acciones',
+  check('1b layout Cuentas: alertas globales (fila compacta fuera de las pestañas, sin sticky, tarjetas en modal) y card de capital como fila de acciones',
     /<main>[\s\S]*id="alertas-wrap"[\s\S]*<section id="tab-casos"/.test(indexSrc) &&
-    /#alertas-wrap\.alertas-sticky\s*\{\s*position: sticky; top: 8px; z-index: 60;\s*\}/.test(stylesSrc) &&
+    /<div class="card alertas-wrap" id="alertas-wrap" hidden>/.test(indexSrc) &&
+    /id="alertas-resumen"[\s\S]*id="alertas-ver"/.test(indexSrc) &&
+    !/alertas-sticky/.test(indexSrc) && !/alertas-sticky/.test(stylesSrc) &&
+    !/alertas-toggle/.test(indexSrc) && !/alertas-toggle/.test(stylesSrc) &&
+    /<\/main>[\s\S]*<div class="card dialog-alertas" id="dialog-alertas" hidden>\s*<h2>Alertas de cuenta<\/h2>\s*<div id="alertas-panel"><\/div>\s*<button type="button" id="alertas-cerrar" class="btn">Cerrar<\/button>/.test(indexSrc) &&
+    /\.dialog-alertas\s*\{[\s\S]*?position: fixed;[\s\S]*?z-index: 10050;[\s\S]*?width: min\(720px, 92vw\);[\s\S]*?max-height: 80vh;/.test(stylesSrc) &&
     /\.acciones-cuentas\s*\{\s*display: flex;\s*align-items: center;\s*gap: 12px;\s*flex-wrap: wrap;\s*\}/.test(stylesSrc) &&
     /<div class="card" id="card-editar-apertura">/.test(indexSrc) &&
     /<div class="card" id="card-agregar-cuenta">/.test(indexSrc));

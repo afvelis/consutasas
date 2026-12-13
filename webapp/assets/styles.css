@@ -815,11 +815,6 @@ body.modal-open #dialog-confirm-op {
   flex-wrap: wrap;
 }
 
-/* ALERTAS DE CUENTAS: barra global sticky arriba (vive en <main>, fuera de las
- * pestañas, para verse desde que abre la app). Necesita la especificidad del id
- * porque `#alertas-wrap { position: relative }` ancla el panel flotante. */
-#alertas-wrap.alertas-sticky { position: sticky; top: 8px; z-index: 60; }
-
 /* ============ MODALES FUERA DE <main> ============ */
 
 /* «Movimientos de capital»: modal amplio con scroll que agrupa los 4
@@ -890,32 +885,26 @@ body.modal-open #dialog-confirm-op {
   z-index: 10000;
 }
 
-/* ============ ALERTAS DE CUENTAS: barra colapsable ============ */
+/* ============ ALERTAS DE CUENTAS: fila compacta + modal ============ */
 
-/* La card de alertas no empuja el layout de Cuentas: oculta cuando no hay alertas
- * (`hidden`) y, al expandir, el panel FLOTA sobre el contenido siguiente en vez de
- * empujarlo (`position: absolute` + `top: 100%`), limitado en alto con scroll.
- * `#alertas-wrap` es solo el ancla del panel: no lleva `overflow: hidden` porque
- * recortaría el panel flotante. */
-#alertas-wrap { position: relative; padding: 0; }
-.alertas-barra { display: flex; }
-.alertas-toggle { width: 100%; text-align: left; background: transparent; border: 0; padding: 10px 16px; cursor: pointer; color: inherit; font: inherit; font-weight: 600; }
-.alertas-toggle:hover { background: rgba(255,255,255,0.04); }
-#alertas-panel {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 100%;
-  z-index: 50;
-  background: var(--bg, #14181f);
-  border: 1px solid var(--line, #2a2f3a);
-  border-radius: 8px;
-  max-height: 260px;
-  overflow-y: auto;
-  padding: 8px 12px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+/* La card de alertas es una fila de una sola línea en el flujo de `main` (arriba de la
+ * primera pestaña): resumen + botón «Ver». Nada flota ni se pega, así no tapa el primer
+ * bloque de la pestaña. Queda oculta (`hidden`) mientras no haya alertas. Las tarjetas
+ * viven en el modal #dialog-alertas, fuera de <main>. */
+#alertas-wrap { padding: 10px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+/* «Alertas de cuenta»: modal centrado con scroll, mismo patrón que .dialog-persona. */
+.dialog-alertas {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10050;
+  width: min(720px, 92vw);
+  max-height: 80vh;
+  overflow: auto;
 }
-#alertas-panel[hidden] { display: none !important; }
+.dialog-alertas[hidden] { display: none !important; }
 
 /* El pago puede abrirse desde el informe: esta regla va DESPUÉS del bloque
  * `.capital-modal, .dialog-persona, .dialog-pago-persona, .dialog-informe-persona

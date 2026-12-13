@@ -32,14 +32,15 @@
   </nav>
 
   <main>
-    <!-- Alertas de cuentas negativas: barra GLOBAL (visible en todas las pestañas desde
-         el arranque), sticky bajo la barra superior. Vive fuera de #tab-cuentas para que
-         aparezca aunque el usuario nunca abra Cuentas. La card queda oculta mientras no
-         haya alertas; el panel conserva su id (#alertas-panel) porque los botones de
-         aporte/flujo se bindean por delegación dentro de él. -->
-    <div class="card alertas-wrap alertas-sticky" id="alertas-wrap" hidden>
-      <div class="alertas-barra"><button type="button" id="alertas-toggle" class="alertas-toggle"><span id="alertas-resumen"></span> <span id="alertas-flecha" class="alertas-flecha">▼</span></button></div>
-      <div id="alertas-panel"></div>
+    <!-- Alertas de cuentas negativas: fila compacta GLOBAL (visible en todas las pestañas
+         desde el arranque), arriba de la primera pestaña. Vive fuera de #tab-cuentas para
+         que aparezca aunque el usuario nunca abra Cuentas. La fila queda oculta mientras
+         no haya alertas; las tarjetas viven en el modal #dialog-alertas (fuera de <main>),
+         que conserva el id #alertas-panel porque los botones de aporte/flujo se bindean
+         por delegación dentro de él. -->
+    <div class="card alertas-wrap" id="alertas-wrap" hidden>
+      <span id="alertas-resumen"></span>
+      <button type="button" id="alertas-ver" class="btn btn-small">Ver</button>
     </div>
 
     <!-- ============ 1) CASOS ============ -->
@@ -365,6 +366,15 @@
     <p class="muted hint">Por defecto Chiqui. Cámbialo si el trade lo manda otra persona.</p>
     <button type="button" id="persona-ok" class="btn btn-primary">Aceptar</button>
     <button type="button" id="persona-cancel" class="btn">Cancelar</button>
+  </div>
+
+  <!-- Alertas de cuentas negativas: modal FUERA de <main>, mismo patrón que
+       #dialog-capital-wrap. El id #alertas-panel se conserva: ahí se pintan las tarjetas
+       y se bindean por delegación los botones de aporte/flujo. -->
+  <div class="card dialog-alertas" id="dialog-alertas" hidden>
+    <h2>Alertas de cuenta</h2>
+    <div id="alertas-panel"></div>
+    <button type="button" id="alertas-cerrar" class="btn">Cerrar</button>
   </div>
 
   <!-- Movimientos de capital — FUERA de cualquier tab (mismo motivo que #dialog-confirm-op:
