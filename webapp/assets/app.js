@@ -4209,6 +4209,116 @@
     document.body.classList.remove('modal-open');
   }
 
+  /* TODOS los pagos hechos a personas, sin mirar el saldo: un pago sigue en el
+   * histórico aunque la deuda ya esté en 0 (por eso el saldo no sirve de filtro).
+   * Mismo criterio que `personLedger`/`personReport`: `meta.person` + `out`; el USD es
+   * `amount / rateAt` (unitsPerUsd) y sin `rateAt` se asume 1. Más reciente primero. */
+  function pagosDeTodas(state) {
+    const eng = globalThis.CTEngine;
+    const movs = (state && Array.isArray(state.movements)) ? state.movements : [];
+    return movs.filter(function (m) {
+      return m.meta && m.meta.person && m.out;
+    }).map(function (m) {
+      const acc = m.out.account != null ? eng.accountById(state, m.out.account) : null;
+      const amount = Number(m.out.amount) || 0;
+      const rate = Number(m.out.rateAt);
+      return {
+        seq: m.seq,
+        date: m.date,
+        person: m.meta.person,
+        accountName: acc ? acc.name : null,
+        currency: m.out.currency || null,
+        amount: amount,
+        usd: amount / (rate > 0 ? rate : 1)
+      };
+    }).sort(function (a, b) {
+      if ((a.date || '') !== (b.date || '')) return (a.date || '') < (b.date || '') ? 1 : -1;
+      return b.seq - a.seq;
+    });
+  }
+  CT.pagosDeTodas = pagosDeTodas;
+
+  /* Nombres que conoce el libro, aunque nunca hayan cobrado: el tercero de cada trade
+   * (`meta.case.terceroNombre`), el de cada pago (`meta.person`) y 'Iglesia' en cuanto
+   * algún trade dejó diezmo > 0 (es la única acreedora del diezmo). Sin repetir, sin
+   * vacíos y en orden alfabético: es la fuente del select del historial. */
+  function personasConocidas(state) {
+    const movs = (state && Array.isArray(state.movements)) ? state.movements : [];
+    const nombres = [];
+    function add(nombre) {
+      if (!nombre || nombres.indexOf(nombre) >= 0) return;
+      nombres.push(nombre);
+    }
+    movs.forEach(function (m) {
+      const meta = m && m.meta;
+      if (!meta) return;
+      add(meta.person);
+      const caso = meta.case;
+      if (!caso) return;
+      add(caso.terceroNombre);
+      if (Number(caso.diezmo) > 0) add('Iglesia');
+    });
+    return nombres.sort();
+  }
+  CT.personasConocidas = personasConocidas;
+
+  /* Tabla del historial (Fecha | Persona | Monto | Cuenta | En USD) filtrada por el
+   * select de personas. Sin pagos se avisa; con pagos, el pie muestra el total en USD
+   * de lo listado. Un pago en moneda nativa se muestra en su moneda y en USD. */
+  function pintarHistorialPagos() {
+    const holder = el('historial-pagos-lista');
+    if (!holder) return;
+    const filtro = (el('historial-persona') && el('historial-persona').value) || 'all';
+    const pagos = pagosDeTodas(S.ledger).filter(function (p) {
+      return filtro === 'all' || p.person === filtro;
+    });
+    if (!pagos.length) {
+      holder.innerHTML = '<p class="muted hint">' +
+        (filtro === 'all' ? 'Todavía no hay pagos registrados.' : 'Sin pagos registrados para esta persona.') +
+        '</p>';
+      return;
+    }
+    const totalUsd = pagos.reduce(function (suma, p) { return suma + p.usd; }, 0);
+    holder.innerHTML = tablaInforme(['Fecha', 'Persona', 'Monto', 'Cuenta', 'En USD'],
+      pagos.map(function (p) {
+        return '<tr><td>' + esc(p.date || '—') + '</td><td>' + esc(p.person) + '</td>' +
+          '<td>' + esc(fmtMoney(p.amount, p.currency)) + '</td>' +
+          '<td>' + esc(p.accountName || '—') + '</td>' +
+          '<td>' + esc(fmtUsd(p.usd)) + '</td></tr>';
+      })) +
+      '<p class="dialog-total">Total: ' + esc(fmtUsd(totalUsd)) + '</p>';
+  }
+
+  /* Abre «Historial de pagos»: puebla el select con TODAS las personas conocidas por el
+   * libro (las que ya cobraron y las que no: `personasConocidas`), conserva la elegida y
+   * pinta la lista. Mismo patrón de overlay que el informe. */
+  function abrirHistorialPagos() {
+    const dialog = el('dialog-historial-pagos');
+    if (!dialog) return;
+    const nombres = personasConocidas(S.ledger);
+    const sel = el('historial-persona');
+    if (sel) {
+      const prev = sel.value;
+      sel.innerHTML = '<option value="all">Todas las personas</option>' + nombres.map(function (n) {
+        return '<option value="' + esc(n) + '">' + esc(n) + '</option>';
+      }).join('');
+      sel.value = nombres.indexOf(prev) >= 0 ? prev : 'all';
+    }
+    pintarHistorialPagos();
+    dialog.hidden = false;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.add('active');
+    document.body.classList.add('modal-open');
+  }
+
+  function cerrarHistorialPagos() {
+    const dialog = el('dialog-historial-pagos');
+    if (dialog) dialog.hidden = true;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+    document.body.classList.remove('modal-open');
+  }
+
   function bindPersonas() {
     // Delegación: los botones de la lista se rehacen en cada repintado.
     const lista = el('personas-lista');
@@ -4267,6 +4377,21 @@
         cerrarInformePersona();
         abrirPagoPersona(persona);
       });
+    }
+    const btnHistorial = el('personas-historial');
+    if (btnHistorial && !btnHistorial.dataset.bound) {
+      btnHistorial.dataset.bound = '1';
+      btnHistorial.addEventListener('click', abrirHistorialPagos);
+    }
+    const selHistorial = el('historial-persona');
+    if (selHistorial && !selHistorial.dataset.bound) {
+      selHistorial.dataset.bound = '1';
+      selHistorial.addEventListener('change', pintarHistorialPagos);
+    }
+    const cerrarHistorial = el('historial-cerrar');
+    if (cerrarHistorial && !cerrarHistorial.dataset.bound) {
+      cerrarHistorial.dataset.bound = '1';
+      cerrarHistorial.addEventListener('click', cerrarHistorialPagos);
     }
   }
   CT.bindPersonas = bindPersonas;
@@ -4637,6 +4762,124 @@
 
   CT.migrateLegacy = migrateLegacy;
 
+  // ==================== ESTADÍSTICAS POR PERIODO (día / mes / año) ====================
+
+  /* Movimientos históricos segmentados para analizar la rentabilidad del negocio:
+   * una fila por periodo agrupando las operaciones (`type:'operation'` con `meta.case`)
+   * por día (`YYYY-MM-DD`), mes (`YYYY-MM`) o año (`YYYY`). Solo LEE el libro: no
+   * recalcula nada ni toca `histStats`/`renderHistorico` (esa vista sigue igual) y los
+   * grupos salen de más reciente a más antiguo. */
+  const ESTAD_LARGOS = { dia: 10, mes: 7, ano: 4 };
+
+  function calcularEstadisticas(state, agrupa) {
+    const largo = ESTAD_LARGOS[agrupa] || ESTAD_LARGOS.mes;
+    const movs = (state && Array.isArray(state.movements)) ? state.movements : [];
+    const grupos = {};
+    movs.forEach(function (m) {
+      const c = m.meta && m.meta.case;
+      if (m.type !== 'operation' || !c) return;
+      const periodo = String(m.date || '').slice(0, largo);
+      const g = grupos[periodo] || (grupos[periodo] = {
+        periodo: periodo, trades: 0, volumenUsd: 0, base: 0, tercero: 0, diezmo: 0, neto: 0,
+        personas: new Set()
+      });
+      g.trades++;
+      g.volumenUsd += Number(c.grossUsd) || 0;
+      g.base += Number(c.base) || 0;
+      g.tercero += Number(c.tercero) || 0;
+      g.diezmo += Number(c.diezmo) || 0;
+      g.neto += Number(c.neto) || 0;
+      if (c.terceroNombre) g.personas.add(c.terceroNombre);
+    });
+    return Object.keys(grupos).sort().reverse().map(function (k) { return grupos[k]; });
+  }
+  CT.calcularEstadisticas = calcularEstadisticas;
+
+  /* Número de personas distintas que movieron cada periodo: solo se muestra cuando el
+   * periodo tiene nombres (los trades sin tercero no cuentan). */
+  function personasPeriodoHtml(g) {
+    const n = g.personas.size;
+    if (!n) return '';
+    return ' <span class="muted">· ' + esc(fmt(n, 0)) + ' persona' + (n === 1 ? '' : 's') + '</span>';
+  }
+
+  /* Tabla del modal (Periodo | Trades | Volumen US$ | Base US$ | Comisión 25 % |
+   * Diezmo US$ | Neto US$) + el total de todas las columnas en #estad-totales. Los
+   * importes se acumulan crudos y se formatean al pintar: un periodo con 0 trades no
+   * existe como grupo, y un mov sin `meta.case` no entra. */
+  function pintarEstadisticas() {
+    const tabla = el('estad-tabla');
+    if (!tabla) return;
+    const agrupa = (el('estad-agrupa') && el('estad-agrupa').value) || 'mes';
+    const grupos = calcularEstadisticas(S.ledger, agrupa);
+    const tot = { trades: 0, volumenUsd: 0, base: 0, tercero: 0, diezmo: 0, neto: 0 };
+    grupos.forEach(function (g) {
+      Object.keys(tot).forEach(function (k) { tot[k] += g[k]; });
+    });
+    if (!grupos.length) {
+      tabla.innerHTML = '<p class="muted hint">Todavía no hay operaciones registradas.</p>';
+    } else {
+      tabla.innerHTML = tablaInforme(
+        ['Periodo', 'Trades', 'Volumen US$', 'Base US$', 'Comisión 25 %', 'Diezmo US$', 'Neto US$'],
+        grupos.map(function (g) {
+          const periodo = agrupa === 'mes' ? monthLabel(g.periodo) : g.periodo;
+          return '<tr><td>' + esc(periodo) + personasPeriodoHtml(g) + '</td>' +
+            '<td>' + esc(fmt(g.trades, 0)) + '</td>' +
+            '<td>' + esc(fmtUsd(g.volumenUsd)) + '</td>' +
+            '<td>' + esc(fmtUsd(g.base)) + '</td>' +
+            '<td>' + esc(fmtUsd(g.tercero)) + '</td>' +
+            '<td>' + esc(fmtUsd(g.diezmo)) + '</td>' +
+            '<td>' + esc(fmtUsd(g.neto)) + '</td></tr>';
+        }));
+    }
+    const totales = el('estad-totales');
+    if (totales) {
+      totales.innerHTML = grupos.length
+        ? '<p class="dialog-total">Totales · ' + esc(fmt(tot.trades, 0)) + ' trades · ' +
+          'Volumen ' + esc(fmtUsd(tot.volumenUsd)) + ' · Base ' + esc(fmtUsd(tot.base)) + ' · ' +
+          'Comisión 25 % ' + esc(fmtUsd(tot.tercero)) + ' · Diezmo ' + esc(fmtUsd(tot.diezmo)) + ' · ' +
+          'Neto ' + esc(fmtUsd(tot.neto)) + '</p>'
+        : '';
+    }
+  }
+
+  function abrirEstadisticas() {
+    const dialog = el('dialog-estadisticas');
+    if (!dialog) return;
+    pintarEstadisticas();
+    dialog.hidden = false;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.add('active');
+    document.body.classList.add('modal-open');
+  }
+
+  function cerrarEstadisticas() {
+    const dialog = el('dialog-estadisticas');
+    if (dialog) dialog.hidden = true;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+    document.body.classList.remove('modal-open');
+  }
+
+  function bindEstadisticas() {
+    const btn = el('btn-estadisticas');
+    if (btn && !btn.dataset.bound) {
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', abrirEstadisticas);
+    }
+    const agrupa = el('estad-agrupa');
+    if (agrupa && !agrupa.dataset.bound) {
+      agrupa.dataset.bound = '1';
+      agrupa.addEventListener('change', pintarEstadisticas);
+    }
+    const cerrar = el('estad-cerrar');
+    if (cerrar && !cerrar.dataset.bound) {
+      cerrar.dataset.bound = '1';
+      cerrar.addEventListener('click', cerrarEstadisticas);
+    }
+  }
+  CT.bindEstadisticas = bindEstadisticas;
+
   // ==================== INIT ====================
 
   const TABS = ['casos', 'cuentas', 'balance', 'historico', 'tasas'];
@@ -4667,6 +4910,7 @@
     bindCapitalForms();
     bindPersonas();
     bindHistorico();
+    bindEstadisticas();
     fillCurrencySelects();
     // La barra de alertas es global y debe estar visible al abrir la app, sin
     // esperar a que el usuario entre a Cuentas ni a que refresquen las tasas.

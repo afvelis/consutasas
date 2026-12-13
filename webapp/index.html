@@ -200,7 +200,12 @@
 
       <!-- Personas: el 25 % de cada trade y el diezmo, derivados del libro -->
       <div class="card" id="card-personas">
-        <h2>Personas</h2>
+        <!-- «Historial de pagos» vive en la cabecera (no dentro de la lista): sigue
+             accesible aunque nadie tenga deuda pendiente. -->
+        <div class="personas-cabecera">
+          <h2>Personas</h2>
+          <button type="button" id="personas-historial" class="btn btn-small">Historial de pagos</button>
+        </div>
         <p class="muted hint">Lo que le debes a cada una, calculado sobre los trades registrados.</p>
         <div id="personas-lista"></div>
       </div>
@@ -236,6 +241,11 @@
               <option value="legacy">Migrada v1</option>
             </select>
           </div>
+        </div>
+        <!-- Vista NUEVA por periodo (día / mes / año): no reemplaza las estadísticas
+             de arriba ni los filtros, abre su propio modal. -->
+        <div class="ops-toolbar">
+          <button type="button" id="btn-estadisticas" class="btn btn-small">Estadísticas</button>
         </div>
       </div>
 
@@ -564,6 +574,30 @@
     <div id="informe-persona-resumen"></div>
     <div id="informe-persona-detalle"></div>
     <button type="button" id="informe-cerrar" class="btn btn-big">Cerrar</button>
+  </div>
+
+  <!-- Dialog: Historial de pagos de TODAS las personas — FUERA de <main>, mismo patrón
+       que #dialog-informe-persona. Incluye a quien ya no tiene deuda (saldo 0). -->
+  <div class="card dialog-historial-pagos" id="dialog-historial-pagos" hidden>
+    <h2>Historial de pagos</h2>
+    <label for="historial-persona">Persona</label>
+    <select id="historial-persona"></select>
+    <div class="tabla-scroll"><div id="historial-pagos-lista"></div></div>
+    <button type="button" id="historial-cerrar" class="btn">Cerrar</button>
+  </div>
+
+  <!-- Dialog: Estadísticas por periodo (día / mes / año) — FUERA de <main>, mismo patrón. -->
+  <div class="card dialog-estadisticas" id="dialog-estadisticas" hidden>
+    <h2>Estadísticas</h2>
+    <label for="estad-agrupa">Agrupar</label>
+    <select id="estad-agrupa">
+      <option value="dia">Por día</option>
+      <option value="mes" selected>Por mes</option>
+      <option value="ano">Por año</option>
+    </select>
+    <div class="tabla-scroll"><div id="estad-tabla"></div></div>
+    <div id="estad-totales"></div>
+    <button type="button" id="estad-cerrar" class="btn">Cerrar</button>
   </div>
 
 </body>

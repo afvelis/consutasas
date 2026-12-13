@@ -885,6 +885,18 @@ body.modal-open #dialog-confirm-op {
   margin: 0 0 8px;
 }
 
+/* Cabecera de la card «Personas»: título a la izquierda y «Historial de pagos» a la
+ * derecha. El botón va aquí (no dentro de la lista) para que el histórico siga
+ * accesible cuando nadie tiene deuda. */
+.personas-cabecera {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.personas-cabecera h2 { margin: 0; }
+
 /* «Informe: …»: título a la izquierda y «Pagar» arriba a la derecha. */
 .dialog-informe-persona .informe-cabecera {
   display: flex;
@@ -961,4 +973,73 @@ body.modal-open #dialog-confirm-op {
   margin: 4px 0 10px;
   text-align: right;
   font-weight: 600;
+}
+
+/* ============ HISTORIAL DE PAGOS + ESTADÍSTICAS POR PERIODO ============ */
+
+/* «Historial de pagos»: modal centrado con scroll, mismo patrón que .dialog-alertas.
+ * Vive fuera de <main> para que body.modal-open no lo atenúe ni le quite los clics. */
+.dialog-historial-pagos {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10050;
+  width: min(820px, 94vw);
+  max-width: 94vw;
+  max-height: 82vh;
+  overflow: auto;
+}
+.dialog-historial-pagos[hidden] { display: none !important; }
+
+/* «Estadísticas»: mismo modal centrado con scroll que el historial de pagos. */
+.dialog-estadisticas {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10050;
+  width: min(820px, 94vw);
+  max-width: 94vw;
+  max-height: 82vh;
+  overflow: auto;
+}
+.dialog-estadisticas[hidden] { display: none !important; }
+
+/* La tabla de 7 columnas (Estadísticas) desborda en móvil: el scroll horizontal se
+ * resuelve DENTRO de este contenedor, nunca en el body. */
+.tabla-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+.dialog-estadisticas table,
+.dialog-historial-pagos table { min-width: 100%; }
+@media (max-width: 480px) {
+  .dialog-estadisticas table th,
+  .dialog-estadisticas table td { padding: 4px 6px; font-size: 0.72em; }
+}
+
+/* Totales al pie de las tablas de los dos modales (mismo peso que «Restante»). */
+.dialog-historial-pagos .dialog-total,
+.dialog-estadisticas .dialog-total {
+  margin: 10px 0 0;
+  text-align: right;
+  font-weight: 600;
+}
+
+/* ============ HISTORICO EN MOVIL: la lista no desborda ============ */
+
+/* `#hist-lista .rowline .val` es `nowrap` (regla compartida de .rowline, arriba): en
+ * un telefono de 390 px la linea del caso («VES/PEN BA · plusvalia … · tercero: …»)
+ * mide ~402 px dentro de una tarjeta de 342 y empujaba `document.body.scrollWidth` a
+ * 451. Solo en movil el valor pasa a poder partirse y envolverse debajo del nombre;
+ * el escritorio conserva la regla original (una sola linea). */
+@media (max-width: 720px) {
+  #hist-lista .rowline { flex-wrap: wrap; }
+  #hist-lista .rowline .val,
+  #hist-lista .rowline .val.num { white-space: normal; overflow-wrap: anywhere; word-break: break-word; max-width: 100%; }
+  #hist-lista .opobs,
+  #hist-lista .opcard { max-width: 100%; overflow-wrap: anywhere; }
+  #hist-lista { max-width: 100%; overflow-x: hidden; }
 }
