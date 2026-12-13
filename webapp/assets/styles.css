@@ -869,12 +869,31 @@ body.modal-open #dialog-confirm-op {
 }
 .dialog-informe-persona[hidden] { display: none !important; }
 
-/* Lista de personas del Balance: nombre, saldo y los dos botones en una fila. */
+/* Lista de personas del Balance: dos secciones con cabecera (POR PAGAR / POR COBRAR)
+ * y, dentro de cada una, nombre + saldo y los botones en una fila. */
+#card-personas .personas-seccion {
+  margin: 14px 0 2px;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+#card-personas .personas-seccion:first-child { margin-top: 0; }
 #card-personas .persona-acciones {
   display: flex;
   gap: 8px;
   margin: 0 0 8px;
 }
+
+/* «Informe: …»: título a la izquierda y «Pagar» arriba a la derecha. */
+.dialog-informe-persona .informe-cabecera {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.dialog-informe-persona .informe-cabecera h2 { margin: 0; }
 
 /* Todos los modales fuera de <main> quedan por encima del overlay (#modal-overlay,
  * z-index 9998) para que se vean y reciban los clics. */

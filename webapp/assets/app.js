@@ -3805,26 +3805,41 @@
   // ==================== PERSONAS (25 % por persona + diezmo) ====================
 
   /* Card «Personas» del Balance: la deuda de cada persona se DERIVA del libro
-   * (CTEngine.personLedger), no se guarda estado nuevo ni se toca el histórico. */
+   * (CTEngine.personLedger), no se guarda estado nuevo ni se toca el histórico.
+   * Se separa en dos secciones porque son dos deudas distintas: POR PAGAR (balance
+   * > 0: le debes el 25 % / el diezmo) y POR COBRAR (balance < 0: te debe). Solo
+   * se lista quien tiene deuda: balance 0 no aparece (su informe sigue disponible
+   * mientras el diálogo esté abierto). «Pagar» solo en POR PAGAR: no se le paga a
+   * quien te debe. */
+  function filaPersona(name, saldo, conPagar) {
+    return '<div class="rowline"><span class="name">' + esc(name) + '</span>' +
+      '<span class="val num">' + esc(fmtUsd(saldo)) + '</span></div>' +
+      '<div class="persona-acciones">' +
+      (conPagar ? '<button type="button" class="btn btn-small" data-pago-persona="' + esc(name) + '">Pagar</button>' : '') +
+      '<button type="button" class="btn btn-small" data-informe-persona="' + esc(name) + '">Informe</button>' +
+      '</div>';
+  }
+
   function renderPersonas() {
     const holder = el('personas-lista');
     if (!holder || !S.ledger) return;
     const libro = globalThis.CTEngine.personLedger(S.ledger);
     const nombres = Object.keys(libro).sort();
-    if (!nombres.length) {
+    const porPagar = nombres.filter(function (n) { return libro[n].balance > 0; });
+    const porCobrar = nombres.filter(function (n) { return libro[n].balance < 0; });
+    if (!porPagar.length && !porCobrar.length) {
       holder.innerHTML = '<p class="muted hint">Sin deudas registradas.</p>';
       return;
     }
-    holder.innerHTML = nombres.map(function (name) {
-      const p = libro[name];
-      const estado = p.balance > 0 ? 'le debes' : (p.balance < 0 ? 'te debe' : 'al día');
-      return '<div class="rowline"><span class="name">' + esc(name) + '</span>' +
-        '<span class="val num">' + esc(fmtUsd(p.balance)) + ' <span class="muted">· ' + estado + '</span></span></div>' +
-        '<div class="persona-acciones">' +
-        '<button type="button" class="btn btn-small" data-pago-persona="' + esc(name) + '">Pagar</button>' +
-        '<button type="button" class="btn btn-small" data-informe-persona="' + esc(name) + '">Informe</button>' +
-        '</div>';
-    }).join('');
+    let html = '<h3 class="personas-seccion">POR PAGAR</h3>';
+    html += porPagar.length
+      ? porPagar.map(function (n) { return filaPersona(n, libro[n].balance, true); }).join('')
+      : '<p class="muted hint">Nada pendiente.</p>';
+    html += '<h3 class="personas-seccion">POR COBRAR</h3>';
+    html += porCobrar.length
+      ? porCobrar.map(function (n) { return filaPersona(n, libro[n].balance, false); }).join('')
+      : '<p class="muted hint">Nadie te debe.</p>';
+    holder.innerHTML = html;
   }
   CT.renderPersonas = renderPersonas;
 
@@ -3934,9 +3949,10 @@
   }
 
   /* «Pagos registrados» (Fecha | Monto | Cuenta): la sección que comparten los dos
-   * informes; sin pagos no emite nada. */
+   * informes. Se muestra SIEMPRE: sin pagos, el aviso (los pagos parciales y su
+   * histórico tienen que verse dentro del informe, no solo cuando hay alguno). */
   function pagosRegistradosHtml(eng, payments) {
-    if (!payments.length) return '';
+    if (!payments.length) return '<h2>Pagos registrados</h2><p class="muted hint">Sin pagos registrados.</p>';
     return '<h2>Pagos registrados</h2>' + tablaInforme(['Fecha', 'Monto', 'Cuenta'],
       payments.map(function (p) {
         const acc = p.account && eng.accountById(S.ledger, p.account);
@@ -3945,11 +3961,21 @@
       }));
   }
 
+  /* «Monto origen / Entregado»: los dos lados del movimiento en SU moneda nativa, en
+   * una sola celda. Si el movimiento no tiene lado de salida (`out`), esa mitad queda
+   * en «—» en vez de romper la fila. */
+  function montosNativosHtml(t) {
+    const origen = fmtMoney(t.amountIn, t.currencyIn);
+    const entregado = (t.amountOut == null) ? '—' : fmtMoney(t.amountOut, t.currencyOut);
+    return origen + ' / ' + entregado;
+  }
+
   /* Informe de una persona, en dos variantes según a quién se le debe:
    *  - 'Iglesia' (diezmo): acumulado del mes en curso y total, con base y costos
    *    (25 %) por trade.
    *  - Cualquier otra (quien manda el trade): la comisión que le corresponde en cada
    *    trade, con el monto nativo de ENTRADA y su moneda como referencia.
+   * En las dos, el histórico de pagos va siempre al final del detalle.
    * Todas las cifras salen de CTEngine.personReport: aquí no se calcula nada. */
   function abrirInformePersona(name) {
     const dialog = el('dialog-informe-persona');
@@ -3995,10 +4021,10 @@
           '</div>';
       }
       if (rep.trades.length) {
-        html += tablaInforme(['Fecha', 'Par', 'Monto origen', 'Comisión generada'],
+        html += tablaInforme(['Fecha', 'Par', 'Monto origen / Entregado', 'Comisión generada'],
           rep.trades.map(function (t) {
             return '<tr><td>' + esc(t.date || '—') + '</td><td>' + esc(par(t)) + '</td>' +
-              '<td>' + esc(fmtMoney(t.amountIn, t.currencyIn)) + '</td>' +
+              '<td>' + esc(montosNativosHtml(t)) + '</td>' +
               '<td>' + esc(fmtUsd(t.tercero)) + '</td></tr>';
           }));
       }

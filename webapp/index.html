@@ -551,10 +551,12 @@
 
   <!-- Dialog: Informe de una persona — FUERA de <main>, mismo patrón que #dialog-confirm-op -->
   <div class="card dialog-informe-persona" id="dialog-informe-persona" hidden>
-    <h2>Informe: <span id="informe-persona-nombre"></span></h2>
+    <div class="informe-cabecera">
+      <h2>Informe: <span id="informe-persona-nombre"></span></h2>
+      <button type="button" id="informe-pagar" class="btn btn-primary btn-big">Pagar</button>
+    </div>
     <div id="informe-persona-resumen"></div>
     <div id="informe-persona-detalle"></div>
-    <button type="button" id="informe-pagar" class="btn btn-primary btn-big">Pagar</button>
     <button type="button" id="informe-cerrar" class="btn btn-big">Cerrar</button>
   </div>
 
