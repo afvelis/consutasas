@@ -997,6 +997,7 @@
 
   function round2(x) { return Math.round(x * 100) / 100; }
   function round3(x) { return Math.round(x * 1000) / 1000; }
+  function round6(x) { return Math.round(x * 1000000) / 1000000; }
 
   /* El par debe estar en settings.pairs o settings.customPairs (no dirigido:
    * sirve en ambas direcciones). Los pares con EUR son casos referenciales
@@ -1546,6 +1547,175 @@
     };
   }
 
+  // ==================== Tesorería: coste promedio y variación ====================
+
+  /* Una cuenta puede quedar DESCUBIERTA: se entrega moneda que aún no se tiene y se
+   * compensa después (negocio real, sobre todo en VES). Por eso `units` y `costUsd`
+   * llevan signo y `unitCost = costUsd / units` sigue siendo el precio medio, positivo
+   * en las dos direcciones: de COMPRA en largo, de VENTA en corto. Entregar lo que no
+   * se tiene NO es una ganancia: abre deuda y la variación se realiza al cubrirla.
+   * Cada pata mueve la cuenta por separado, así una transferencia entre dos cuentas
+   * (o un trade con las dos patas en cuentas) se valora en cada lado con su propio coste. */
+
+  /* ENTRADA (amount > 0). Si la cuenta está en largo o plana, suma al coste. Si está
+   * en corto, cubre: la variación realizada es lo cobrado por el corto menos lo pagado
+   * por recomprarlo (`covered * (costUsd/units) - covered / rate`); cubrir reduce
+   * `units` y `costUsd` hacia 0. El sobrante abre un largo normal. */
+  function _treasuryEntry(slot, amount, rate) {
+    if (!(amount > 0) || !(rate > 0)) return;
+    var rest = amount;
+    if (slot.units < 0) {
+      var covered = Math.min(rest, -slot.units);
+      var sellPrice = slot.costUsd / slot.units; // > 0: precio medio al que se vendió el corto
+      slot.realized += covered * sellPrice - covered / rate;
+      slot.costUsd += covered * sellPrice;
+      slot.units += covered;
+      rest -= covered;
+      if (Math.abs(slot.units) <= 1e-9) { slot.units = 0; slot.costUsd = 0; }
+    }
+    if (rest > 0) { slot.units += rest; slot.costUsd += rest / rate; }
+  }
+
+  /* SALIDA (amount > 0). En largo cierra al coste promedio: realizada = valor de
+   * entrega (amount/rate) − coste de lo entregado. Si la salida agota el saldo, el
+   * residuo de coma flotante se fija en 0 y, si entrega más de lo que hay, el excedente
+   * abre un corto (deuda) con aviso `descubierto: <cuenta>`.
+   * En corto (units <= 0) amplía la deuda: entra el valor de la entrega como coste
+   * negativo y NO se toca la realizada (todavía no hay variación que realizar). */
+  function _treasuryExit(slot, amount, rate, warn, accountId) {
+    if (!(amount > 0) || !(rate > 0)) return;
+    var rest = amount;
+    if (slot.units > 0) {
+      var closed = Math.min(rest, slot.units);
+      var costOut = closed * (slot.costUsd / slot.units); // coste promedio de lo que sale
+      slot.realized += closed / rate - costOut;
+      slot.costUsd -= costOut;
+      slot.units -= closed;
+      rest -= closed;
+      if (slot.units <= 1e-9) { slot.units = 0; slot.costUsd = 0; }
+    }
+    if (rest > 0) {
+      slot.units -= rest;
+      slot.costUsd -= rest / rate;
+      warn('descubierto: ' + accountId);
+    }
+  }
+
+  /* Tesorería por cuenta (método del COSTE PROMEDIO PONDERADO), recorriendo los
+   * movimientos en orden de `seq`. Por cuenta:
+   *   entrada: units += amount; costUsd += amount / tasActual   (tasa = rateAt del día)
+   *   salida (largo): realizada += amount/tasa − amount·unitCost
+   *   salida (corto): units −= amount; costUsd −= amount/tasa   (abre deuda, sin realizada)
+   * `avgRate` = units / costUsd (tasa nativa por USD del coste, solo en largo: con
+   * `costUsd <= 0` o `units <= 0` no hay tasa de coste que mostrar y queda null).
+   * `marketUsd` = units / fx.unitsPerUsd (con units negativas es deuda, también en USD);
+   * si falta la tasa queda null + aviso (no se cuenta como 0). `unrealized` = marketUsd
+   * − costUsd; `total` = unrealized + realized.
+   * Los agregados (`byCurrency`, `totals`) suman las cifras YA redondeadas de cada
+   * cuenta: el panel cuadra al milésimo con la suma de sus filas. Redondeo solo a la
+   * salida: money round3, `units` y `avgRate` round6.
+   * `avgRate` es `null` cuando `units <= 0`: en un corto el coste medio no es un precio
+   * de compra. El campo `short` indica que la cuenta está descubierta.
+   * Los importes monetarios se redondean a 3 decimales SOLO en la salida; el cálculo
+   * interno es exacto. */
+  function treasury(state, fx) {
+    var res = { accounts: {}, byCurrency: {}, totals: null, warnings: [] };
+    var warn = function (msg) { if (res.warnings.indexOf(msg) < 0) res.warnings.push(msg); };
+    var accounts = (state && Array.isArray(state.accounts)) ? state.accounts : [];
+    var movements = (state && Array.isArray(state.movements)) ? state.movements : [];
+    // Se recorre en orden de `seq`: el coste promedio depende del orden cronológico y un
+    // array desordenado (estado a mano, localStorage tocado) daría una cifra falsa sin avisar.
+    var movs = movements.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
+    // Tasa vigente (venta media por fiat, USD = 1), tal como la publica buildFx.
+    var rateNow = function (code) {
+      if (code === 'USD') return 1;
+      return finitePositive(fx && fx.unitsPerUsd ? fx.unitsPerUsd[code] : null);
+    };
+    var slotAgg = function () { return { units: 0, costUsd: 0, marketUsd: 0, unrealized: 0, realized: 0, total: 0, missingMarket: false }; };
+    var finalize = function (b) {
+      return {
+        units: round6(b.units),
+        costUsd: round3(b.costUsd),
+        marketUsd: b.missingMarket ? null : round3(b.marketUsd),
+        unrealized: b.missingMarket ? null : round3(b.unrealized),
+        realized: round3(b.realized),
+        total: b.missingMarket ? null : round3(b.total)
+      };
+    };
+    var byCurrency = {};
+    var all = slotAgg();
+
+    accounts.forEach(function (acc) {
+      var slot = { units: 0, costUsd: 0, realized: 0 };
+      var code = acc.currency;
+      // Tasa de una pata: `rateAt` del día y, si falta, la tasa actual (con aviso si no hay ni eso).
+      // El valor usado no cambia (tasa actual); el aviso deja constancia de la aproximación.
+      var rateOfLeg = function (leg) {
+        var r = finitePositive(leg.rateAt);
+        if (r != null) return r;
+        var now = rateNow(code);
+        if (now != null) {
+          warn('sin rateAt en ' + acc.id + ' (' + code + '): valorada a la tasa actual');
+          return now;
+        }
+        warn('sin tasa para ' + code + ' en ' + acc.id + ': pata sin rateAt valorada a 1 USD/unidad');
+        return 1;
+      };
+
+      // `acc.opening` es legado (número suelto, sin tasa): cuenta como entrada valorada
+      // a la tasa ACTUAL. No se ignora en silencio: siempre deja aviso. Si es negativo,
+      // es un descubierto inicial y entra por la rama de salida para que no se pierda.
+      var opening = num(acc.opening) || 0;
+      if (opening !== 0) {
+        warn('opening sin tasa historica: ' + acc.id);
+        var rOpening = rateNow(code);
+        if (opening > 0) _treasuryEntry(slot, opening, rOpening != null ? rOpening : 1);
+        else {
+          warn('opening negativo tratado como descubierto: ' + acc.id);
+          _treasuryExit(slot, -opening, rOpening != null ? rOpening : 1, warn, acc.id);
+        }
+      }
+
+      movs.forEach(function (m) {
+        // Los asientos `opening` entran por la misma rama: su rateAt es el coste de origen.
+        if (m.in && m.in.account === acc.id) _treasuryEntry(slot, num(m.in.amount), rateOfLeg(m.in));
+        if (m.out && m.out.account === acc.id) _treasuryExit(slot, num(m.out.amount), rateOfLeg(m.out), warn, acc.id);
+      });
+
+      var rateMarket = rateNow(code);
+      if (rateMarket == null) warn('sin tasa FX para ' + code + ': marketUsd no disponible (' + acc.id + ')');
+      var market = rateMarket == null ? null : slot.units / rateMarket;
+      var row = {
+        id: acc.id,
+        name: acc.name,
+        currency: code,
+        country: acc.country == null ? null : acc.country,
+        units: round6(slot.units),
+        costUsd: round3(slot.costUsd),
+        avgRate: (slot.costUsd > 0 && slot.units > 0) ? round6(slot.units / slot.costUsd) : null,
+        marketUsd: market == null ? null : round3(market),
+        unrealized: market == null ? null : round3(market - slot.costUsd),
+        realized: round3(slot.realized),
+        total: market == null ? null : round3((market - slot.costUsd) + slot.realized),
+        short: slot.units < -1e-9 // el panel pinta distinto la deuda
+      };
+      res.accounts[acc.id] = row;
+
+      var cur = byCurrency[code] = byCurrency[code] || slotAgg();
+      [cur, all].forEach(function (b) {
+        b.units += row.units;
+        b.costUsd += row.costUsd;
+        b.realized += row.realized;
+        if (row.marketUsd == null) b.missingMarket = true;
+        else { b.marketUsd += row.marketUsd; b.unrealized += row.unrealized; b.total += row.total; }
+      });
+    });
+
+    Object.keys(byCurrency).forEach(function (codeKey) { res.byCurrency[codeKey] = finalize(byCurrency[codeKey]); });
+    res.totals = finalize(all);
+    return res;
+  }
+
   // ==================== Periodos mensuales (cierre / bloqueo) ====================
 
   function closePeriod(state, periodId, fx) {
@@ -1694,6 +1864,7 @@
     balance: balance,
     personLedger: personLedger,
     personReport: personReport,
+    treasury: treasury,
     closePeriod: closePeriod,
     isPeriodClosed: isPeriodClosed,
     manifest: manifest,
