@@ -3912,6 +3912,10 @@
       '<div class="grid2">' +
       '<div class="kv"><span class="k">Activos</span><span class="v num">' + esc(fmtUsd(b.assetsUsd)) + '</span></div>' +
       '<div class="kv"><span class="k">Pasivos (diezmo + tercero)</span><span class="v num">' + esc(fmtUsd(b.liabilities.total)) + '</span></div>' +
+      // Lo que te deben los préstamos vivos va aparte del pasivo y solo se pinta si existe.
+      (b.receivablesUsd > 0
+        ? '<div class="kv"><span class="k">Por cobrar (préstamos)</span><span class="v num">' + esc(fmtUsd(b.receivablesUsd)) + '</span></div>'
+        : '') +
       '<div class="kv"><span class="k">Patrimonio</span><span class="v big num">' + esc(fmtUsd(b.equityUsd)) + '</span></div>' +
       '<div class="kv"><span class="k">Revalorización FX</span><span class="v num">' + esc(fmtUsd(b.fxDiffUsd)) + '</span></div>' +
       '</div><p class="muted hint">' + esc(b.fxNote || '') + '</p></div>';

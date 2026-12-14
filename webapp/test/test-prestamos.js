@@ -13,6 +13,8 @@
  * `prestamos(state, fx)` devuelve el listado con usdOrigen / usdHoy / cobradoUsd /
  * pendienteUsd / resultadoUsd / estado. En `personLedger`:
  *   balance = owed25 + owedDiezmo − paid − prestamos + cobros
+ * En `balance`, un préstamo NO baja `liabilities` (solo baja un pago) y lo pendiente
+ * de cobro sale en `receivablesUsd`: equityUsd = assetsUsd + receivablesUsd − pasivos.
  * Todas las cifras esperadas están calculadas a mano en el comentario de cada check.
  */
 'use strict';
@@ -49,6 +51,30 @@ function postTrade(state, nombre, tercero, date) {
     out: { account: null, currency: 'VES', amount: 28000 },
     note: 'Caso USD→VES',
     meta: { case: { pair: ['USD', 'VES'], base: tercero * 4, tercero: tercero, diezmo: 0, terceroNombre: nombre } }
+  });
+}
+
+/* Trade de base 100 USD: tercero 25 (25 % de la base) y diezmo 7,5 (7,5 % de la base). */
+function postTradeBase100(state, nombre) {
+  return engine.appendMovement(state, {
+    date: '2026-02-01',
+    type: 'operation',
+    in: { account: 'zelle', currency: 'USD', amount: 100, rateAt: 1 },
+    out: { account: 'provincial', currency: 'VES', amount: 120000, rateAt: 1200 },
+    note: 'Caso base 100',
+    meta: { case: { pair: ['USD', 'VES'], base: 100, tercero: 25, diezmo: 7.5, terceroNombre: nombre } }
+  });
+}
+
+/* Pago a una persona (`meta.concepto = 'pago'`): dinero que sale y baja su deuda. */
+function postPago(state, opts) {
+  const o = opts || {};
+  return engine.appendMovement(state, {
+    date: o.date || '2026-02-05',
+    type: 'withdrawal',
+    out: { account: 'zelle', currency: 'USD', amount: o.monto, rateAt: 1 },
+    note: 'Pago a ' + (o.persona || 'Chiqui'),
+    meta: { person: o.persona || 'Chiqui', concepto: 'pago' }
   });
 }
 
@@ -276,6 +302,93 @@ test('personLedger sin fx y préstamo tipo B: aviso y no lanza', function () {
   assertEq(conFx.warnings.length, 0, 'con fx no hay aviso');
 });
 
+// [11] `balance()`: el préstamo NO es un pago. Base 100 → tercero 25 y diezmo 7,5;
+// pagar 5 a Chiqui deja tercero 20 (25 − 5) y diezmo 7,5 → total 27,5. Prestarle
+// además 50 no toca el pasivo: lo pendiente sale en `receivablesUsd`.
+test('balance: prestar 50 no baja el pasivo (el pago de 5 sí) y suma 50 a receivablesUsd', function () {
+  const state = engine.createInitialState();
+  const fx = fxVes(1200);
+  postTradeBase100(state, 'Chiqui');
+  postPago(state, { monto: 5 });
+  const antes = engine.balance(state, fx);
+  assertNear(antes.liabilities.tercero, 20, 1e-9, 'tercero = 25 − 5 pagados');
+  assertNear(antes.liabilities.diezmo, 7.5, 1e-9, 'el pago a Chiqui no toca el diezmo');
+  assertNear(antes.liabilities.total, 27.5, 1e-9, 'total = 20 + 7,5');
+  assertEq(antes.receivablesUsd, 0, 'sin préstamos no hay nada por cobrar');
+  postPrestamoA(state, { monto: 50, date: '2026-02-10' });
+  const despues = engine.balance(state, fx);
+  assertNear(despues.liabilities.tercero, 20, 1e-9, 'el préstamo NO baja el tercero');
+  assertNear(despues.liabilities.diezmo, 7.5, 1e-9, 'ni el diezmo');
+  assertNear(despues.liabilities.total, 27.5, 1e-9, 'pasivo total intacto tras prestar 50');
+  assertNear(despues.receivablesUsd, 50, 1e-9, 'por cobrar = lo prestado pendiente');
+});
+
+// [12] Cobrar 20 de los 50: lo pendiente baja a 30 y el pasivo (20 + 7,5) no cambia,
+// porque un cobro devuelve dinero, no paga la deuda del 25 %/diezmo.
+test('balance: tras cobrar 20 quedan 30 por cobrar y el pasivo no cambia', function () {
+  const state = engine.createInitialState();
+  const fx = fxVes(1200);
+  postTradeBase100(state, 'Chiqui');
+  postPago(state, { monto: 5 });
+  postPrestamoA(state, { monto: 50, date: '2026-02-10' });
+  postCobro(state, { monto: 20, rateAt: 1, date: '2026-02-20' });
+  const b = engine.balance(state, fx);
+  assertNear(b.receivablesUsd, 30, 1e-9, 'por cobrar = 50 − 20 cobrados');
+  assertNear(b.liabilities.tercero, 20, 1e-9, 'tercero sigue en 20');
+  assertNear(b.liabilities.diezmo, 7.5, 1e-9, 'diezmo sigue en 7,5');
+  assertNear(b.liabilities.total, 27.5, 1e-9, 'total sigue en 27,5');
+});
+
+// [13] El patrimonio usa el «por cobrar» como término propio: prestar convierte
+// efectivo en un derecho de cobro, así que sale de `assetsUsd` y entra aquí.
+test('equityUsd = assetsUsd + receivablesUsd − liabilities.total', function () {
+  const state = engine.createInitialState();
+  const fx = fxVes(1200);
+  postTradeBase100(state, 'Chiqui');
+  postPago(state, { monto: 5 });
+  postPrestamoA(state, { monto: 50, date: '2026-02-10' });
+  postCobro(state, { monto: 20, rateAt: 1, date: '2026-02-20' });
+  const b = engine.balance(state, fx);
+  assertNear(b.equityUsd, b.assetsUsd + b.receivablesUsd - b.liabilities.total, 1e-6, 'identidad del patrimonio');
+  assert(b.receivablesUsd > 0, 'el libro tiene préstamo vivo: receivablesUsd > 0');
+});
+
+// [14] Sin préstamos el campo existe y vale 0, y el patrimonio vuelve a ser
+// activos − pasivos (no hay derecho de cobro que compensar).
+test('sin préstamos: receivablesUsd 0 y equityUsd = assetsUsd − liabilities.total', function () {
+  const vacio = engine.balance(engine.createInitialState(), fxVes(1200));
+  assertEq(vacio.receivablesUsd, 0, 'libro vacío: receivablesUsd 0');
+  const state = engine.createInitialState();
+  postTradeBase100(state, 'Chiqui');
+  postPago(state, { monto: 5 });
+  const b = engine.balance(state, fxVes(1200));
+  assertEq(b.receivablesUsd, 0, 'sin préstamos: receivablesUsd 0');
+  assertNear(b.equityUsd, b.assetsUsd - b.liabilities.total, 1e-6, 'patrimonio = activos − pasivos');
+});
+
+// [15] Identidad global del libro. En `personLedger` cada persona acumula lo que se le
+// debe (25 % + diezmo), lo ya pagado y sus préstamos cobrados/pendientes:
+//   Σ balance = Σ owed25 + Σ owedDiezmo − Σ paid − Σ(prestamos − cobros)
+// Σ owed25 es el tercero del balance, Σ owedDiezmo el diezmo y Σ paid lo que resta el
+// pasivo, así que los tres primeros términos son `liabilities.tercero + diezmo`.
+// Σ(prestamos − cobros) es exactamente lo que queda por cobrar de los préstamos, salvo
+// el ruido de los ya cobrados (±0,01 USD por préstamo, de ahí la tolerancia de 0,02).
+// Por eso restar `receivablesUsd` cierra la identidad: la misma deuda vista persona a
+// persona y vista como pasivo + derecho de cobro del negocio.
+test('identidad global: Σ personLedger().balance = tercero + diezmo − receivablesUsd', function () {
+  const state = engine.createInitialState();
+  const fx = fxVes(1200);
+  postTradeBase100(state, 'Chiqui');
+  postTrade(state, 'Ana', 30, '2026-02-02');
+  postPago(state, { monto: 5 });
+  postPrestamoA(state, { monto: 50, date: '2026-02-10' });
+  postCobro(state, { monto: 20, rateAt: 1, date: '2026-02-20' });
+  const b = engine.balance(state, fx);
+  const libro = engine.personLedger(state, fx);
+  const suma = Object.keys(libro).reduce(function (acc, nombre) { return acc + libro[nombre].balance; }, 0);
+  assert(Object.keys(libro).length >= 3, 'el libro tiene Chiqui, Ana e Iglesia');
+  assertNear(suma, b.liabilities.tercero + b.liabilities.diezmo - b.receivablesUsd, 0.02, 'Σ saldos de personas');
+});
+
 console.log('');
-console.log('===== PRÉSTAMOS: ' + passed + '/' + (passed + failed) + ' OK, ' + failed + ' fallidas =====');
-process.exit(failed > 0 ? 1 : 0);
+console.log('===== PRÉSTAMOS: ' + passed + '/' + (passed + failed) + ' OK, ' + failed + ' fallidas =====');process.exit(failed > 0 ? 1 : 0);

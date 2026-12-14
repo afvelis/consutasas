@@ -1442,11 +1442,13 @@
 
   /* Balance nativo por moneda (apertura + créditos − débitos, exacto), valoración en
    * USD con unitsPerUsd actual, pasivos (diezmo/tercero acumulados de operaciones:
-   * ya están expresados en USD, se suman crudos sin dividir por tasa), capital =
-   * activos − pasivos y fxDiff = "revalorización FX" (valor actual menos el valor a
-   * la tasa de cada movimiento). Los pagos registrados (`meta.person`) BAJAN el
-   * pasivo por su valor USD: a 'Iglesia' el diezmo, a cualquier otra persona el
-   * tercero; el resto negativo de redondeo (< 1 céntimo) se fija en 0. Reglas:
+   * ya están expresados en USD, se suman crudos sin dividir por tasa), por cobrar =
+   * pendiente de los préstamos vivos (`receivablesUsd`), capital = activos + por
+   * cobrar − pasivos y fxDiff = "revalorización FX" (valor actual menos el valor a
+   * la tasa de cada movimiento). Los pagos registrados (`meta.person` con concepto
+   * 'pago' o sin concepto, NUNCA un 'prestamo'/'cobro') BAJAN el pasivo por su valor
+   * USD: a 'Iglesia' el diezmo, a cualquier otra persona el tercero; el resto negativo
+   * de redondeo (< 1 céntimo) se fija en 0. Reglas:
    * (1) una moneda con flujos SIN `rateAt`
    * queda sin fxDiff (null + aviso): aportes/retiros sin valor histórico no se
    * presentan como revalorización; (2) `cuadre` compara la suma de saldos por cuenta
@@ -1457,7 +1459,7 @@
    * ACTUAL en `usdAtMovs`, igual que en `treasury()`: aporta 0 al fxDiff, porque un
    * saldo sin tasa de origen no puede generar revalorización. */
   function balance(state, fx) {
-    var res = { currencies: {}, assetsUsd: 0, liabilities: { diezmo: 0, tercero: 0, total: 0, byCurrency: {} }, equityUsd: 0, fxDiffUsd: 0, cuadre: true, warnings: [], fxNote: 'El cuadre exacto es el nativo por moneda; el total USD es valoración a tasas actuales (FX).' };
+    var res = { currencies: {}, assetsUsd: 0, receivablesUsd: 0, liabilities: { diezmo: 0, tercero: 0, total: 0, byCurrency: {} }, equityUsd: 0, fxDiffUsd: 0, cuadre: true, warnings: [], fxNote: 'El cuadre exacto es el nativo por moneda; el total USD es valoración a tasas actuales (FX).' };
     var byCurrency = {};
     var openings = {}, credits = {}, debits = {}, openingLegado = {};
     state.accounts.forEach(function (acc) {
@@ -1502,7 +1504,9 @@
         res.liabilities.diezmo += raw.diezmo || 0;
         res.liabilities.tercero += raw.tercero || 0;
       }
-      if (m.meta && m.meta.person && m.out) {
+      // Solo un pago ('pago' o sin concepto) baja el pasivo: 'prestamo' y 'cobro' no lo tocan.
+      var concepto = (m.meta && m.meta.concepto) || 'pago';
+      if (m.meta && m.meta.person && m.out && concepto === 'pago') {
         // Un pago ya hecho baja el pasivo: la deuda se acumula en USD, así que se
         // descuenta el valor USD de la salida con el mismo criterio que una pata
         // (USD = amount / rateAt). Sin `rateAt` se toma 1: se registró sin tasa.
@@ -1546,7 +1550,19 @@
     res.liabilities.byCurrency.USD.diezmo = res.liabilities.diezmo;
     res.liabilities.byCurrency.USD.tercero = res.liabilities.tercero;
     res.liabilities.byCurrency.USD.usd = res.liabilities.total;
-    res.equityUsd = res.assetsUsd - res.liabilities.total;
+    // Por cobrar: lo que aún te deben los préstamos vivos. NO es un activo físico (no
+    // entra en `assetsUsd`): se suma aparte al patrimonio, porque prestar convierte
+    // efectivo en un derecho de cobro y el patrimonio no debe caer por prestar.
+    var sinTasa = [];
+    prestamos(state, fx).prestamos.forEach(function (p) {
+      if (p.estado !== 'pendiente') return; // lo cobrado ya no se debe
+      if (p.pendienteUsd == null) { sinTasa.push(p.id || '?'); return; } // sin tasa: no se cuenta como 0
+      res.receivablesUsd += p.pendienteUsd;
+    });
+    if (sinTasa.length) {
+      res.warnings.push('Por cobrar incompleto: préstamo(s) sin tasa de cambio ' + sinTasa.join(', ') + ' excluido(s) del patrimonio.');
+    }
+    res.equityUsd = res.assetsUsd + res.receivablesUsd - res.liabilities.total;
     return res;
   }
 
