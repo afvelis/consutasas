@@ -2795,8 +2795,10 @@
           : '') +
         (a.primary && !a.archived ? '<p class="muted hint">Primaria de ' + esc(a.currency) + '.</p>' : '') +
         (a.archived
-          ? '<button type="button" class="btn btn-small" data-act="unarchive" data-id="' + esc(a.id) + '">Reactivar</button>'
-          : (a.primary
+          ? '<button type="button" class="btn btn-small" data-ajustar="' + esc(a.id) + '">Ajustar saldo</button>' +
+            '<button type="button" class="btn btn-small" data-act="unarchive" data-id="' + esc(a.id) + '">Reactivar</button>'
+          : '<button type="button" class="btn btn-small" data-ajustar="' + esc(a.id) + '">Ajustar saldo</button>' +
+            (a.primary
               ? '<button type="button" class="btn btn-small" data-act="unprimary" data-id="' + esc(a.id) + '">Quitar primaria</button>'
               : '<button type="button" class="btn btn-small" data-act="primary" data-id="' + esc(a.id) + '">Hacer primaria</button>') +
             '<button type="button" class="btn btn-small btn-danger" data-act="archive" data-id="' + esc(a.id) + '">Archivar</button>') +
@@ -2807,7 +2809,6 @@
       b.dataset.boundAcc = '1';
       b.addEventListener('click', function () { accountAction(b.dataset.act, b.dataset.id); });
     });
-    renderEditSelect();
     // Renderizar alertas de cuentas negativas
     renderAlertasCuentas();
   }
@@ -2825,29 +2826,6 @@
   // 'opening' no es legible para el usuario; los demás tipos se muestran tal cual.
   function tipoLabel(t) {
     return { opening: 'Apertura' }[t] || t;
-  }
-
-  // El input de «Fijar saldo» se precarga con el saldo ACTUAL (no `a.opening`, legado y
-  // casi siempre 0): el handler calcula delta contra accountBalance, así que un prefill en 0
-  // postearía una salida por todo el saldo de la cuenta.
-  function prefillSaldoActual(accountId) {
-    const inp = el('cuentas-edit-apertura');
-    if (!inp) return;
-    const eng = globalThis.CTEngine;
-    const b = accountId && eng ? eng.accountBalance(S.ledger, accountId) : null;
-    inp.value = b && Number.isFinite(b.native) ? String(b.native) : '';
-  }
-
-  function renderEditSelect() {
-    const sel = el('cuentas-edit-id');
-    if (!sel) return;
-    const prev = sel.value;
-    sel.innerHTML = S.ledger.accounts
-      .filter(function (a) { return !a.archived; })
-      .map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.name) + ' (' + esc(a.currency) + ')</option>'; })
-      .join('') || '<option value="">—</option>';
-    if (prev && S.ledger.accounts.some(function (a) { return a.id === prev && !a.archived; })) sel.value = prev;
-    prefillSaldoActual(sel.value);
   }
 
   // === Módulo de alertas de cuentas negativas y flujo interno ===
@@ -3168,6 +3146,134 @@
     renderResultadoSafe();
   }
   CT.accountAction = accountAction;
+
+  // ==================== Ajustar saldo desde la tarjeta ====================
+
+  /* Modal «Ajustar saldo» (#dialog-saldo-cuenta), abierto desde el botón de CADA
+   * tarjeta: la tarjeta de origen sigue a la vista, así el saldo nuevo se comprueba al
+   * cerrar. `ajusteCuenta` es la cuenta en edición mientras el modal está abierto. */
+  let ajusteCuenta = null;
+
+  function cuentaAjuste() {
+    const eng = globalThis.CTEngine;
+    return ajusteCuenta && S.ledger ? eng.accountById(S.ledger, ajusteCuenta) : null;
+  }
+
+  /* Delta entre el saldo tecleado y el saldo ACTUAL de la cuenta. NaN si el campo está
+   * vacío o no es número: «Guardar» queda deshabilitado en vez de asumir 0 y postear
+   * una salida por todo el saldo (el prefill usa el saldo actual, no `a.opening`). */
+  function leerDeltaSaldo() {
+    const inp = el('saldo-nuevo');
+    const raw = inp && inp.value != null ? String(inp.value).trim() : '';
+    if (!raw) return NaN;
+    const v = parseFloat(raw);
+    const acc = cuentaAjuste();
+    if (!Number.isFinite(v) || !acc) return NaN;
+    return v - globalThis.CTEngine.accountBalance(S.ledger, acc.id).native;
+  }
+
+  function actualizarDeltaSaldo() {
+    const acc = cuentaAjuste();
+    const delta = leerDeltaSaldo();
+    const msg = el('saldo-delta');
+    const guardar = el('saldo-guardar');
+    let texto = 'Escribe un número.';
+    let habilitado = false;
+    if (acc && Number.isFinite(delta)) {
+      if (Math.abs(delta) < 1e-9) {
+        texto = 'Sin cambios.';
+      } else if (delta > 0) {
+        texto = 'Se añadirán +' + fmtMoney(delta, acc.currency);
+        habilitado = true;
+      } else {
+        texto = 'Se quitarán ' + fmtMoney(Math.abs(delta), acc.currency);
+        habilitado = true;
+      }
+    }
+    if (msg) msg.textContent = texto;
+    if (guardar) guardar.disabled = !habilitado;
+  }
+
+  function abrirAjusteSaldo(accountId) {
+    const eng = globalThis.CTEngine;
+    const acc = S.ledger ? eng.accountById(S.ledger, accountId) : null;
+    if (!acc) return;
+    const actual = eng.accountBalance(S.ledger, acc.id).native;
+    ajusteCuenta = acc.id;
+    const nombre = el('saldo-cuenta-nombre');
+    if (nombre) nombre.textContent = acc.name;
+    const etiqueta = el('saldo-actual');
+    if (etiqueta) etiqueta.textContent = fmtMoney(actual, acc.currency);
+    const inp = el('saldo-nuevo');
+    if (inp) inp.value = String(actual);
+    const ambito = el('saldo-ambito');
+    if (ambito) ambito.value = 'negocio';
+    actualizarDeltaSaldo();
+    const dialog = el('dialog-saldo-cuenta');
+    if (dialog) dialog.hidden = false;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.add('active');
+    document.body.classList.add('modal-open');
+    // Se enfoca y se selecciona el saldo actual: teclear el nuevo número lo reemplaza.
+    if (inp) {
+      inp.focus();
+      if (typeof inp.select === 'function') inp.select();
+    }
+  }
+
+  function cerrarAjusteSaldo() {
+    const dialog = el('dialog-saldo-cuenta');
+    if (dialog) dialog.hidden = true;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+    document.body.classList.remove('modal-open');
+    ajusteCuenta = null;
+  }
+
+  function guardarAjusteSaldo() {
+    const acc = cuentaAjuste();
+    if (!acc) return;
+    const delta = leerDeltaSaldo();
+    // El botón ya está deshabilitado en estos dos casos: sin delta no se postea nada.
+    if (!Number.isFinite(delta) || Math.abs(delta) < 1e-9) return;
+    const importe = Math.abs(delta);
+    const leg = { account: acc.id, currency: acc.currency, amount: importe };
+    const rate = S.fx && S.fx.unitsPerUsd[acc.currency];
+    if (rate != null) leg.rateAt = rate;
+    const eng = globalThis.CTEngine;
+    try {
+      const mv = delta > 0
+        ? { date: todayISO(), type: 'opening', in: leg, note: 'Saldo inicial / ajuste de apertura' }
+        // 'opening' solo representa entradas de apertura: una baja va como salida tipo withdrawal.
+        : { date: todayISO(), type: 'withdrawal', out: leg, note: 'Ajuste de apertura (baja)' };
+      eng.appendMovement(S.ledger, aplicarAmbito(mv, leerAmbito('saldo-ambito')));
+      eng.save(S.ledger);
+    } catch (e) {
+      toast('No se pudo registrar el saldo: ' + e.message);
+      return;
+    }
+    cerrarAjusteSaldo();
+    toast(acc.name + (delta > 0 ? ': añadidos ' : ': quitados ') + fmtMoney(importe, acc.currency));
+    afterLedgerMutation();
+  }
+
+  function bindAjusteSaldo() {
+    const inp = el('saldo-nuevo');
+    if (inp && !inp.dataset.bound) {
+      inp.dataset.bound = '1';
+      inp.addEventListener('input', actualizarDeltaSaldo);
+    }
+    const guardar = el('saldo-guardar');
+    if (guardar && !guardar.dataset.bound) {
+      guardar.dataset.bound = '1';
+      guardar.addEventListener('click', guardarAjusteSaldo);
+    }
+    const cancelar = el('saldo-cancelar');
+    if (cancelar && !cancelar.dataset.bound) {
+      cancelar.dataset.bound = '1';
+      cancelar.addEventListener('click', cerrarAjusteSaldo);
+    }
+  }
 
   // ==================== Movimientos de capital ====================
 
@@ -3779,47 +3885,15 @@
   }
 
   function bindCuentas() {
-    const editId = el('cuentas-edit-id');
-    if (editId && !editId.dataset.bound) {
-      editId.dataset.bound = '1';
-      editId.addEventListener('change', function () {
-        prefillSaldoActual(editId.value);
-      });
-    }
-    const editOk = el('cuentas-edit-ok');
-    if (editOk && !editOk.dataset.bound) {
-      editOk.dataset.bound = '1';
-      editOk.addEventListener('click', function () {
-        const raw = el('cuentas-edit-apertura') && el('cuentas-edit-apertura').value;
-        const v = parseFloat(raw);
-        // Campo vacío o no numérico = sin cambios: no se postea ningún asiento.
-        if (raw == null || String(raw).trim() === '' || !Number.isFinite(v)) { toast('Sin cambios.'); return; }
-        const acc = S.ledger.accounts.filter(function (x) { return x.id === (editId && editId.value); })[0];
-        if (!acc) { toast('Elegí una cuenta.'); return; }
-        const ambitoApertura = leerAmbito('cuentas-edit-ambito');
-        try {
-          const eng = globalThis.CTEngine;
-          const actual = eng.accountBalance(S.ledger, acc.id).native;
-          const delta = v - actual;
-          if (Math.abs(delta) < 1e-9) { toast('Sin cambios.'); return; }
-          const leg = { account: acc.id, currency: acc.currency, amount: Math.abs(delta) };
-          const rate = S.fx && S.fx.unitsPerUsd[acc.currency];
-          if (rate != null) leg.rateAt = rate;
-          const mv = delta > 0
-            ? { date: todayISO(), type: 'opening', in: leg, note: 'Saldo inicial / ajuste de apertura' }
-            // 'opening' solo representa entradas de apertura: una baja va como salida tipo withdrawal.
-            : { date: todayISO(), type: 'withdrawal', out: leg, note: 'Ajuste de apertura (baja)' };
-          eng.appendMovement(S.ledger, aplicarAmbito(mv, ambitoApertura));
-          eng.save(S.ledger);
-          toast('Saldo de ' + acc.name + ' actualizado.');
-        } catch (e) {
-          toast('No se pudo registrar el saldo: ' + e.message);
-        }
-        // Recalcular el prefill: el campo muestra el saldo nuevo y un segundo clic no repite el ajuste.
-        prefillSaldoActual(acc.id);
-        renderCuentas();
-        renderBalance();
-        renderResultadoSafe();
+    bindAjusteSaldo();
+    // «Ajustar saldo» vive en la tarjeta de cada cuenta y las tarjetas se repintan: la
+    // delegación sobre la lista evita rebindear un listener por botón y por repintado.
+    const lista = el('cuentas-lista');
+    if (lista && !lista.dataset.boundAjuste) {
+      lista.dataset.boundAjuste = '1';
+      lista.addEventListener('click', function (ev) {
+        const btn = ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('[data-ajustar]') : null;
+        if (btn) abrirAjusteSaldo(btn.dataset.ajustar);
       });
     }
     const form = el('cuentas-form');

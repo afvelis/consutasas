@@ -135,26 +135,6 @@
       </div>
       <div id="cuentas-lista" aria-label="Tarjetas de cuentas"></div>
 
-      <div class="card" id="card-editar-apertura">
-        <h2>Editar apertura</h2>
-        <div class="form2col">
-          <div>
-            <label for="cuentas-edit-id">Cuenta</label>
-            <select id="cuentas-edit-id"></select>
-          </div>
-          <div>
-            <label for="cuentas-edit-apertura">Apertura (saldo inicial)</label>
-            <input id="cuentas-edit-apertura" type="number" inputmode="decimal" step="any" autocomplete="off">
-          </div>
-        </div>
-        <label for="cuentas-edit-ambito">Ambito</label>
-        <select id="cuentas-edit-ambito">
-          <option value="negocio" selected>Del negocio</option>
-          <option value="personal">Mio personal</option>
-        </select>
-        <button type="button" id="cuentas-edit-ok" class="btn btn-primary btn-big">Guardar apertura</button>
-      </div>
-
       <div class="card" id="card-agregar-cuenta">
         <h2>+ Agregar cuenta</h2>
         <form id="cuentas-form" novalidate>
@@ -755,6 +735,25 @@
     <div id="co-resumen"></div>
     <button type="button" id="co-ok" class="btn btn-primary btn-big">Cobrar</button>
     <button type="button" id="co-cancel" class="btn btn-big">Cancelar</button>
+  </div>
+
+  <!-- Dialog: Ajustar saldo de una cuenta — FUERA de <main>, abierto desde el botón
+       «Ajustar saldo» de CADA tarjeta (la tarjeta de origen sigue visible arriba, así
+       el cambio se comprueba al cerrar el modal). Guardar postea UN movimiento:
+       `opening` si el saldo sube y `withdrawal` si baja. -->
+  <div class="card dialog-saldo" id="dialog-saldo-cuenta" hidden>
+    <div class="informe-cabecera"><h2>Ajustar saldo · <span id="saldo-cuenta-nombre"></span></h2></div>
+    <div class="form2col">
+      <div><label>Saldo actual</label><div class="val num" id="saldo-actual">—</div></div>
+      <div><label for="saldo-nuevo">Nuevo saldo</label><input id="saldo-nuevo" type="number" step="any" inputmode="decimal" autocomplete="off"></div>
+    </div>
+    <label for="saldo-ambito">Ámbito</label>
+    <select id="saldo-ambito"><option value="negocio" selected>Del negocio</option><option value="personal">Mío personal</option></select>
+    <p class="muted hint" id="saldo-delta">—</p>
+    <div class="informe-acciones">
+      <button type="button" id="saldo-guardar" class="btn btn-primary">Guardar</button>
+      <button type="button" id="saldo-cancelar" class="btn">Cancelar</button>
+    </div>
   </div>
 
 </body>

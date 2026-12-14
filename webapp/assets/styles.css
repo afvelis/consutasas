@@ -592,9 +592,8 @@ body.phone-mode .navbtn {
   body:not(.phone-mode) #casos-resultado { grid-column: 2; min-width: 0; }
 
   /* CUENTAS (2): avisos y acciones de capital a todo el ancho; la lista de
-   * cuentas ocupa el ancho completo con sus tarjetas de dos en dos; los dos
-   * formularios (editar apertura / agregar cuenta) cierran en las columnas 1 y 2.
-   * Ninguna fila queda con celdas vacías. */
+   * cuentas ocupa el ancho completo con sus tarjetas de dos en dos; el formulario
+   * «Agregar cuenta» cierra a todo el ancho. Ninguna fila queda con celdas vacías. */
   body:not(.phone-mode) #cuentas-avisos,
   body:not(.phone-mode) #tab-cuentas > .acciones-cuentas { grid-column: 1 / -1; min-width: 0; }
   body:not(.phone-mode) #cuentas-lista {
@@ -605,8 +604,7 @@ body.phone-mode .navbtn {
     min-width: 0;
   }
   body:not(.phone-mode) #cuentas-lista > .card { margin-bottom: 0; min-width: 0; }
-  body:not(.phone-mode) #card-editar-apertura { grid-column: 1; min-width: 0; }
-  body:not(.phone-mode) #card-agregar-cuenta { grid-column: 2; min-width: 0; }
+  body:not(.phone-mode) #card-agregar-cuenta { grid-column: 1 / -1; min-width: 0; }
 
   /* BALANCE (3): resumen / activos / pasivos / distribución fluyen en las
    * 2 columnas (Resumen queda arriba-izquierda, Distribución a la derecha). */
@@ -1170,3 +1168,20 @@ body.modal-open #dialog-confirm-op {
 }
 .dialog-prestamo[hidden],
 .dialog-cobro[hidden] { display: none !important; }
+
+/* Modal «Ajustar saldo» (#dialog-saldo-cuenta), abierto desde la tarjeta de cada
+ * cuenta: centrado con scroll propio, mismo patrón que .dialog-prestamo/.dialog-cobro
+ * (z-index por encima de #modal-overlay = 9998) y fuera de <main> para que
+ * body.modal-open no lo atenúe. */
+.dialog-saldo {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10050;
+  width: min(520px, 94vw);
+  max-height: 85vh;
+  overflow: auto;
+}
+.dialog-saldo[hidden] { display: none !important; }
+.dialog-saldo .informe-acciones { display: flex; gap: 8px; flex-wrap: wrap; }

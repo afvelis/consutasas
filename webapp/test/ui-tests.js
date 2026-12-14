@@ -6,7 +6,9 @@
  * en storage y restauración al volver de otra pestaña, 100 PEN→VES = 29.228,57,
  * USD/USD 320→305 con override), cotización EXACTA vía CTEngine (PEN→VES 3700 →
  * 1.081.457,14 con comisión 7 % y escenarios 3e (Mejor, sin 2 %), cotización y registro INVERSOS, USD/USD con
- * forward e inverso (Zelle 305 → 327,96), cuentas (primaria única), balance
+ * forward e inverso (Zelle 305 → 327,96), cuentas (primaria única y «Ajustar saldo»
+ * desde la tarjeta de cada cuenta en un modal: prefill con el saldo actual, delta
+ * en vivo, `opening` al subir, `withdrawal` al bajar y cancelar sin movimientos), balance
  * (cuadre/patrimonio/pasivos), histórico (filtros/stats/cadena), migración
  * legacy v1, hooks de tasas.js y ausencia de HTML/JS inline. Llama a
  * `node webapp/test/ui-tests.js`.
@@ -1157,6 +1159,92 @@ try {
   })());
   CT.accountAction('primary', 'zelle'); // Zelle vuelve a ser primaria USD
 
+  /* ---- «Ajustar saldo» desde la tarjeta (modal #dialog-saldo-cuenta) ----
+   * El saldo ya no se edita en una tarjeta de abajo: cada tarjeta tiene su botón
+   * `[data-ajustar]` y el valor se teclea en el modal, con la tarjeta a la vista. El stub
+   * no interpreta el HTML de #cuentas-lista, así que el clic se dispara sobre el listener
+   * delegado real (el que bindea bindCuentas) con un target que expone closest(). */
+  function abrirAjuste(accId) {
+    const lista = sandbox.document.getElementById('cuentas-lista');
+    const ev = { target: { closest: sel => (sel === '[data-ajustar]' ? { dataset: { ajustar: accId } } : null) } };
+    (lista.__listeners['click'] || []).forEach(fn => fn(ev));
+    return sandbox.document.getElementById('dialog-saldo-cuenta');
+  }
+  function clicSaldo(id) {
+    (sandbox.document.getElementById(id).__listeners['click'] || []).forEach(fn => fn());
+  }
+  function teclearSaldo(v) {
+    const inp = sandbox.document.getElementById('saldo-nuevo');
+    inp.value = String(v);
+    (inp.__listeners['input'] || []).forEach(fn => fn());
+  }
+  const zelle = () => st.accounts.find(a => a.id === 'zelle');
+  const saldoZelle = () => engine.accountBalance(st, 'zelle').native;
+
+  check('modal Ajustar saldo: se abre desde la tarjeta con el saldo actual y «Sin cambios.»', (() => {
+    const dlg = abrirAjuste('zelle');
+    return dlg.hidden === false &&
+      sandbox.document.getElementById('saldo-cuenta-nombre').textContent === zelle().name &&
+      sandbox.document.getElementById('saldo-nuevo').value === String(saldoZelle()) &&
+      sandbox.document.getElementById('saldo-delta').textContent === 'Sin cambios.' &&
+      sandbox.document.getElementById('saldo-guardar').disabled === true &&
+      sandbox.document.body.classList.contains('modal-open');
+  })());
+
+  check('modal Ajustar saldo: un valor mayor muestra «Se añadirán +…» y habilita Guardar', (() => {
+    teclearSaldo(saldoZelle() + 40);
+    const delta = sandbox.document.getElementById('saldo-delta').textContent;
+    return /^Se añadirán \+/.test(delta) && /40/.test(delta) &&
+      sandbox.document.getElementById('saldo-guardar').disabled === false;
+  })());
+
+  check('modal Ajustar saldo: guardar un valor mayor crea UN `opening` con meta.ambito y sube el saldo', (() => {
+    const antes = saldoZelle();
+    const movs = st.movements.length;
+    clicSaldo('saldo-guardar');
+    const mv = st.movements[st.movements.length - 1];
+    return st.movements.length === movs + 1 && mv.type === 'opening' &&
+      mv.in.account === 'zelle' && Math.abs(mv.in.amount - 40) < 1e-9 &&
+      !!mv.meta && mv.meta.ambito === 'negocio' && !mv.out &&
+      Math.abs(saldoZelle() - (antes + 40)) < 1e-9 &&
+      sandbox.document.getElementById('dialog-saldo-cuenta').hidden === true;
+  })());
+
+  check('modal Ajustar saldo: guardar un valor menor crea UN `withdrawal` y baja el saldo', (() => {
+    abrirAjuste('zelle');
+    const antes = saldoZelle();
+    teclearSaldo(antes - 15);
+    const delta = sandbox.document.getElementById('saldo-delta').textContent;
+    const movs = st.movements.length;
+    clicSaldo('saldo-guardar');
+    const mv = st.movements[st.movements.length - 1];
+    return /^Se quitarán /.test(delta) && st.movements.length === movs + 1 &&
+      mv.type === 'withdrawal' && mv.out.account === 'zelle' &&
+      Math.abs(mv.out.amount - 15) < 1e-9 && !!mv.meta && mv.meta.ambito === 'negocio' && !mv.in &&
+      Math.abs(saldoZelle() - (antes - 15)) < 1e-9 &&
+      sandbox.document.getElementById('dialog-saldo-cuenta').hidden === true;
+  })());
+
+  check('modal Ajustar saldo: cancelar no crea movimientos y cierra el modal', (() => {
+    abrirAjuste('zelle');
+    const antes = saldoZelle();
+    const movs = st.movements.length;
+    teclearSaldo(antes + 99);
+    clicSaldo('saldo-cancelar');
+    return st.movements.length === movs && saldoZelle() === antes &&
+      sandbox.document.getElementById('dialog-saldo-cuenta').hidden === true;
+  })());
+
+  check('cada tarjeta trae «Ajustar saldo», también las archivadas', (() => {
+    CT.accountAction('archive', 'panama');
+    (CT.renderCuentas || CT.parts.cuentas)();
+    const html = sandbox.document.getElementById('cuentas-lista').innerHTML;
+    const conAjuste = /data-ajustar="zelle"[^>]*>Ajustar saldo</.test(html) &&
+      /data-ajustar="panama"[^>]*>Ajustar saldo</.test(html);
+    CT.accountAction('unarchive', 'panama');
+    return conAjuste;
+  })());
+
   /* ---- balance ---- */
   const balBefore = engine.balance(st, CT.S.fx);
   CT.renderBalance();
@@ -1823,11 +1911,11 @@ try {
   check('1b layout Casos: pares/chips a todo el ancho (1/-1) y formulario izquierda / escenarios+resultado derecha',
     /body:not\(\.phone-mode\) #tab-casos > \.card:first-child\s*\{\s*grid-column: 1 \/ -1; min-width: 0;\s*\}/.test(stylesSrc) &&
     /body:not\(\.phone-mode\) #casos-escenario-card,\s*\n\s*body:not\(\.phone-mode\) #casos-resultado\s*\{\s*grid-column: 2; min-width: 0;\s*\}/.test(stylesSrc));
-  check('1b layout Cuentas: avisos + acciones de capital a todo el ancho, cuentas de dos en dos y formularios en las columnas 1 y 2 (sin la vieja regla que mandaba todo a la columna 2)',
+  check('1b layout Cuentas: avisos + acciones de capital a todo el ancho, cuentas de dos en dos y «Agregar cuenta» a todo el ancho (sin la vieja tarjeta de apertura)',
     /body:not\(\.phone-mode\) #cuentas-avisos,\s*\n\s*body:not\(\.phone-mode\) #tab-cuentas > \.acciones-cuentas\s*\{\s*grid-column: 1 \/ -1; min-width: 0;\s*\}/.test(stylesSrc) &&
     /body:not\(\.phone-mode\) #cuentas-lista\s*\{\s*grid-column: 1 \/ -1;\s*display: grid;\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);\s*gap: 12px;\s*min-width: 0;\s*\}/.test(stylesSrc) &&
-    /body:not\(\.phone-mode\) #card-editar-apertura\s*\{\s*grid-column: 1; min-width: 0;\s*\}/.test(stylesSrc) &&
-    /body:not\(\.phone-mode\) #card-agregar-cuenta\s*\{\s*grid-column: 2; min-width: 0;\s*\}/.test(stylesSrc) &&
+    /body:not\(\.phone-mode\) #card-agregar-cuenta\s*\{\s*grid-column: 1 \/ -1; min-width: 0;\s*\}/.test(stylesSrc) &&
+    !/#card-editar-apertura/.test(stylesSrc) &&
     !/body:not\(\.phone-mode\) #tab-cuentas > \.card\s*\{\s*grid-column: 2/.test(stylesSrc));
   check('1b layout Cuentas: alertas globales (fila compacta fuera de las pestañas, sin sticky, tarjetas en modal) y card de capital como fila de acciones',
     /<main>[\s\S]*id="alertas-wrap"[\s\S]*<section id="tab-casos"/.test(indexSrc) &&
@@ -1838,8 +1926,9 @@ try {
     /<\/main>[\s\S]*<div class="card dialog-alertas" id="dialog-alertas" hidden>\s*<h2>Alertas de cuenta<\/h2>\s*<div id="alertas-panel"><\/div>\s*<button type="button" id="alertas-cerrar" class="btn">Cerrar<\/button>/.test(indexSrc) &&
     /\.dialog-alertas\s*\{[\s\S]*?position: fixed;[\s\S]*?z-index: 10050;[\s\S]*?width: min\(720px, 92vw\);[\s\S]*?max-height: 80vh;/.test(stylesSrc) &&
     /\.acciones-cuentas\s*\{\s*display: flex;\s*align-items: center;\s*gap: 12px;\s*flex-wrap: wrap;\s*\}/.test(stylesSrc) &&
-    /<div class="card" id="card-editar-apertura">/.test(indexSrc) &&
-    /<div class="card" id="card-agregar-cuenta">/.test(indexSrc));
+    /<div class="card" id="card-agregar-cuenta">/.test(indexSrc) &&
+    !/id="card-editar-apertura"/.test(indexSrc) &&
+    /<div class="card dialog-saldo" id="dialog-saldo-cuenta" hidden>/.test(indexSrc));
   check('1b layout Balance: resumen/activos/pasivos/distribución en grid 2 columnas',
     /body:not\(\.phone-mode\) #balance-out\s*\{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);\s*\}/.test(stylesSrc));
   check('1b layout Histórico: filtros densos (col 1) + lista a todo el ancho (1/-1)',
