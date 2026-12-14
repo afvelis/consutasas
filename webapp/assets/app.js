@@ -3275,6 +3275,189 @@
     }
   }
 
+  // ==================== Reiniciar el libro (respaldo + archivo) ====================
+
+  /* «Reiniciar libro» no borra a ciegas: descarga el respaldo JSON (el mismo
+   * `downloadFile` + `CTEngine.exportState` de «Exportar JSON»), archiva ese JSON en
+   * este navegador, deja la traza en `ct_reset_log` y solo entonces barre las claves de
+   * la app y recarga con un libro nuevo y vacío. La traza NO es un asiento: el libro
+   * nuevo arranca con la cadena SHA-256 vacía y el corte se lee de `ct_reset_log`. */
+  const LS_ARCHIVO_LIBRO = 'ct_ledger_archivado_'; // + ISO del reinicio
+  const LS_RESET_LOG = 'ct_reset_log';
+  const MAX_ARCHIVOS_LIBRO = 3; // igual criterio que los snapshots de tasas
+  const MAX_RESET_LOG = 5;
+  // `consumo_operations` (v1) también se borra: si sobrevive, `loadAndMigrate` repoblaría
+  // el libro nuevo con las operaciones viejas y el reinicio no dejaría nada vacío.
+  const CLAVES_EXTRA_A_BORRAR = ['consumo_operations'];
+  const TEXTO_REINICIAR = 'BORRAR';
+
+  /* ¿El campo de confirmación dice BORRAR? Se compara en mayúsculas y sin espacios:
+   * «borrar» vale igual que «BORRAR» y un espacio de más no habilita el botón. */
+  function confirmacionReiniciarEscrita() {
+    const inp = el('reiniciar-texto');
+    const texto = inp && inp.value != null ? String(inp.value).toUpperCase().replace(/\s+/g, '') : '';
+    return texto === TEXTO_REINICIAR;
+  }
+
+  function actualizarBotonReiniciar() {
+    const ok = el('reiniciar-ok');
+    if (ok) ok.disabled = !confirmacionReiniciarEscrita();
+  }
+
+  function abrirReiniciar() {
+    const inp = el('reiniciar-texto');
+    if (inp) inp.value = '';
+    actualizarBotonReiniciar(); // con el campo vacío el botón queda deshabilitado
+    const dialog = el('dialog-reiniciar');
+    if (dialog) dialog.hidden = false;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.add('active');
+    document.body.classList.add('modal-open');
+    if (inp && typeof inp.focus === 'function') inp.focus();
+  }
+
+  function cerrarReiniciar() {
+    const dialog = el('dialog-reiniciar');
+    if (dialog) dialog.hidden = true;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+    document.body.classList.remove('modal-open');
+    const inp = el('reiniciar-texto');
+    if (inp) inp.value = '';
+    actualizarBotonReiniciar();
+  }
+
+  function leerResetLog() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(LS_RESET_LOG) || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) { return []; }
+  }
+
+  function clavesArchivoLibro() {
+    const claves = [];
+    try {
+      Object.keys(localStorage).forEach(function (k) {
+        if (k.indexOf(LS_ARCHIVO_LIBRO) === 0) claves.push(k);
+      });
+    } catch (e) { /* sin almacenamiento */ }
+    return claves.sort();
+  }
+
+  /* Archiva el JSON exportado (el MISMO string que se descarga) bajo la clave
+   * `ct_ledger_archivado_<ISO>` y conserva los MAX_ARCHIVOS_LIBRO más recientes: el ISO
+   * ordena lexicográficamente, así que basta con borrar las claves más viejas. */
+  function archivarLibro(json, iso) {
+    localStorage.setItem(LS_ARCHIVO_LIBRO + iso, json);
+    const claves = clavesArchivoLibro();
+    claves.slice(0, Math.max(0, claves.length - MAX_ARCHIVOS_LIBRO)).forEach(function (k) {
+      localStorage.removeItem(k);
+    });
+  }
+
+  function registrarReset(entrada) {
+    const log = leerResetLog();
+    log.push(entrada);
+    localStorage.setItem(LS_RESET_LOG, JSON.stringify(log.slice(-MAX_RESET_LOG)));
+  }
+
+  /* Claves propias del almacén que hay que borrar: todo `ct_*` (libro, tasas cacheadas,
+   * ct_caso, ct_ui_mode…) más el legado v1, EXCEPTO el archivo del libro y la traza del
+   * reinicio. Nunca `clear()` a ciegas: el origen puede tener claves de otras apps. */
+  function clavesABorrar(storage) {
+    const claves = [];
+    Object.keys(storage).forEach(function (k) {
+      if (k === LS_RESET_LOG || k.indexOf(LS_ARCHIVO_LIBRO) === 0) return;
+      if (k.indexOf('ct_') === 0 || CLAVES_EXTRA_A_BORRAR.indexOf(k) >= 0) claves.push(k);
+    });
+    return claves;
+  }
+
+  function almacenesDelNavegador() {
+    const almacenes = [];
+    try { if (typeof localStorage !== 'undefined') almacenes.push(localStorage); } catch (e) { /* sin almacenamiento */ }
+    try { if (typeof sessionStorage !== 'undefined') almacenes.push(sessionStorage); } catch (e) { /* sin almacenamiento */ }
+    return almacenes;
+  }
+
+  function barrerClavesDeLaApp() {
+    almacenesDelNavegador().forEach(function (storage) {
+      clavesABorrar(storage).forEach(function (k) { storage.removeItem(k); });
+    });
+  }
+
+  /* «Descargar respaldo y reiniciar». El orden importa y no se puede saltar el paso 1: si
+   * el respaldo o el archivado fallan, se aborta SIN borrar nada (mejor no reiniciar que
+   * reiniciar sin copia). `CTEngine.wipe()` no se usa: solo limpia las claves del libro
+   * (ct_settings/ct_accounts/ct_movements/ct_periods + consumo_operations) y el barrido de
+   * `ct_*` ya las cubre todas. */
+  function reiniciarLibro() {
+    if (!confirmacionReiniciarEscrita()) return; // el botón ya está deshabilitado: doble guarda
+    const eng = globalThis.CTEngine;
+    if (!S.ledger || !eng) return;
+    const iso = new Date().toISOString();
+    const archivo = 'consutasas-backup-antes-de-reiniciar-' + todayISO() + '.json';
+    const json = JSON.stringify(eng.exportState(S.ledger), null, 2);
+    const entrada = {
+      fecha: iso,
+      movimientos: S.ledger.movements.length,
+      chainHead: eng.chainHead(S.ledger.movements),
+      archivo: archivo
+    };
+    try {
+      downloadFile(archivo, json, 'application/json');
+      archivarLibro(json, iso);
+      registrarReset(entrada);
+    } catch (e) {
+      toast('No se pudo respaldar el libro: ' + e.message + '. No se borró nada.');
+      return;
+    }
+    barrerClavesDeLaApp();
+    cerrarReiniciar();
+    if (typeof location !== 'undefined' && typeof location.reload === 'function') location.reload();
+  }
+
+  /* Traza del reinicio, arriba en Historico. Se pinta dentro de #hist-estadisticas (fila 1
+   * del grid de la pestaña) para no alterar el layout 1b: la card de filtros sigue siendo
+   * `#tab-historico > .card:first-child`. Informa, no es un asiento: el libro nuevo empieza
+   * con la cadena de hashes vacía y estas líneas salen de `ct_reset_log`, no del libro. */
+  function htmlReinicios() {
+    const log = leerResetLog();
+    if (!log.length) return '';
+    const lineas = log.slice().reverse().map(function (e) {
+      const cabeza = e.chainHead ? String(e.chainHead).slice(0, 8) + '…' : '—';
+      return '<div class="alert-card alert-info">Libro reiniciado el ' + esc(e.fecha || '—') +
+        '. El libro anterior tenia ' + fmt(e.movimientos, 0) + ' movimientos (cadena ' + esc(cabeza) +
+        '). Respaldo: ' + esc(e.archivo || '—') + '.</div>';
+    }).join('');
+    return '<div class="card" id="hist-reinicios"><h2>Reinicios del libro</h2>' +
+      '<p class="muted hint">Informacion de la app, no asientos: el libro nuevo empieza con la cadena de hashes vacia.</p>' +
+      lineas + '</div>';
+  }
+
+  function bindReiniciarLibro() {
+    const btn = el('btn-reiniciar');
+    if (btn && !btn.dataset.bound) {
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', abrirReiniciar);
+    }
+    const inp = el('reiniciar-texto');
+    if (inp && !inp.dataset.bound) {
+      inp.dataset.bound = '1';
+      inp.addEventListener('input', actualizarBotonReiniciar);
+    }
+    const ok = el('reiniciar-ok');
+    if (ok && !ok.dataset.bound) {
+      ok.dataset.bound = '1';
+      ok.addEventListener('click', reiniciarLibro);
+    }
+    const cancelar = el('reiniciar-cancelar');
+    if (cancelar && !cancelar.dataset.bound) {
+      cancelar.dataset.bound = '1';
+      cancelar.addEventListener('click', cerrarReiniciar);
+    }
+  }
+
   // ==================== Movimientos de capital ====================
 
   function showDialog(id) {
@@ -3886,6 +4069,7 @@
 
   function bindCuentas() {
     bindAjusteSaldo();
+    bindReiniciarLibro();
     // «Ajustar saldo» vive en la tarjeta de cada cuenta y las tarjetas se repintan: la
     // delegación sobre la lista evita rebindear un listener por botón y por repintado.
     const lista = el('cuentas-lista');
@@ -5627,7 +5811,7 @@
       Object.keys(st.capitalUsd).sort().forEach(function (k) {
         rows.push(['Capital ' + k, st.capitalUsd[k] != null ? fmtUsd(st.capitalUsd[k]) : '— sin tasa']);
       });
-      statsEl.innerHTML = '<div class="card"><h2>Estadísticas</h2><div class="grid2">' + rows.map(function (r) {
+      statsEl.innerHTML = htmlReinicios() + '<div class="card"><h2>Estadísticas</h2><div class="grid2">' + rows.map(function (r) {
         return '<div class="kv"><span class="k">' + esc(r[0]) + '</span><span class="v num">' + r[1] + '</span></div>';
       }).join('') + '</div></div>';
     }

@@ -132,6 +132,7 @@
       <div class="card acciones-cuentas">
         <button type="button" id="btn-capital" class="btn btn-primary">Movimientos de capital</button>
         <span class="muted">Ver movimientos y transferencias</span>
+        <button type="button" id="btn-reiniciar" class="btn btn-small btn-danger">Reiniciar libro</button>
       </div>
       <div id="cuentas-lista" aria-label="Tarjetas de cuentas"></div>
 
@@ -754,6 +755,19 @@
       <button type="button" id="saldo-guardar" class="btn btn-primary">Guardar</button>
       <button type="button" id="saldo-cancelar" class="btn">Cancelar</button>
     </div>
+  </div>
+
+  <!-- Dialog: Reiniciar el libro — FUERA de <main>, mismo patrón que #dialog-saldo-cuenta.
+       No borra a ciegas: descarga el respaldo JSON, lo archiva en este navegador, deja la
+       traza en `ct_reset_log` (Historico la pinta arriba) y solo entonces empieza un libro
+       nuevo y vacío. La confirmación fuerte es teclear BORRAR (lo valida app.js). -->
+  <div class="card dialog-reiniciar" id="dialog-reiniciar" hidden>
+    <h2>Reiniciar el libro</h2>
+    <p class="muted hint">El libro actual se descargara como respaldo y quedara archivado en este navegador. Despues empezaras un libro nuevo y vacio. Tu historico anterior no se pierde: queda en el respaldo y en el archivo.</p>
+    <label for="reiniciar-texto">Escribe BORRAR para confirmar</label>
+    <input id="reiniciar-texto" type="text" autocomplete="off" placeholder="BORRAR">
+    <button type="button" id="reiniciar-ok" class="btn btn-danger" disabled>Descargar respaldo y reiniciar</button>
+    <button type="button" id="reiniciar-cancelar" class="btn">Cancelar</button>
   </div>
 
 </body>

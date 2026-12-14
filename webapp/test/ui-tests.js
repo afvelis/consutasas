@@ -209,21 +209,27 @@ TABS_LIST.forEach(t => {
   b.classList.toggle('active', t === 'casos');
 });
 
+/* Almacén tipo Storage: además del Map, cada clave queda como propiedad propia para que
+ * `Object.keys(ls)` la vea, como en el navegador (lo usa el barrido de «Reiniciar libro»). */
 const mkStore = () => {
   const m = new Map();
-  return {
+  const store = {
     getItem: k => (m.has(k) ? m.get(k) : null),
-    setItem: (k, v) => m.set(k, String(v)),
-    removeItem: k => m.delete(k)
+    setItem: (k, v) => { m.set(k, String(v)); store[k] = String(v); },
+    removeItem: k => { m.delete(k); delete store[k]; }
   };
+  return store;
 };
 const ls = mkStore(), ss = mkStore();
+
+// «Reiniciar libro» termina en location.reload(): el stub solo cuenta los reinicios.
+let recargas = 0;
 
 const sandbox = {
   document: documentStub,
   localStorage: ls,
   sessionStorage: ss,
-  location: { hostname: 'localhost' },
+  location: { hostname: 'localhost', reload: function () { recargas++; } },
   fetch: async () => ({ ok: true, text: async () => JSON.stringify(FIXTURE) }),
   setInterval: () => 0,
   setTimeout, clearTimeout,
@@ -1842,6 +1848,108 @@ try {
     sandbox.document.getElementById('casos-tercero').checked === false &&
     sandbox.document.getElementById('casos-margin').value === '');
 
+  /* ---- «Reiniciar libro»: respaldo + archivo + barrido (modal #dialog-reiniciar) ----
+   * El botón no borra a ciegas: descarga el respaldo JSON (el mismo `downloadFile` +
+   * `CTEngine.exportState` de «Exportar JSON»), archiva ese JSON en `ct_ledger_archivado_*`,
+   * deja la traza en `ct_reset_log` y solo entonces barre las claves `ct_*`. La descarga en
+   * sí NO se puede comprobar en el stub (no hay sistema de archivos): se comprueba el JSON
+   * archivado, que es exactamente el mismo string que se descarga.
+   * Va al final de la parte funcional porque el barrido vacía el localStorage. */
+  function clicReiniciar(id) {
+    (sandbox.document.getElementById(id).__listeners['click'] || []).forEach(fn => fn());
+  }
+  function teclearConfirmacion(v) {
+    const inp = sandbox.document.getElementById('reiniciar-texto');
+    inp.value = v;
+    (inp.__listeners['input'] || []).forEach(fn => fn());
+  }
+  const dlgReiniciar = () => sandbox.document.getElementById('dialog-reiniciar');
+  const okReiniciar = () => sandbox.document.getElementById('reiniciar-ok');
+
+  check('Reiniciar libro: el botón abre el modal con el campo vacío y «Descargar respaldo y reiniciar» deshabilitado', (() => {
+    teclearConfirmacion('BORRAR'); // residuo de una apertura previa: abrir tiene que limpiarlo
+    clicReiniciar('btn-reiniciar');
+    return dlgReiniciar().hidden === false &&
+      sandbox.document.getElementById('reiniciar-texto').value === '' &&
+      okReiniciar().disabled === true &&
+      sandbox.document.body.classList.contains('modal-open');
+  })());
+
+  check('Reiniciar libro: «borrar» en minúsculas habilita el botón (se compara en mayúsculas)', (() => {
+    teclearConfirmacion('borrar');
+    return okReiniciar().disabled === false;
+  })());
+
+  check('Reiniciar libro: cualquier otra cosa (o vaciar el campo) deja el botón deshabilitado', (() => {
+    const deshabilitado = () => okReiniciar().disabled === true;
+    teclearConfirmacion('BORRA');
+    const incompleto = deshabilitado();
+    teclearConfirmacion('borrar todo');
+    const otraFrase = deshabilitado();
+    teclearConfirmacion('');
+    return incompleto && otraFrase && deshabilitado();
+  })());
+
+  check('Reiniciar libro: cancelar cierra sin borrar, sin archivar y sin tocar el libro', (() => {
+    const movs = st.movements.length;
+    const clavesAntes = Object.keys(ls).sort().join('|');
+    const recargasAntes = recargas;
+    teclearConfirmacion('BORRAR');
+    clicReiniciar('reiniciar-cancelar');
+    return dlgReiniciar().hidden === true && st.movements.length === movs &&
+      Object.keys(ls).sort().join('|') === clavesAntes &&
+      ls.getItem('ct_reset_log') === null && recargas === recargasAntes;
+  })());
+
+  check('Reiniciar libro: confirmar archiva el JSON, deja la traza (fecha/N/chainHead/archivo) y barre las ct_*', (() => {
+    ls.setItem('otra_app', 'no tocar'); // clave ajena al prefijo: el barrido no la toca
+    // Semillas de los topes: 3 archivos viejos y 5 entradas de log (el reinicio conserva
+    // los MAX_ARCHIVOS_LIBRO archivos y las MAX_RESET_LOG entradas más recientes).
+    ['2020-01-01T00:00:00.000Z', '2021-01-01T00:00:00.000Z', '2022-01-01T00:00:00.000Z']
+      .forEach((viejo, i) => ls.setItem('ct_ledger_archivado_' + viejo, JSON.stringify({ viejo: i })));
+    const logViejo = [1, 2, 3, 4, 5].map(i => ({
+      fecha: '2026-01-0' + i + 'T00:00:00.000Z', movimientos: i, chainHead: 'abc', archivo: 'x.json'
+    }));
+    ls.setItem('ct_reset_log', JSON.stringify(logViejo));
+    const movs = st.movements.length;
+    const cabeza = engine.chainHead(st.movements);
+    const recargasAntes = recargas;
+    clicReiniciar('btn-reiniciar');
+    teclearConfirmacion('BORRAR');
+    clicReiniciar('reiniciar-ok');
+    const clavesArchivo = Object.keys(ls).filter(k => k.indexOf('ct_ledger_archivado_') === 0).sort();
+    const archivo = JSON.parse(ls.getItem(clavesArchivo[clavesArchivo.length - 1]) || 'null');
+    const log = JSON.parse(ls.getItem('ct_reset_log') || '[]');
+    const e = log[log.length - 1] || {};
+    return clavesArchivo.length === 3 &&
+      clavesArchivo.indexOf('ct_ledger_archivado_2020-01-01T00:00:00.000Z') < 0 &&
+      archivo && archivo.format === 'consutasas/v2' && archivo.movements.length === movs &&
+      log.length === 5 && e.movimientos === movs && e.chainHead === cabeza &&
+      log[0].fecha === logViejo[1].fecha &&
+      /^consutasas-backup-antes-de-reiniciar-\d{4}-\d{2}-\d{2}\.json$/.test(e.archivo) &&
+      /^\d{4}-\d{2}-\d{2}T/.test(e.fecha) &&
+      ls.getItem('ct_movements') === null && ls.getItem('ct_accounts') === null &&
+      ls.getItem('ct_settings') === null && ls.getItem('ct_periods') === null &&
+      ls.getItem('ct_caso') === null && ss.getItem('ct_tab') === null &&
+      ls.getItem('otra_app') === 'no tocar' &&
+      recargas === recargasAntes + 1 && dlgReiniciar().hidden === true;
+  })());
+
+  check('Reiniciar libro: Historico pinta el corte de reinicio arriba (informa; no es un asiento del libro)', (() => {
+    CT.renderHistorico();
+    const html = sandbox.document.getElementById('hist-estadisticas').innerHTML;
+    const log = JSON.parse(ls.getItem('ct_reset_log') || '[]');
+    const e = log[log.length - 1] || {};
+    const inicioReinicios = html.indexOf('Reinicios del libro');
+    return inicioReinicios >= 0 &&
+      html.indexOf('Libro reiniciado el ' + e.fecha) > inicioReinicios &&
+      /El libro anterior tenia [\d.]+ movimientos \(cadena [0-9a-f]{8}…\)\. Respaldo: consutasas-backup-antes-de-reiniciar-\d{4}-\d{2}-\d{2}\.json\./.test(html) &&
+      /no asientos/.test(html) &&
+      // la card es la primera del contenedor: arriba de las estadísticas y de la lista
+      html.indexOf('Reinicios del libro') < html.indexOf('<h2>Estadísticas</h2>') &&
+      !/data-correct-seq/.test(html);
+  })());
+
   check('index.html: tiene bot-status-container', /id="bot-status-container"/.test(indexSrc));
   check('index.html: tiene refresh-label-info', /id="refresh-label-info"/.test(indexSrc));
   check('index.html: panel de escenarios (3b) presente con aria-live polite y comisión editable',
@@ -1929,6 +2037,17 @@ try {
     /<div class="card" id="card-agregar-cuenta">/.test(indexSrc) &&
     !/id="card-editar-apertura"/.test(indexSrc) &&
     /<div class="card dialog-saldo" id="dialog-saldo-cuenta" hidden>/.test(indexSrc));
+  check('Reiniciar libro: botón danger al final de la fila de acciones de Cuentas y modal fuera de <main> con confirmación BORRAR',
+    /<div class="card acciones-cuentas">[\s\S]*id="btn-reiniciar" class="btn btn-small btn-danger">Reiniciar libro<\/button>\s*<\/div>/.test(indexSrc) &&
+    indexSrc.indexOf('<div class="card dialog-reiniciar" id="dialog-reiniciar" hidden>') > indexSrc.indexOf('</main>') &&
+    /<h2>Reiniciar el libro<\/h2>/.test(indexSrc) &&
+    /El libro actual se descargara como respaldo y quedara archivado en este navegador/.test(indexSrc) &&
+    /<label for="reiniciar-texto">Escribe BORRAR para confirmar<\/label>/.test(indexSrc) &&
+    /<input id="reiniciar-texto" type="text" autocomplete="off" placeholder="BORRAR">/.test(indexSrc) &&
+    /<button type="button" id="reiniciar-ok" class="btn btn-danger" disabled>Descargar respaldo y reiniciar<\/button>/.test(indexSrc) &&
+    /<button type="button" id="reiniciar-cancelar" class="btn">Cancelar<\/button>/.test(indexSrc) &&
+    /\.dialog-reiniciar\s*\{[\s\S]*?position: fixed;[\s\S]*?top: 50%;[\s\S]*?left: 50%;[\s\S]*?transform: translate\(-50%, -50%\);[\s\S]*?z-index: 10050;[\s\S]*?width: min\(520px, 94vw\);[\s\S]*?max-height: 85vh;[\s\S]*?overflow: auto;\s*\}/.test(stylesSrc) &&
+    /\.dialog-reiniciar\[hidden\]\s*\{\s*display: none !important;/.test(stylesSrc));
   check('1b layout Balance: resumen/activos/pasivos/distribución en grid 2 columnas',
     /body:not\(\.phone-mode\) #balance-out\s*\{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);\s*\}/.test(stylesSrc));
   check('1b layout Histórico: filtros densos (col 1) + lista a todo el ancho (1/-1)',

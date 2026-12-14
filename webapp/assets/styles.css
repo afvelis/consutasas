@@ -1185,3 +1185,22 @@ body.modal-open #dialog-confirm-op {
 }
 .dialog-saldo[hidden] { display: none !important; }
 .dialog-saldo .informe-acciones { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Modal «Reiniciar el libro» (#dialog-reiniciar), abierto desde la fila de acciones de
+ * Cuentas: centrado con scroll propio, mismo patrón que .dialog-saldo (z-index por encima
+ * de #modal-overlay = 9998) y fuera de <main> para que body.modal-open no lo atenúe. */
+.dialog-reiniciar {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10050;
+  width: min(520px, 94vw);
+  max-height: 85vh;
+  overflow: auto;
+}
+.dialog-reiniciar[hidden] { display: none !important; }
+
+/* «Reiniciar libro» cierra la fila de acciones de Cuentas, separado a la derecha del
+ * resto y en tamaño pequeño: es la acción destructiva, no la principal de la pestaña. */
+.acciones-cuentas #btn-reiniciar { margin-left: auto; }
