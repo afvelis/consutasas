@@ -578,10 +578,12 @@
   </div>
 
   <!-- Dialog: Pagar a una persona — FUERA de <main>, mismo patrón que #dialog-confirm-op.
-       Flujo simple (por defecto): UN withdrawal por el «Monto a pagar» desde la cuenta
-       elegida, con tope en la deuda pendiente. Con «Pagar en cuotas» marcado se oculta
-       «Monto a pagar» (#pago-objetivo-wrap) y se despliega #pago-cuotas-seccion: una
-       lista editable de cuotas, sin objetivo, que registra un withdrawal por cuota. -->
+       Flujo simple (por defecto): «Monto a pagar» es de solo lectura y muestra la deuda
+       completa; UN withdrawal «Pago a <persona>» desde la cuenta elegida. Con «Pagar en
+       cuotas» marcado se oculta «Monto a pagar» (#pago-objetivo-wrap) y se despliega
+       #pago-cuotas-seccion: una lista editable de cuotas, sin objetivo, que registra un
+       withdrawal por cuota. El modal NO tiene campo de fecha: la fecha del asiento es
+       siempre hoy, fijada al confirmar. -->
   <div class="card dialog-pago-persona" id="dialog-pago-persona" hidden>
     <h2>Pagar a <span id="pago-persona-nombre"></span></h2>
     <input id="pago-persona-id" type="hidden" value="">
@@ -593,9 +595,9 @@
       <input id="pago-cuotas-toggle" type="checkbox">
       <span>Pagar en cuotas</span>
     </label>
-    <div id="pago-objetivo-wrap">
-      <label for="pago-objetivo">Monto a pagar</label>
-      <input id="pago-objetivo" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00">
+    <div id="pago-objetivo-wrap" class="rowline">
+      <span class="name">Monto a pagar</span>
+      <span class="val num" id="pago-objetivo-valor">—</span>
     </div>
     <label for="pago-cuenta">Cuenta de la que sale</label>
     <select id="pago-cuenta"></select>
@@ -606,8 +608,7 @@
       <div id="pago-cuotas" class="pago-cuotas-lista" aria-label="Cuotas del pago"></div>
       <p id="pago-restante" class="pago-restante"></p>
     </div>
-    <label for="pago-fecha">Fecha</label>
-    <input id="pago-fecha" type="date" autocomplete="off">
+    <p id="pago-resumen-deuda" class="pago-resumen-deuda" hidden></p>
     <p class="muted hint">El pago sale de la cuenta y baja lo que le debes. No borra nada del histórico.</p>
     <button type="button" id="pago-ok" class="btn btn-primary btn-big" disabled>Confirmar pago</button>
     <button type="button" id="pago-cancel" class="btn btn-big">Cancelar</button>

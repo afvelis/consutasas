@@ -956,9 +956,22 @@ body.modal-open #dialog-confirm-op {
  * viven dentro, así que ocultando el contenedor desaparecen los cuatro a la vez. */
 #pago-cuotas-seccion[hidden] { display: none !important; }
 
-/* «Monto a pagar» (label + input) solo existe en modo simple: con cuotas no hay
- * objetivo que repartir, se oculta el contenedor entero. */
+/* «Monto a pagar» (rótulo + importe congelado de la deuda) solo se ve en modo simple:
+ * con cuotas no hay importe único que mostrar, se oculta el contenedor entero. */
 #pago-objetivo-wrap[hidden] { display: none !important; }
+
+/* Resumen de deuda en cuotas (donde estaba el campo Fecha): «Deuda … · Pagas ahora … ·
+ * Queda …», actualizado con cada cuota añadida o quitada. Oculto en modo simple. */
+#pago-resumen-deuda[hidden] { display: none !important; }
+.pago-resumen-deuda {
+  margin: 6px 0 4px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card2);
+  font-weight: 600;
+  text-align: center;
+}
 
 /* Cuotas de la sesión dentro de «Pagar a …»: una fila por cuota (cuenta y monto nativo
  * + equivalente USD a la izquierda, «Quitar» a la derecha). Con scroll propio para que
