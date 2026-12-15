@@ -1,22 +1,29 @@
 /* Pruebas de UI del modal «Pagar a <persona>» — `node webapp/test/test-pagos-ui.js`.
  *
- * El rediseño del modal (repaso manual) deja DOS flujos y un solo tope: la DEUDA
- * pendiente de la persona (derivada del libro con personLedger).
+ * El modal tiene DOS flujos y un solo tope: la DEUDA pendiente de la persona (derivada
+ * del libro con personLedger).
  *   - Flujo simple (por defecto, «Pagar en cuotas» desmarcado): UN `withdrawal` por el
- *     «Monto a pagar» desde la cuenta elegida, con nota «Pago a <persona>».
- *   - Flujo en cuotas («Pagar en cuotas» marcado): se despliega la sección de cuotas y
- *     se registra un `withdrawal` por cuota, notado «Pago a <persona> (cuota i/N)».
+ *     «Monto a pagar» desde la cuenta elegida, con nota «Pago a <persona>»; el monto no
+ *     puede superar la deuda.
+ *   - Flujo en cuotas («Pagar en cuotas» marcado): «Monto a pagar» desaparece y la
+ *     sección de cuotas es una LISTA EDITABLE sin objetivo. Cada cuota se valora en USD
+ *     contra la deuda restante (deuda − Σ cuotas) y se registra un `withdrawal` por
+ *     cuota, notado «Pago a <persona> (cuota i/N)». Lo que las cuotas no cubran queda
+ *     pendiente en la deuda derivada.
  * Aquí se cubre, con DOM simulado y el motor real:
- *   1. index.html tiene los controles nuevos y ya NO tiene «Recalcular».
+ *   1. index.html tiene los controles nuevos, el bloque de cuotas oculto y ya NO tiene
+ *      «Recalcular» ni «Falta por repartir».
  *   2. Al abrir: «Deuda pendiente» visible, objetivo = deuda completa, casilla desmarcada,
  *      sección de cuotas oculta, cuenta por defecto la primera no archivada y fecha de hoy.
  *   3. Tope duro: monto > deuda (+0,009) bloquea «Confirmar pago» con su mensaje; vacío,
  *      0 o no numérico bloquea con «…debe ser un número mayor a 0.».
  *   4. Modo simple: confirma UN withdrawal con nota «Pago a <persona>», baja la deuda y
  *      un segundo clic no duplica nada.
- *   5. Modo cuotas: validaciones al añadir, «Falta por repartir» en USD, «Quitar» de una
- *      cuota (renumera), «Monto completo» con «+ Añadir cuota» deshabilitado, aviso de
- *      cuotas que superan el monto y confirmación con 2 withdrawals (cuota 1/2 y 2/2).
+ *   5. Modo cuotas: «Monto a pagar» oculto, cuotas 0,50 Zelle + 1,50 Panamá, «Deuda
+ *      restante después del pago» (4,52 → 3,02 → 0,00), mensajes orientativos, «Quitar»
+ *      que recalcula y renumera, rechazo de cuota que supera la deuda, confirmación con
+ *      2 withdrawals (cuota 1/2 y 2/2) y deuda resultante 3,02; cuota única en VES
+ *      conserva nativo + rateAt y el toast va en singular.
  *   6. Cancelar no deja rastro y reabrir el modal reinicia el estado.
  *   7. El botón «Pagar» del informe abre este mismo modal para esa persona.
  *   8. Pago parcial: 2 sobre una deuda de 5,02 deja «Pendiente» 3,02 en personLedger.
@@ -27,9 +34,9 @@
  *  11. Modo simple desde cuenta VES con tasa: el nativo se redondea a 2 decimales y
  *      lleva su rateAt.
  *  12. Desmarcar «Pagar en cuotas» con cuotas cargadas limpia la lista (sin estado
- *      oculto) y recalcula.
- *  13. Huecos: deuda 0 bloquea confirmar, nombre con caracteres HTML se escapa y
- *      «Falta por repartir: —» con objetivo inválido.
+ *      oculto) y restaura «Monto a pagar» con la deuda completa.
+ *  13. Huecos: deuda 0 bloquea confirmar (simple y en cuotas), nombre con caracteres
+ *      HTML se escapa y en cuotas se rechaza cualquier cuota sobre deuda 0.
  */
 
 'use strict';
@@ -41,6 +48,7 @@ const vm = require('vm');
 const engine = require('../assets/engine.js');
 const appSrc = fs.readFileSync(path.join(__dirname, '..', 'assets', 'app.js'), 'utf8');
 const indexSrc = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const stylesSrc = fs.readFileSync(path.join(__dirname, '..', 'assets', 'styles.css'), 'utf8');
 
 let failures = 0, checks = 0;
 function check(name, cond, detail) {
@@ -225,7 +233,7 @@ function abrirDesdeLista(persona) {
     });
   }
   deuda('Chiqui', 5.02);   // flujo simple + topes
-  deuda('Ana', 100);       // flujo en cuotas
+  deuda('Ana', 5.02);      // flujo en cuotas (0,50 Zelle + 1,50 Panamá → quedan 3,02)
   deuda('Luis', 30);       // informe → pagar + cancelar
   deuda('Marta', 5.02);    // pago parcial (2 → Pendiente 3,02)
 
@@ -235,14 +243,25 @@ function abrirDesdeLista(persona) {
   };
 
   /* ============ [1] index.html: controles del rediseño ============ */
-  console.log('\n[1] index.html: controles nuevos y sin «Recalcular»');
+  console.log('\n[1] index.html: controles nuevos, sin «Recalcular» ni «Falta por repartir»');
   check('tiene «Deuda pendiente» (#pago-deuda)', /id="pago-deuda"/.test(indexSrc));
   check('tiene la casilla «Pagar en cuotas» (#pago-cuotas-toggle)', /id="pago-cuotas-toggle"[^>]*type="checkbox"|type="checkbox"[^>]*id="pago-cuotas-toggle"/.test(indexSrc));
   check('tiene la etiqueta «Pagar en cuotas»', /Pagar en cuotas/.test(indexSrc));
+  check('«Monto a pagar» tiene su contenedor #pago-objetivo-wrap con label e input',
+    /id="pago-objetivo-wrap"[\s\S]*?for="pago-objetivo">Monto a pagar</.test(indexSrc) &&
+    /id="pago-objetivo-wrap"[\s\S]*?id="pago-objetivo"/.test(indexSrc));
   check('tiene «Monto de la cuota» con #pago-monto', /for="pago-monto">Monto de la cuota</.test(indexSrc) && /id="pago-monto"/.test(indexSrc));
   check('la sección de cuotas arranca oculta (#pago-cuotas-seccion hidden)', /id="pago-cuotas-seccion" hidden/.test(indexSrc));
+  const bloqueCuotas = (indexSrc.match(/<div id="pago-cuotas-seccion"[\s\S]*?<\/div>\s*<\/div>/) || [''])[0];
+  check('el bloque de cuotas (monto, añadir, lista y restante) vive dentro de #pago-cuotas-seccion',
+    /id="pago-monto"/.test(bloqueCuotas) && /id="pago-anadir"/.test(bloqueCuotas) &&
+    /id="pago-cuotas"/.test(bloqueCuotas) && /id="pago-restante"/.test(bloqueCuotas),
+    bloqueCuotas.slice(0, 200));
   check('«Confirmar pago» arranca deshabilitado', /id="pago-ok"[^>]*disabled/.test(indexSrc));
   check('ya NO existe #pago-recalcular (ni el botón «Recalcular»)', !/pago-recalcular/.test(indexSrc) && !/pago-recalcular/.test(appSrc));
+  check('ya NO existe el texto ni el control «Falta por repartir»',
+    !/Falta por repartir/i.test(appSrc) && !/Falta por repartir/i.test(indexSrc) &&
+    !/Falta por repartir/i.test(stylesSrc));
   check('app.js no referencia prefillPagoPersona/restantePagoPersona/recalcularPagoPersona',
     !/prefillPagoPersona|restantePagoPersona|recalcularPagoPersona/.test(appSrc));
 
@@ -256,7 +275,11 @@ function abrirDesdeLista(persona) {
   check('«Monto a pagar» se prellena con la deuda completa (5.02)',
     el('pago-objetivo').value === numInput(5.02, 2), JSON.stringify(el('pago-objetivo').value));
   check('«Pagar en cuotas» arranca desmarcado', el('pago-cuotas-toggle').checked === false);
+  check('«Monto a pagar» visible en modo simple (#pago-objetivo-wrap sin hidden)',
+    el('pago-objetivo-wrap').hidden === false);
   check('la sección de cuotas arranca oculta', el('pago-cuotas-seccion').hidden === true);
+  check('sin cuotas, la línea de deuda restante queda vacía y oculta con la sección',
+    el('pago-restante').textContent === '', JSON.stringify(el('pago-restante').textContent));
   check('la cuenta por defecto es la primera no archivada (zelle)',
     /^<option value="zelle">/.test(el('pago-cuenta').innerHTML), el('pago-cuenta').innerHTML.slice(0, 80));
   check('la fecha arranca en hoy', el('pago-fecha').value === CT.todayISO(), el('pago-fecha').value);
@@ -318,23 +341,29 @@ function abrirDesdeLista(persona) {
   check('un segundo clic no registra nada más (sesión descartada)',
     st.movements.length === antesSimple + 1, String(st.movements.length));
 
-  /* ============ [5] Modo cuotas ============ */
-  console.log('\n[5] Modo cuotas: sección desplegable, Falta por repartir, Quitar y confirmación');
+  /* ============ [5] Modo cuotas: lista editable de descuentos, sin objetivo ============ */
+  console.log('\n[5] Modo cuotas: lista editable, deuda restante y confirmación');
   abrirDesdeLista('Ana');
   el('pago-cuenta').value = 'zelle';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
-  check('Ana: deuda 100 y objetivo prellenado', el('pago-deuda').textContent === fmtUsd(100) && el('pago-objetivo').value === '100.00',
+  check('Ana: deuda 5,02 y objetivo prellenado con la deuda',
+    el('pago-deuda').textContent === fmtUsd(5.02) && el('pago-objetivo').value === numInput(5.02, 2),
     el('pago-deuda').textContent + ' / ' + el('pago-objetivo').value);
   check('Ana: la sección de cuotas sigue oculta con la casilla desmarcada', el('pago-cuotas-seccion').hidden === true);
   setChecked('pago-cuotas-toggle', true);
-  check('marcar «Pagar en cuotas» despliega la sección', el('pago-cuotas-seccion').hidden === false);
-  check('«Monto de la cuota» se prellena con lo que falta en la moneda de la cuenta (USD 100)',
-    el('pago-monto').value === numInput(100, 2), JSON.stringify(el('pago-monto').value));
-  check('«Falta por repartir» = objetivo (nada repartido)',
-    el('pago-restante').textContent === 'Falta por repartir: ' + fmtUsd(100), el('pago-restante').textContent);
-  check('sin cuotas y con falta, «Confirmar pago» está deshabilitado', el('pago-ok').disabled === true);
+  check('marcar «Pagar en cuotas» despliega la sección de cuotas', el('pago-cuotas-seccion').hidden === false);
+  check('marcar «Pagar en cuotas» OCULTA «Monto a pagar» (#pago-objetivo-wrap hidden)',
+    el('pago-objetivo-wrap').hidden === true);
+  check('«Monto de la cuota» se prellena con la deuda en la moneda de la cuenta (USD 5,02)',
+    el('pago-monto').value === numInput(5.02, 2), JSON.stringify(el('pago-monto').value));
+  check('«Deuda restante después del pago» arranca en la deuda (5,02)',
+    el('pago-restante').textContent === 'Deuda restante después del pago: ' + fmtUsd(5.02),
+    el('pago-restante').textContent);
+  check('sin cuotas: «Confirmar pago» deshabilitado y sin mensaje',
+    el('pago-ok').disabled === true && el('pago-msg').textContent === '',
+    JSON.stringify([el('pago-ok').disabled, el('pago-msg').textContent]));
 
-  /* Validaciones al añadir cuota (conservan los mensajes de siempre). */
+  /* Validaciones al añadir cuota (sin objetivo: el tope es la deuda pendiente). */
   el('pago-cuenta').value = '';
   el('pago-monto').value = '10';
   click('pago-anadir');
@@ -345,16 +374,23 @@ function abrirDesdeLista(persona) {
   click('pago-anadir');
   check('añadir con monto 0: «El monto de la cuota debe ser mayor que 0.»',
     el('pago-msg').textContent === 'El monto de la cuota debe ser mayor que 0.', JSON.stringify(el('pago-msg').textContent));
-  el('pago-monto').value = '150';
+  el('pago-monto').value = 'x';
   click('pago-anadir');
-  check('añadir con monto > falta: mensaje exacto',
-    el('pago-msg').textContent === 'La cuota (' + fmtUsd(150) + ') supera lo que falta por repartir (' + fmtUsd(100) + ').',
+  check('añadir con monto no numérico: «El monto de la cuota debe ser mayor que 0.»',
+    el('pago-msg').textContent === 'El monto de la cuota debe ser mayor que 0.', JSON.stringify(el('pago-msg').textContent));
+  el('pago-monto').value = '6';
+  click('pago-anadir');
+  check('añadir con monto > deuda: mensaje exacto',
+    el('pago-msg').textContent === 'La cuota (' + fmtUsd(6) + ') supera la deuda pendiente (' + fmtUsd(5.02) + ').',
     JSON.stringify(el('pago-msg').textContent));
   const fxConTasas = CT.S.fx;
   const ratesSinMxn = JSON.parse(JSON.stringify(CT.S.rates));
   delete ratesSinMxn.pairs.MXN;
   CT.S.fx = engine.buildFx(ratesSinMxn);
   el('pago-cuenta').value = 'mexico';
+  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('cuenta sin tasa publicada: «Monto de la cuota» no se prellena con USD crudo',
+    el('pago-monto').value === '', JSON.stringify(el('pago-monto').value));
   el('pago-monto').value = '100';
   click('pago-anadir');
   check('añadir en moneda sin tasa: mensaje exacto',
@@ -363,78 +399,126 @@ function abrirDesdeLista(persona) {
   CT.S.fx = fxConTasas;
   el('pago-cuenta').value = 'zelle';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('al volver a Zelle: «Monto de la cuota» se reprellena con la deuda (5,02)',
+    el('pago-monto').value === numInput(5.02, 2), JSON.stringify(el('pago-monto').value));
 
-  /* Cuota 1: desde Provincial (VES) — 55.000 Bs = 50 USD. */
-  el('pago-cuenta').value = 'provincial';
-  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
-  check('cambiar a cuenta VES reprellena el monto en su moneda',
-    el('pago-monto').value === numInput(100 * tasaVes, 2), JSON.stringify(el('pago-monto').value));
-  el('pago-monto').value = String(50 * tasaVes);
+  /* Cuota 1: 0,50 desde Zelle (USD). */
+  el('pago-monto').value = '0.5';
   click('pago-anadir');
-  check('cuota 1 (VES) entra en la lista como «1. Provincial»',
-    /1\. Provincial/.test(el('pago-cuotas').innerHTML), el('pago-cuotas').innerHTML.slice(0, 200));
-  check('tras 1 cuota de 50 USD: «Falta por repartir: US$ 50,0000»',
-    el('pago-restante').textContent === 'Falta por repartir: ' + fmtUsd(50), el('pago-restante').textContent);
-  check('con falta > 0,01 y cuotas: mensaje «Falta por repartir … para poder confirmar.»',
-    el('pago-msg').textContent === 'Falta por repartir ' + fmtUsd(50) + ' para poder confirmar.',
+  check('cuota 1 (Zelle) entra en la lista como «1. Zelle» con su monto nativo y ≈ USD',
+    /1\. Zelle/.test(el('pago-cuotas').innerHTML) && /0,50/.test(el('pago-cuotas').innerHTML) &&
+    /≈/.test(el('pago-cuotas').innerHTML),
+    el('pago-cuotas').innerHTML.slice(0, 240));
+  check('tras 0,50 USD: «Deuda restante después del pago: US$ 4,52»',
+    el('pago-restante').textContent === 'Deuda restante después del pago: ' + fmtUsd(4.52),
+    el('pago-restante').textContent);
+  check('con 1 cuota y deuda pendiente: mensaje orientativo exacto',
+    el('pago-msg').textContent === 'Se pagará ' + fmtUsd(0.5) + '; quedarán ' + fmtUsd(4.52) + ' pendientes.',
     JSON.stringify(el('pago-msg').textContent));
-  check('con falta, «Confirmar pago» sigue deshabilitado', el('pago-ok').disabled === true);
+  check('con 1 cuota (aunque no cubra la deuda): «Confirmar pago» habilitado', el('pago-ok').disabled === false);
+  check('tras añadir: «Monto de la cuota» se reprellena con el resto (4,52)',
+    el('pago-monto').value === numInput(4.52, 2), JSON.stringify(el('pago-monto').value));
 
-  /* Cuota 2: desde Zelle (USD) — 50 USD. */
-  el('pago-cuenta').value = 'zelle';
+  /* Cuota 2: cambiar a Panamá (USD) y añadir 1,50. */
+  el('pago-cuenta').value = 'panama';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
-  check('volver a cuenta USD reprellena lo que falta en USD (50.00)',
-    el('pago-monto').value === numInput(50, 2), JSON.stringify(el('pago-monto').value));
+  check('cambiar a Panamá reprellena «Monto de la cuota» con el resto en la moneda nueva (4,52)',
+    el('pago-monto').value === numInput(4.52, 2), JSON.stringify(el('pago-monto').value));
+  el('pago-monto').value = '1.5';
   click('pago-anadir');
-  check('la lista tiene las dos cuotas renumeradas (1. y 2.)',
-    /1\. Provincial/.test(el('pago-cuotas').innerHTML) && /2\. Zelle/.test(el('pago-cuotas').innerHTML),
+  check('la lista tiene las dos cuotas: «1. Zelle» y «2. Panamá»',
+    /1\. Zelle/.test(el('pago-cuotas').innerHTML) && /2\. Panamá/.test(el('pago-cuotas').innerHTML),
     el('pago-cuotas').innerHTML.slice(0, 300));
   check('cada fila lleva su botón «Quitar»',
     (el('pago-cuotas').innerHTML.match(/data-quitar-cuota="/g) || []).length === 2,
     el('pago-cuotas').innerHTML.slice(0, 300));
-  check('monto completo: «Falta por repartir: US$ 0,0000»',
-    el('pago-restante').textContent === 'Falta por repartir: ' + fmtUsd(0), el('pago-restante').textContent);
-  check('monto completo: mensaje «Monto completo: pulse Confirmar pago.»',
-    el('pago-msg').textContent === 'Monto completo: pulse Confirmar pago.', JSON.stringify(el('pago-msg').textContent));
-  check('monto completo: «+ Añadir cuota» deshabilitado', el('pago-anadir').disabled === true);
-  check('monto completo: «Confirmar pago» habilitado', el('pago-ok').disabled === false);
+  check('tras 2,00 USD en cuotas: «Deuda restante después del pago: US$ 3,02»',
+    el('pago-restante').textContent === 'Deuda restante después del pago: ' + fmtUsd(3.02),
+    el('pago-restante').textContent);
+  check('con 2 cuotas y deuda pendiente: «Se pagará US$ 2,00; quedarán US$ 3,02 pendientes.»',
+    el('pago-msg').textContent === 'Se pagará ' + fmtUsd(2) + '; quedarán ' + fmtUsd(3.02) + ' pendientes.',
+    JSON.stringify(el('pago-msg').textContent));
+  check('con 2 cuotas parciales: «Confirmar pago» habilitado', el('pago-ok').disabled === false);
+  check('tras añadir: «Monto de la cuota» se reprellena con el resto (3,02)',
+    el('pago-monto').value === numInput(3.02, 2), JSON.stringify(el('pago-monto').value));
 
-  /* Quitar la cuota 1 (la de VES): vuelve a faltar 50 USD y la lista renumera. */
-  fire('pago-cuotas', 'click', { target: { dataset: { quitarCuota: '0' } } });
-  check('quitar la 1ª cuota deja solo la de Zelle, renumerada como «1. Zelle»',
-    /1\. Zelle/.test(el('pago-cuotas').innerHTML) && !/Provincial/.test(el('pago-cuotas').innerHTML),
-    el('pago-cuotas').innerHTML.slice(0, 200));
-  check('tras quitar: «Falta por repartir: US$ 50,0000»',
-    el('pago-restante').textContent === 'Falta por repartir: ' + fmtUsd(50), el('pago-restante').textContent);
-  check('tras quitar: aviso de lo que falta y confirmar deshabilitado',
-    el('pago-msg').textContent === 'Falta por repartir ' + fmtUsd(50) + ' para poder confirmar.' &&
-    el('pago-ok').disabled === true, JSON.stringify(el('pago-msg').textContent));
-  check('tras quitar: «+ Añadir cuota» vuelve a habilitarse', el('pago-anadir').disabled === false);
-
-  /* Reponer la cuota de VES (50 USD en bolívares). */
-  el('pago-cuenta').value = 'provincial';
+  /* La fecha no pisa lo que el usuario teclea en «Monto de la cuota». */
+  el('pago-monto').value = '0.75';
+  fire('pago-fecha', 'change', { target: el('pago-fecha') });
+  check('cambiar la fecha no pisa «Monto de la cuota»', el('pago-monto').value === '0.75', el('pago-monto').value);
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
-  check('el monto se reprellena con los 50 USD que faltan en VES',
-    el('pago-monto').value === numInput(50 * tasaVes, 2), JSON.stringify(el('pago-monto').value));
+  check('cambiar la cuenta sí reprellena «Monto de la cuota» (3,02)',
+    el('pago-monto').value === numInput(3.02, 2), JSON.stringify(el('pago-monto').value));
+
+  /* Cuota que supera la deuda pendiente (3,02): se rechaza con el mensaje exacto. */
+  el('pago-cuenta').value = 'panama';
+  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  el('pago-monto').value = '4';
   click('pago-anadir');
-  check('vuelven a estar las dos cuotas: 1. Zelle y 2. Provincial',
-    /1\. Zelle/.test(el('pago-cuotas').innerHTML) && /2\. Provincial/.test(el('pago-cuotas').innerHTML),
+  check('cuota que supera la deuda pendiente: mensaje exacto',
+    el('pago-msg').textContent === 'La cuota (' + fmtUsd(4) + ') supera la deuda pendiente (' + fmtUsd(3.02) + ').',
+    JSON.stringify(el('pago-msg').textContent));
+  check('la cuota rechazada no entra en la lista',
+    (el('pago-cuotas').innerHTML.match(/data-quitar-cuota="/g) || []).length === 2 &&
+    el('pago-restante').textContent === 'Deuda restante después del pago: ' + fmtUsd(3.02),
     el('pago-cuotas').innerHTML.slice(0, 300));
 
-  /* Bajar el objetivo por debajo de lo cargado: aviso de cuotas que superan y bloqueo. */
-  setValue('pago-objetivo', '60');
-  check('cuotas > objetivo: mensaje exacto',
-    el('pago-msg').textContent === 'Las cuotas cargadas (' + fmtUsd(100) + ') superan el monto a pagar: quitá una cuota o subí el monto.',
+  /* Quitar una cuota recalcula la deuda restante y renumera la lista. */
+  fire('pago-cuotas', 'click', { target: { dataset: { quitarCuota: '1' } } });
+  check('quitar la 2ª cuota (Panamá) deja solo «1. Zelle»',
+    /1\. Zelle/.test(el('pago-cuotas').innerHTML) && !/Panamá/.test(el('pago-cuotas').innerHTML),
+    el('pago-cuotas').innerHTML.slice(0, 200));
+  check('tras quitar Panamá: «Deuda restante después del pago: US$ 4,52»',
+    el('pago-restante').textContent === 'Deuda restante después del pago: ' + fmtUsd(4.52),
+    el('pago-restante').textContent);
+  check('tras quitar: mensaje «Se pagará US$ 0,50; quedarán US$ 4,52 pendientes.»',
+    el('pago-msg').textContent === 'Se pagará ' + fmtUsd(0.5) + '; quedarán ' + fmtUsd(4.52) + ' pendientes.',
     JSON.stringify(el('pago-msg').textContent));
-  check('cuotas > objetivo: «Confirmar pago» deshabilitado', el('pago-ok').disabled === true);
-  setValue('pago-objetivo', '70');
-  check('objetivo 70 (sigue por debajo de 100 cargados): sigue bloqueado', el('pago-ok').disabled === true);
-  setValue('pago-objetivo', '100');
-  check('objetivo de vuelta en 100: monto completo y confirmar habilitado',
-    el('pago-msg').textContent === 'Monto completo: pulse Confirmar pago.' && el('pago-ok').disabled === false,
-    JSON.stringify(el('pago-msg').textContent));
+  check('tras quitar: «Monto de la cuota» se reprellena con el resto (4,52)',
+    el('pago-monto').value === numInput(4.52, 2), JSON.stringify(el('pago-monto').value));
 
-  /* Confirmar: un withdrawal por cuota, en orden, con notas cuota i/N. */
+  /* Reponer la cuota de Panamá (1,50 USD). */
+  el('pago-cuenta').value = 'panama';
+  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  el('pago-monto').value = '1.5';
+  click('pago-anadir');
+  check('vuelven a estar las dos cuotas: «1. Zelle» y «2. Panamá»',
+    /1\. Zelle/.test(el('pago-cuotas').innerHTML) && /2\. Panamá/.test(el('pago-cuotas').innerHTML),
+    el('pago-cuotas').innerHTML.slice(0, 300));
+
+  /* Cubrir la deuda completa (3,02 restantes con una cuota de Zelle): restante 0. */
+  el('pago-cuenta').value = 'zelle';
+  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('al cambiar a Zelle el monto se reprellena con los 3,02 pendientes',
+    el('pago-monto').value === numInput(3.02, 2), JSON.stringify(el('pago-monto').value));
+  el('pago-monto').value = '3.02';
+  click('pago-anadir');
+  check('deuda completa: «Deuda restante después del pago: US$ 0,00»',
+    el('pago-restante').textContent === 'Deuda restante después del pago: ' + fmtUsd(0),
+    el('pago-restante').textContent);
+  check('deuda completa: mensaje «Deuda completa: pulse Confirmar pago.»',
+    el('pago-msg').textContent === 'Deuda completa: pulse Confirmar pago.', JSON.stringify(el('pago-msg').textContent));
+  check('deuda completa: «Monto de la cuota» queda vacío (nada por repartir)',
+    el('pago-monto').value === '', JSON.stringify(el('pago-monto').value));
+  check('deuda completa: «Confirmar pago» habilitado', el('pago-ok').disabled === false);
+
+  /* Volver al escenario de 2 cuotas parciales (0,50 Zelle + 1,50 Panamá) para confirmar. */
+  fire('pago-cuotas', 'click', { target: { dataset: { quitarCuota: '2' } } });
+  check('quitar la 3ª cuota devuelve la deuda restante a 3,02',
+    el('pago-restante').textContent === 'Deuda restante después del pago: ' + fmtUsd(3.02),
+    el('pago-restante').textContent);
+  check('con 2 cuotas parciales: mensaje y confirmar habilitado',
+    el('pago-msg').textContent === 'Se pagará ' + fmtUsd(2) + '; quedarán ' + fmtUsd(3.02) + ' pendientes.' &&
+    el('pago-ok').disabled === false, JSON.stringify(el('pago-msg').textContent));
+
+  /* El objetivo oculto NO condiciona el modo cuotas (aunque esté vacío). */
+  setValue('pago-objetivo', '');
+  check('en cuotas, un «Monto a pagar» oculto inválido no bloquea ni cambia el mensaje',
+    el('pago-ok').disabled === false &&
+    el('pago-msg').textContent === 'Se pagará ' + fmtUsd(2) + '; quedarán ' + fmtUsd(3.02) + ' pendientes.',
+    JSON.stringify([el('pago-ok').disabled, el('pago-msg').textContent]));
+
+  /* Confirmar: un withdrawal por cuota, en orden, con notas cuota i/N; queda deuda 3,02. */
   clearToast();
   const antesCuotas = st.movements.length;
   click('pago-ok');
@@ -443,22 +527,53 @@ function abrirDesdeLista(persona) {
   const mv2 = st.movements[antesCuotas + 1];
   check('registra exactamente 2 movimientos (ni 1 ni 4)', st.movements.length === antesCuotas + 2,
     antesCuotas + ' → ' + st.movements.length);
-  check('cuota 1/2: withdrawal de Zelle por 50 USD',
-    mv1 && mv1.type === 'withdrawal' && mv1.out.account === 'zelle' && mv1.out.amount === 50 && mv1.out.currency === 'USD',
+  check('cuota 1/2: withdrawal de Zelle por 0,50 USD',
+    mv1 && mv1.type === 'withdrawal' && mv1.out.account === 'zelle' && mv1.out.amount === 0.5 && mv1.out.currency === 'USD',
     JSON.stringify(mv1 && mv1.out));
   check('cuota 1/2: nota «Pago a Ana (cuota 1/2)»', mv1 && mv1.note === 'Pago a Ana (cuota 1/2)', mv1 && mv1.note);
-  check('cuota 2/2: withdrawal de Provincial por 55.000 VES con rateAt',
-    mv2 && mv2.out.account === 'provincial' && mv2.out.amount === 50 * tasaVes && mv2.out.currency === 'VES' && mv2.out.rateAt === tasaVes,
+  check('cuota 2/2: withdrawal de Panamá por 1,50 USD',
+    mv2 && mv2.out.account === 'panama' && mv2.out.amount === 1.5 && mv2.out.currency === 'USD',
     JSON.stringify(mv2 && mv2.out));
   check('cuota 2/2: nota «Pago a Ana (cuota 2/2)»', mv2 && mv2.note === 'Pago a Ana (cuota 2/2)', mv2 && mv2.note);
   check('las dos cuotas llevan meta.person = Ana y nada de meta.concepto',
     mv1 && mv2 && mv1.meta.person === 'Ana' && mv2.meta.person === 'Ana' &&
     mv1.meta.concepto === undefined && mv2.meta.concepto === undefined,
     JSON.stringify([mv1 && mv1.meta, mv2 && mv2.meta]));
-  check('la deuda de Ana baja a 0', balanceDe('Ana') === 0, String(balanceDe('Ana')));
-  check('toast: «Pago de US$ 100,0000 a Ana registrado en 2 cuotas.»',
-    toastText() === 'Pago de ' + fmtUsd(100) + ' a Ana registrado en 2 cuotas.', JSON.stringify(toastText()));
+  check('la deuda de Ana queda en 3,02 (las cuotas parciales no cubren todo)',
+    balanceDe('Ana') === 3.02, String(balanceDe('Ana')));
+  check('toast: «Pago de US$ 2,00 a Ana registrado en 2 cuotas.»',
+    toastText() === 'Pago de ' + fmtUsd(2) + ' a Ana registrado en 2 cuotas.', JSON.stringify(toastText()));
   check('el modal se cierra tras confirmar en cuotas', el('dialog-pago-persona').hidden === true);
+
+  /* Cuota única en VES: conserva monto nativo y rateAt, y el toast usa singular. */
+  deuda('CuotasVes', 5.02);
+  abrirDesdeLista('CuotasVes');
+  el('pago-cuenta').value = 'provincial';
+  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  setChecked('pago-cuotas-toggle', true);
+  check('cuenta VES en cuotas: «Monto de la cuota» se prellena en bolívares (5.522,00)',
+    el('pago-monto').value === numInput(5.02 * tasaVes, 2), JSON.stringify(el('pago-monto').value));
+  el('pago-monto').value = '5522';
+  click('pago-anadir');
+  check('cuota VES de 5.522 Bs: ≈ US$ 5,02 y deuda restante 0,00',
+    /≈/.test(el('pago-cuotas').innerHTML) && /5,02/.test(el('pago-cuotas').innerHTML) &&
+    el('pago-restante').textContent === 'Deuda restante después del pago: ' + fmtUsd(0),
+    el('pago-cuotas').innerHTML.slice(0, 240));
+  check('cuota única completa: mensaje «Deuda completa: pulse Confirmar pago.»',
+    el('pago-msg').textContent === 'Deuda completa: pulse Confirmar pago.', JSON.stringify(el('pago-msg').textContent));
+  clearToast();
+  const antesVes = st.movements.length;
+  click('pago-ok');
+  const mvVes = st.movements[antesVes];
+  check('cuota VES única: withdrawal de Provincial en VES con rateAt',
+    st.movements.length === antesVes + 1 && mvVes && mvVes.out.account === 'provincial' &&
+    mvVes.out.currency === 'VES' && mvVes.out.amount === 5522 && mvVes.out.rateAt === tasaVes,
+    JSON.stringify(mvVes && mvVes.out));
+  check('cuota VES única: nota «Pago a CuotasVes (cuota 1/1)»',
+    mvVes && mvVes.note === 'Pago a CuotasVes (cuota 1/1)', mvVes && mvVes.note);
+  check('cuota VES única: toast en singular «en 1 cuota.»',
+    toastText() === 'Pago de ' + fmtUsd(5.02) + ' a CuotasVes registrado en 1 cuota.', JSON.stringify(toastText()));
+  check('cuota VES única: la deuda de CuotasVes queda en 0', balanceDe('CuotasVes') === 0, String(balanceDe('CuotasVes')));
 
   /* ============ [6] y [7] Informe → Pagar, cancelar sin rastro y reapertura limpia ============ */
   console.log('\n[6] El botón «Pagar» del informe abre este modal y cancelar no deja rastro');
@@ -525,13 +640,20 @@ function abrirDesdeLista(persona) {
 
   /* ============ [9] Informe: pago en VES con su moneda y tasa ============ */
   console.log('\n[9] Informe: pagos en VES valorados en su moneda + ≈ USD');
-  fire('personas-lista', 'click', { target: { dataset: { informePersona: 'Ana' } } });
-  const detalleAna = el('informe-persona-detalle').innerHTML;
-  check('el pago en VES de Ana se muestra en Bs con su ≈ USD',
-    detalleAna.indexOf(CT.fmtMoney(50 * tasaVes, 'VES') + ' ≈ ' + fmtUsd(50)) >= 0,
-    detalleAna.slice(0, 600));
-  check('el pago en VES ya NO se muestra como «US$ 55.000,00»',
-    detalleAna.indexOf(fmtUsd(50 * tasaVes)) < 0, 'aparece ' + fmtUsd(50 * tasaVes));
+  deuda('InformeVes', 10);
+  engine.appendMovement(st, {
+    date: '2026-01-12', type: 'withdrawal',
+    out: { account: 'provincial', currency: 'VES', amount: 11000, rateAt: tasaVes },
+    note: 'Pago a InformeVes',
+    meta: { person: 'InformeVes' }
+  });
+  fire('personas-lista', 'click', { target: { dataset: { informePersona: 'InformeVes' } } });
+  const detalleVes = el('informe-persona-detalle').innerHTML;
+  check('el pago en VES se muestra en Bs con su ≈ USD',
+    detalleVes.indexOf(CT.fmtMoney(11000, 'VES') + ' ≈ ' + fmtUsd(10)) >= 0,
+    detalleVes.slice(0, 600));
+  check('el pago en VES ya NO se muestra como «US$ 11.000,00»',
+    detalleVes.indexOf(fmtUsd(11000)) < 0, 'aparece ' + fmtUsd(11000));
   click('informe-cerrar');
   check('el informe se cierra con «Cerrar»', el('dialog-informe-persona').hidden === true);
 
@@ -597,34 +719,41 @@ function abrirDesdeLista(persona) {
   check('la deuda de Redondeo queda en 0', balanceDe('Redondeo') === 0, String(balanceDe('Redondeo')));
 
   /* ============ [12] Desmarcar «Pagar en cuotas» limpia las cuotas ============ */
-  console.log('\n[12] Desmarcar «Pagar en cuotas» con cuotas cargadas limpia la lista');
+  console.log('\n[12] Desmarcar «Pagar en cuotas» limpia la lista y restaura «Monto a pagar»');
   deuda('Toggle', 50);
   abrirDesdeLista('Toggle');
   el('pago-cuenta').value = 'zelle';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
   setChecked('pago-cuotas-toggle', true);
+  check('en cuotas: «Monto a pagar» oculto', el('pago-objetivo-wrap').hidden === true);
   el('pago-monto').value = '20';
   click('pago-anadir');
   check('con una cuota cargada, la lista la muestra',
     /1\. Zelle/.test(el('pago-cuotas').innerHTML), el('pago-cuotas').innerHTML.slice(0, 120));
+  setValue('pago-objetivo', '10'); // objetivo oculto manipulado: al desmarcar debe restaurarse
   setChecked('pago-cuotas-toggle', false);
+  check('al desmarcar: «Monto a pagar» vuelve a ser visible', el('pago-objetivo-wrap').hidden === false);
   check('al desmarcar: sección oculta y lista limpia (sin estado oculto)',
     el('pago-cuotas-seccion').hidden === true &&
     /Sin cuotas todavía\./.test(el('pago-cuotas').innerHTML) &&
     !/data-quitar-cuota/.test(el('pago-cuotas').innerHTML),
     JSON.stringify([el('pago-cuotas-seccion').hidden, el('pago-cuotas').innerHTML]));
+  check('al desmarcar: «Monto a pagar» se restaura prellenado con la deuda (50.00)',
+    el('pago-objetivo').value === numInput(50, 2), JSON.stringify(el('pago-objetivo').value));
+  check('al desmarcar: línea de deuda restante vacía', el('pago-restante').textContent === '',
+    JSON.stringify(el('pago-restante').textContent));
   check('al desmarcar: modo simple con objetivo válido deja confirmar habilitado sin aviso',
     el('pago-ok').disabled === false && el('pago-msg').textContent === '',
     JSON.stringify([el('pago-ok').disabled, el('pago-msg').textContent]));
   setChecked('pago-cuotas-toggle', true);
-  check('al volver a marcar: lista vacía y «Falta por repartir» vuelve al objetivo (50)',
+  check('al volver a marcar: lista vacía y restante vuelve a la deuda completa (50,00)',
     /Sin cuotas todavía\./.test(el('pago-cuotas').innerHTML) &&
-    el('pago-restante').textContent === 'Falta por repartir: ' + fmtUsd(50),
+    el('pago-restante').textContent === 'Deuda restante después del pago: ' + fmtUsd(50),
     el('pago-restante').textContent);
   click('pago-cancel');
 
-  /* ============ [13] Huecos: deuda 0, nombre con HTML y restante con objetivo inválido ============ */
-  console.log('\n[13] Huecos: deuda 0, nombre con caracteres HTML y «Falta por repartir: —»');
+  /* ============ [13] Huecos: deuda 0 (simple y cuotas) y nombre con HTML ============ */
+  console.log('\n[13] Huecos: deuda 0 bloquea confirmar (simple y cuotas) y nombre con HTML');
   check('Chiqui quedó con deuda 0 tras su pago', balanceDe('Chiqui') === 0, String(balanceDe('Chiqui')));
   abrirDesdeLista('Chiqui');
   check('abrir con deuda 0: «Deuda pendiente» en US$ 0 y objetivo 0.00',
@@ -634,6 +763,24 @@ function abrirDesdeLista(persona) {
     el('pago-ok').disabled === true &&
     el('pago-msg').textContent === 'El monto a pagar debe ser un número mayor a 0.',
     JSON.stringify([el('pago-ok').disabled, el('pago-msg').textContent]));
+  /* Deuda 0 en cuotas: no hay deuda que descontar, ninguna cuota entra y no se confirma. */
+  el('pago-cuenta').value = 'zelle';
+  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  setChecked('pago-cuotas-toggle', true);
+  check('deuda 0 en cuotas: «Deuda restante después del pago: US$ 0,00» y confirmar deshabilitado',
+    el('pago-restante').textContent === 'Deuda restante después del pago: ' + fmtUsd(0) &&
+    el('pago-ok').disabled === true,
+    JSON.stringify([el('pago-restante').textContent, el('pago-ok').disabled]));
+  el('pago-monto').value = '1';
+  click('pago-anadir');
+  check('deuda 0 en cuotas: añadir 1 USD se rechaza con el mensaje exacto',
+    el('pago-msg').textContent === 'La cuota (' + fmtUsd(1) + ') supera la deuda pendiente (' + fmtUsd(0) + ').',
+    JSON.stringify(el('pago-msg').textContent));
+  const antesDeudaCero = st.movements.length;
+  click('pago-ok');
+  check('deuda 0 en cuotas: ni confirmando se registra nada',
+    st.movements.length === antesDeudaCero && el('dialog-pago-persona').hidden === false,
+    antesDeudaCero + ' → ' + st.movements.length);
   click('pago-cancel');
 
   const NOMBRE_HTML = '<b>Eve</b> & "Co"';
@@ -649,20 +796,6 @@ function abrirDesdeLista(persona) {
     el('pago-persona-nombre').textContent === NOMBRE_HTML &&
     el('pago-deuda').textContent === fmtUsd(15) && el('pago-ok').disabled === false,
     JSON.stringify([el('pago-persona-nombre').textContent, el('pago-deuda').textContent]));
-  click('pago-cancel');
-
-  abrirDesdeLista('Toggle');
-  el('pago-cuenta').value = 'zelle';
-  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
-  setChecked('pago-cuotas-toggle', true);
-  setValue('pago-objetivo', '0');
-  check('objetivo inválido (0) en cuotas: «Falta por repartir: —»',
-    el('pago-restante').textContent === 'Falta por repartir: —',
-    JSON.stringify(el('pago-restante').textContent));
-  setValue('pago-objetivo', '999');
-  check('objetivo inválido (> deuda) en cuotas: «Falta por repartir: —»',
-    el('pago-restante').textContent === 'Falta por repartir: —',
-    JSON.stringify(el('pago-restante').textContent));
   click('pago-cancel');
 
   console.log('\n===== PAGOS-UI: ' + (checks - failures) + '/' + checks + ' OK, ' + failures + ' fallidas =====');

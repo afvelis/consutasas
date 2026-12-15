@@ -952,9 +952,13 @@ body.modal-open #dialog-confirm-op {
 /* ============ PAGO EN CUOTAS (sección desplegable del modal «Pagar a …») ============ */
 
 /* Solo se ve con «Pagar en cuotas» marcado (#pago-cuotas-seccion). El campo «Monto de
- * la cuota», el botón «+ Añadir cuota», la lista y «Falta por repartir» viven dentro,
- * así que ocultando el contenedor desaparecen los cuatro a la vez. */
+ * la cuota», el botón «+ Añadir cuota», la lista y «Deuda restante después del pago»
+ * viven dentro, así que ocultando el contenedor desaparecen los cuatro a la vez. */
 #pago-cuotas-seccion[hidden] { display: none !important; }
+
+/* «Monto a pagar» (label + input) solo existe en modo simple: con cuotas no hay
+ * objetivo que repartir, se oculta el contenedor entero. */
+#pago-objetivo-wrap[hidden] { display: none !important; }
 
 /* Cuotas de la sesión dentro de «Pagar a …»: una fila por cuota (cuenta y monto nativo
  * + equivalente USD a la izquierda, «Quitar» a la derecha). Con scroll propio para que
@@ -983,7 +987,8 @@ body.modal-open #dialog-confirm-op {
 /* «Quitar»: saca la cuota de la sesión sin tocar el libro. No se estira ni se parte. */
 .pago-cuota-quitar { flex: 0 0 auto; }
 
-/* «Falta por repartir: US$ …»: a la derecha, destacado, justo debajo de la lista. */
+/* «Deuda restante después del pago: US$ …»: a la derecha, destacado, justo debajo de la
+ * lista de cuotas. */
 .pago-restante {
   margin: 4px 0 10px;
   text-align: right;

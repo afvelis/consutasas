@@ -579,8 +579,9 @@
 
   <!-- Dialog: Pagar a una persona — FUERA de <main>, mismo patrón que #dialog-confirm-op.
        Flujo simple (por defecto): UN withdrawal por el «Monto a pagar» desde la cuenta
-       elegida. Con «Pagar en cuotas» marcado se despliega #pago-cuotas-seccion y se
-       registra un withdrawal por cada cuota cargada. -->
+       elegida, con tope en la deuda pendiente. Con «Pagar en cuotas» marcado se oculta
+       «Monto a pagar» (#pago-objetivo-wrap) y se despliega #pago-cuotas-seccion: una
+       lista editable de cuotas, sin objetivo, que registra un withdrawal por cuota. -->
   <div class="card dialog-pago-persona" id="dialog-pago-persona" hidden>
     <h2>Pagar a <span id="pago-persona-nombre"></span></h2>
     <input id="pago-persona-id" type="hidden" value="">
@@ -588,12 +589,14 @@
       <span class="name">Deuda pendiente</span>
       <span class="val num" id="pago-deuda">—</span>
     </div>
-    <label for="pago-objetivo">Monto a pagar</label>
-    <input id="pago-objetivo" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00">
     <label class="checkline">
       <input id="pago-cuotas-toggle" type="checkbox">
       <span>Pagar en cuotas</span>
     </label>
+    <div id="pago-objetivo-wrap">
+      <label for="pago-objetivo">Monto a pagar</label>
+      <input id="pago-objetivo" type="number" inputmode="decimal" step="any" min="0" autocomplete="off" placeholder="0,00">
+    </div>
     <label for="pago-cuenta">Cuenta de la que sale</label>
     <select id="pago-cuenta"></select>
     <div id="pago-cuotas-seccion" hidden>
