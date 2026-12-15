@@ -16,7 +16,9 @@
  *   2. Al abrir: «Deuda pendiente» visible, objetivo = deuda completa, casilla desmarcada,
  *      sección de cuotas oculta, cuenta por defecto la primera no archivada y fecha de hoy.
  *   3. Tope duro: monto > deuda (+0,009) bloquea «Confirmar pago» con su mensaje; vacío,
- *      0 o no numérico bloquea con «…debe ser un número mayor a 0.».
+ *      0 o no numérico bloquea con «…debe ser un número mayor a 0.»; con monto válido
+ *      el aviso informativo es «Pagas <monto>; aún debes <resto>.» (parcial) o
+ *      «Deuda completa: pulse Confirmar pago.» (dentro de 0,009 de la deuda).
  *   4. Modo simple: confirma UN withdrawal con nota «Pago a <persona>», baja la deuda y
  *      un segundo clic no duplica nada.
  *   5. Modo cuotas: «Monto a pagar» oculto, cuotas 0,50 Zelle + 1,50 Panamá, «Deuda
@@ -26,7 +28,8 @@
  *      conserva nativo + rateAt y el toast va en singular.
  *   6. Cancelar no deja rastro y reabrir el modal reinicia el estado.
  *   7. El botón «Pagar» del informe abre este mismo modal para esa persona.
- *   8. Pago parcial: 2 sobre una deuda de 5,02 deja «Pendiente» 3,02 en personLedger.
+ *   8. Pago parcial: 2 sobre una deuda de 5,02 avisa «Pagas US$ 2,00; aún debes US$ 3,02.»
+ *      y deja «Pendiente» 3,02 en personLedger.
  *   9. Informe: un pago en VES se muestra en Bs + «≈ USD» con su tasa, y sin tasa se
  *      muestra el nativo con «— sin tasa —» (nunca como si fueran USD).
  *  10. Modo simple desde cuenta no-USD sin tasa publicada: mensaje claro y «Confirmar
@@ -284,7 +287,8 @@ function abrirDesdeLista(persona) {
     /^<option value="zelle">/.test(el('pago-cuenta').innerHTML), el('pago-cuenta').innerHTML.slice(0, 80));
   check('la fecha arranca en hoy', el('pago-fecha').value === CT.todayISO(), el('pago-fecha').value);
   check('con deuda y objetivo válidos, «Confirmar pago» queda habilitado', el('pago-ok').disabled === false);
-  check('sin avisos al abrir', el('pago-msg').textContent === '', JSON.stringify(el('pago-msg').textContent));
+  check('objetivo = deuda completa: aviso «Deuda completa: pulse Confirmar pago.»',
+    el('pago-msg').textContent === 'Deuda completa: pulse Confirmar pago.', JSON.stringify(el('pago-msg').textContent));
 
   /* El stub no emula la selección de un <select> (innerHTML no cambia .value): se fija a
    * mano la cuenta que el navegador tendría seleccionada por defecto. */
@@ -307,12 +311,26 @@ function abrirDesdeLista(persona) {
   check('monto 0: mensaje exacto',
     el('pago-msg').textContent === 'El monto a pagar debe ser un número mayor a 0.',
     JSON.stringify(el('pago-msg').textContent));
-  setValue('pago-objetivo', '5.02');
-  check('monto = deuda: vuelve a habilitarse y se limpia el aviso',
-    el('pago-ok').disabled === false && el('pago-msg').textContent === '',
+  setValue('pago-objetivo', '2');
+  check('monto parcial (2 sobre 5,02): «Confirmar pago» habilitado', el('pago-ok').disabled === false);
+  check('monto parcial: aviso exacto «Pagas US$ 2,00; aún debes US$ 3,02.»',
+    el('pago-msg').textContent === 'Pagas ' + fmtUsd(2) + '; aún debes ' + fmtUsd(3.02) + '.' &&
+    el('pago-msg').textContent === 'Pagas US$ 2,00; aún debes US$ 3,02.',
     JSON.stringify(el('pago-msg').textContent));
+  setValue('pago-objetivo', '5.02');
+  check('monto = deuda: vuelve a habilitarse con «Deuda completa: pulse Confirmar pago.»',
+    el('pago-ok').disabled === false && el('pago-msg').textContent === 'Deuda completa: pulse Confirmar pago.',
+    JSON.stringify([el('pago-ok').disabled, el('pago-msg').textContent]));
   setValue('pago-objetivo', '5.029');
-  check('tolerancia de 0,009: 5,029 sobre 5,02 sigue permitido', el('pago-ok').disabled === false);
+  check('tolerancia de 0,009: 5,029 sobre 5,02 sigue permitido y cuenta como deuda completa',
+    el('pago-ok').disabled === false &&
+    el('pago-msg').textContent === 'Deuda completa: pulse Confirmar pago.',
+    JSON.stringify([el('pago-ok').disabled, el('pago-msg').textContent]));
+  setValue('pago-objetivo', '5.015');
+  check('monto a 0,005 de la deuda (dentro de 0,009): también es deuda completa',
+    el('pago-ok').disabled === false &&
+    el('pago-msg').textContent === 'Deuda completa: pulse Confirmar pago.',
+    JSON.stringify([el('pago-ok').disabled, el('pago-msg').textContent]));
   setValue('pago-objetivo', '5.02');
 
   /* ============ [4] Modo simple: un solo withdrawal ============ */
@@ -621,6 +639,9 @@ function abrirDesdeLista(persona) {
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
   setValue('pago-objetivo', '2');
   check('objetivo parcial (2 < 5,02) es válido y habilita confirmar', el('pago-ok').disabled === false);
+  check('objetivo parcial: aviso exacto «Pagas US$ 2,00; aún debes US$ 3,02.»',
+    el('pago-msg').textContent === 'Pagas US$ 2,00; aún debes US$ 3,02.',
+    JSON.stringify(el('pago-msg').textContent));
   const antesParcial = st.movements.length;
   click('pago-ok');
   check('el pago parcial registra UN movimiento', st.movements.length === antesParcial + 1,
@@ -684,6 +705,11 @@ function abrirDesdeLista(persona) {
   check('cuenta MXN sin tasa en modo simple: mensaje exacto',
     el('pago-msg').textContent === 'Sin tasa publicada para MXN: el pago no se puede registrar desde esa cuenta.',
     JSON.stringify(el('pago-msg').textContent));
+  setValue('pago-objetivo', '10');
+  check('cuenta MXN sin tasa con monto parcial: el aviso de sin tasa tapa al informativo',
+    el('pago-msg').textContent === 'Sin tasa publicada para MXN: el pago no se puede registrar desde esa cuenta.',
+    JSON.stringify(el('pago-msg').textContent));
+  setValue('pago-objetivo', '20');
   check('cuenta MXN sin tasa en modo simple: «Confirmar pago» deshabilitado', el('pago-ok').disabled === true);
   const antesSinTasa = st.movements.length;
   click('pago-ok');
@@ -693,8 +719,9 @@ function abrirDesdeLista(persona) {
   CT.S.fx = fxConTasas2;
   el('pago-cuenta').value = 'zelle';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
-  check('al volver a una cuenta con tasa, confirmar se habilita y se limpia el aviso',
-    el('pago-ok').disabled === false && el('pago-msg').textContent === '',
+  check('al volver a una cuenta con tasa, confirmar se habilita y vuelve el aviso informativo',
+    el('pago-ok').disabled === false &&
+    el('pago-msg').textContent === 'Deuda completa: pulse Confirmar pago.',
     JSON.stringify([el('pago-ok').disabled, el('pago-msg').textContent]));
   click('pago-cancel');
 
@@ -742,8 +769,9 @@ function abrirDesdeLista(persona) {
     el('pago-objetivo').value === numInput(50, 2), JSON.stringify(el('pago-objetivo').value));
   check('al desmarcar: línea de deuda restante vacía', el('pago-restante').textContent === '',
     JSON.stringify(el('pago-restante').textContent));
-  check('al desmarcar: modo simple con objetivo válido deja confirmar habilitado sin aviso',
-    el('pago-ok').disabled === false && el('pago-msg').textContent === '',
+  check('al desmarcar: modo simple con objetivo válido deja confirmar habilitado y avisa deuda completa',
+    el('pago-ok').disabled === false &&
+    el('pago-msg').textContent === 'Deuda completa: pulse Confirmar pago.',
     JSON.stringify([el('pago-ok').disabled, el('pago-msg').textContent]));
   setChecked('pago-cuotas-toggle', true);
   check('al volver a marcar: lista vacía y restante vuelve a la deuda completa (50,00)',

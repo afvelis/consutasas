@@ -5175,6 +5175,9 @@
    *   objetivoOk / mensajeObjetivo  validez del objetivo y el aviso que la explica:
    *             vacío o ≤ 0 → «…debe ser un número mayor a 0.»; por encima de la deuda
    *             (+0,009 de tolerancia) → «No puedes pagar más de lo que debes (…)»
+   *   mensajeSimple  aviso informativo del modo simple con objetivo válido:
+   *             monto < deuda − 0,009 → «Pagas …; aún debes ….», dentro de 0,009 de
+   *             la deuda → «Deuda completa: pulse Confirmar pago.». Vacío si no es válido.
    *   total     Σ cuotas cargadas (USD)
    *   restante  deuda − total: lo que queda por pagar tras las cuotas cargadas (acotado
    *             a 0). En modo cuotas es el tope de cada cuota nueva y la cifra de
@@ -5191,7 +5194,16 @@
     }
     const total = totalCuotasPago();
     const restante = Math.max(0, deuda - total);
-    return { deuda: deuda, objetivo: objetivo, objetivoOk: !mensajeObjetivo, mensajeObjetivo: mensajeObjetivo, total: total, restante: restante };
+    // Informativo del modo simple: solo con objetivo válido. Se considera pago completo
+    // dentro de 0,009 de la deuda (la misma tolerancia con la que se bloquea pagar de
+    // más); por debajo se anuncia cuánto queda pendiente.
+    let mensajeSimple = '';
+    if (!mensajeObjetivo) {
+      mensajeSimple = objetivo < deuda - 0.009
+        ? 'Pagas ' + fmtUsd(objetivo) + '; aún debes ' + fmtUsd(deuda - objetivo) + '.'
+        : 'Deuda completa: pulse Confirmar pago.';
+    }
+    return { deuda: deuda, objetivo: objetivo, objetivoOk: !mensajeObjetivo, mensajeObjetivo: mensajeObjetivo, mensajeSimple: mensajeSimple, total: total, restante: restante };
   }
 
   /* Prellenado de «Monto de la cuota»: la deuda que queda por pagar (deuda − Σ cuotas)
@@ -5237,7 +5249,9 @@
    * «Monto a pagar» (solo modo simple) o sección de cuotas (solo con «Pagar en cuotas»
    * marcado), lista, «Deuda restante después del pago» y el estado de los botones. El
    * aviso de #pago-msg sale de aquí con esta prioridad:
-   *   modo simple: objetivo inválido > cuenta sin tasa > sin aviso
+   *   modo simple: objetivo inválido > cuenta sin tasa (tapa también el informativo,
+   *                porque «Confirmar pago» queda deshabilitado) > informativo
+   *                («Pagas …; aún debes ….» o «Deuda completa: pulse Confirmar pago.»)
    *   modo cuotas: sin aviso sin cuotas > «Deuda completa» (restante ≤ 0,01) >
    *                «Se pagará …; quedarán … pendientes.» */
   function refrescarPagoPersona() {
@@ -5278,7 +5292,7 @@
           msg.textContent = 'Sin tasa publicada para ' + sinTasa +
             ': el pago no se puede registrar desde esa cuenta.';
         } else {
-          msg.textContent = '';
+          msg.textContent = est.mensajeSimple;
         }
       } else if (cantidad > 0) {
         msg.textContent = est.restante <= 0.01
