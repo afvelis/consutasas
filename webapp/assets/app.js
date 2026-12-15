@@ -6013,9 +6013,15 @@
       Object.keys(st.capitalUsd).sort().forEach(function (k) {
         rows.push(['Capital ' + k, st.capitalUsd[k] != null ? fmtUsd(st.capitalUsd[k]) : '— sin tasa']);
       });
-      statsEl.innerHTML = htmlReinicios() + '<div class="card"><h2>Estadísticas</h2><div class="grid2">' + rows.map(function (r) {
+      statsEl.innerHTML = htmlReinicios() + '<div class="card"><div class="personas-cabecera"><h2>Estadísticas</h2>' +
+        '<button type="button" id="btn-graficos" class="btn btn-small">Gráficos</button></div><div class="grid2">' + rows.map(function (r) {
         return '<div class="kv"><span class="k">' + esc(r[0]) + '</span><span class="v num">' + r[1] + '</span></div>';
       }).join('') + '</div></div>';
+      const btnGraficos = el('btn-graficos');
+      if (btnGraficos && !btnGraficos.dataset.bound) {
+        btnGraficos.dataset.bound = '1';
+        btnGraficos.addEventListener('click', abrirEstadisticas);
+      }
     }
     const list = el('hist-lista');
     if (list) {

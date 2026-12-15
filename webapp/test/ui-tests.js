@@ -1128,6 +1128,22 @@ try {
   check('histórico lista el movimiento (#1, operation, cuenta)', /#1/.test(histList) && /operation/.test(histList) && /Perú/.test(histList));
   const histStats = sandbox.document.getElementById('hist-estadisticas').innerHTML;
   check('stats: base/diezmo/tercero/neto', /Base \(plusvalía\)/.test(histStats) && /Diezmo \(10 %\)/.test(histStats) && /Neto para mí/.test(histStats));
+  check('histórico: tarjeta Estadísticas con botón «Gráficos» en la cabecera (h2 + botón)',
+    /<div class="personas-cabecera"><h2>Estadísticas<\/h2><button type="button" id="btn-graficos" class="btn btn-small">Gráficos<\/button><\/div>/.test(histStats));
+  check('index.html: el botón «Estadísticas» de la barra se conserva', /<button type="button" id="btn-estadisticas" class="btn btn-small">Estadísticas<\/button>/.test(indexSrc));
+  check('histórico: #btn-graficos está cableado y abre el modal #dialog-estadisticas con tabla y gráfico', (() => {
+    const btn = sandbox.document.getElementById('btn-graficos');
+    const listeners = btn.__listeners['click'] || [];
+    if (listeners.length === 0) return false;
+    listeners.forEach(fn => fn());
+    const dlg = sandbox.document.getElementById('dialog-estadisticas');
+    const abierto = dlg.hidden === false && sandbox.document.body.classList.contains('modal-open');
+    const tabla = sandbox.document.getElementById('estad-tabla').innerHTML;
+    const grafico = sandbox.document.getElementById('estad-grafico').innerHTML;
+    (sandbox.document.getElementById('estad-cerrar').__listeners['click'] || []).forEach(fn => fn());
+    return abierto && /Periodo/.test(tabla) && /<svg/.test(grafico) && dlg.hidden === true &&
+      !sandbox.document.body.classList.contains('modal-open');
+  })());
   const chain = sandbox.document.getElementById('hist-cadena').innerHTML;
   check('estado de la cadena: íntegra', /íntegra/.test(chain));
   check('manifiesto expone chainOk', engine.manifest(st).chainOk === true);
