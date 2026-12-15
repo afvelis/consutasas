@@ -776,9 +776,12 @@ body.modal-open #dialog-confirm-op {
   color: var(--warn, #d97706);
   margin: 0 0 10px 0;
 }
+/* Tarjeta de cuenta en negativo / movimiento con problema: rojo vivo en el borde
+ * izquierdo (4px) y en todo el contorno, con el fondo tintado del mismo tono, para que
+ * se lea sobre el fondo oscuro del modal #dialog-alertas. */
 .alert-card {
-  background: rgba(239, 68, 68, 0.06);
-  border: 1px solid rgba(239, 68, 68, 0.25);
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.45);
   border-left: 4px solid var(--bad, #ef4444);
   border-radius: 6px;
   padding: 10px 12px;
@@ -787,13 +790,15 @@ body.modal-open #dialog-confirm-op {
 .alert-card strong {
   color: var(--bad, #ef4444);
 }
-/* Aviso del mes anterior: informativo y sin acción, así que no lleva el rojo de cuenta
- * en negativo (mismo sitio en el modal, otro tono). */
+/* Tarjeta informativa (aviso del mes anterior, integridad de movimientos, reinicio del
+ * libro): no lleva el rojo de cuenta ni el gris `--muted` que se confundía con el fondo.
+ * Ámbar vivo en el borde izquierdo y el contorno, fondo tintado del mismo tono, y el
+ * texto en `--text` (legible) en vez de `--muted`. */
 .alert-card.alert-info {
-  background: rgba(147, 161, 180, 0.08);
-  border-color: rgba(147, 161, 180, 0.25);
-  border-left-color: var(--muted, #93a1b4);
-  color: var(--muted, #93a1b4);
+  background: rgba(234, 179, 8, 0.12);
+  border-color: rgba(234, 179, 8, 0.45);
+  border-left-color: var(--warn, #eab308);
+  color: var(--text, #e7ecf3);
   font-size: 0.85rem;
 }
 .alert-actions {
@@ -929,7 +934,10 @@ body.modal-open #dialog-confirm-op {
  * primera pestaña): resumen + botón «Ver». Nada flota ni se pega, así no tapa el primer
  * bloque de la pestaña. Queda oculta (`hidden`) mientras no haya alertas. Las tarjetas
  * viven en el modal #dialog-alertas, fuera de <main>. */
-#alertas-wrap { padding: 10px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+/* La fila compacta se tiñe en ámbar (borde + resumen) para que se note arriba de las
+ * pestañas sin cambiar el layout ni el texto que pinta `#alertas-resumen`. */
+#alertas-wrap { padding: 10px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-color: rgba(234, 179, 8, 0.45); }
+#alertas-resumen { color: var(--warn, #eab308); }
 
 /* «Alertas de cuenta»: modal centrado con scroll, mismo patrón que .dialog-persona. */
 .dialog-alertas {

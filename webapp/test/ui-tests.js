@@ -2037,6 +2037,25 @@ try {
     /<div class="card" id="card-agregar-cuenta">/.test(indexSrc) &&
     !/id="card-editar-apertura"/.test(indexSrc) &&
     /<div class="card dialog-saldo" id="dialog-saldo-cuenta" hidden>/.test(indexSrc));
+  /* Tarjetas de «Alertas de cuenta»: el gris `--muted` de las informativas se perdía sobre
+   * el fondo oscuro del modal, así que las informativas van en ámbar vivo y las de cuenta
+   * en negativo en rojo vivo. Se valida el CSS (color distinto al fondo) y que app.js siga
+   * marcando los avisos con `alert-info`. */
+  const alertInfoCss = (stylesSrc.match(/\.alert-card\.alert-info\s*\{[^}]*\}/) || [''])[0];
+  const alertCardCss = (stylesSrc.match(/\.alert-card\s*\{[^}]*\}/) || [''])[0];
+  check('1b alertas: tarjeta informativa (.alert-card.alert-info) en ámbar vivo (borde izquierdo de 4px + tinte) con texto legible, no en gris --muted',
+    /border-left-color:\s*var\(--warn,\s*#eab308\)/.test(alertInfoCss) &&
+    /background:\s*rgba\(234,\s*179,\s*8,\s*0\.12\)/.test(alertInfoCss) &&
+    /border-color:\s*rgba\(234,\s*179,\s*8,\s*0\.45\)/.test(alertInfoCss) &&
+    /color:\s*var\(--text,\s*#e7ecf3\)/.test(alertInfoCss) &&
+    !/var\(--muted/.test(alertInfoCss),
+    alertInfoCss);
+  check('1b alertas: tarjeta de cuenta en rojo vivo (borde izquierdo de 4px + tinte) y avisos del mes pintados con alert-info en app.js',
+    /border-left:\s*4px solid var\(--bad,\s*#ef4444\)/.test(alertCardCss) &&
+    /background:\s*rgba\(239,\s*68,\s*68,\s*0\.12\)/.test(alertCardCss) &&
+    /'<div class="alert-card alert-info">' \+ esc\(texto\)/.test(appSrc) &&
+    /return '<div class="alert-card alert-info">' \+ esc\(textoDe\(a\)\)/.test(appSrc),
+    alertCardCss);
   check('Reiniciar libro: botón danger al final de la fila de acciones de Cuentas y modal fuera de <main> con confirmación BORRAR',
     /<div class="card acciones-cuentas">[\s\S]*id="btn-reiniciar" class="btn btn-small btn-danger">Reiniciar libro<\/button>\s*<\/div>/.test(indexSrc) &&
     indexSrc.indexOf('<div class="card dialog-reiniciar" id="dialog-reiniciar" hidden>') > indexSrc.indexOf('</main>') &&
