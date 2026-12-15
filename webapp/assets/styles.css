@@ -949,10 +949,15 @@ body.modal-open #dialog-confirm-op {
  * { z-index: 10000 }` para ganar por orden y que el pago quede por encima. */
 .dialog-pago-persona { z-index: 10050; }
 
-/* ============ PAGO EN CUOTAS (lista de cuotas + restante) ============ */
+/* ============ PAGO EN CUOTAS (sección desplegable del modal «Pagar a …») ============ */
 
-/* Cuotas de la sesión dentro de «Pagar a …»: una fila por cuota (cuenta a la
- * izquierda, monto nativo + equivalente USD a la derecha). Con scroll propio para que
+/* Solo se ve con «Pagar en cuotas» marcado (#pago-cuotas-seccion). El campo «Monto de
+ * la cuota», el botón «+ Añadir cuota», la lista y «Falta por repartir» viven dentro,
+ * así que ocultando el contenedor desaparecen los cuatro a la vez. */
+#pago-cuotas-seccion[hidden] { display: none !important; }
+
+/* Cuotas de la sesión dentro de «Pagar a …»: una fila por cuota (cuenta y monto nativo
+ * + equivalente USD a la izquierda, «Quitar» a la derecha). Con scroll propio para que
  * el modal no crezca sin límite cuando el pago se reparte en muchas cuentas. */
 .pago-cuotas-lista {
   display: flex;
@@ -965,8 +970,9 @@ body.modal-open #dialog-confirm-op {
 .pago-cuota {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding: 4px 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -974,8 +980,10 @@ body.modal-open #dialog-confirm-op {
   font-size: 0.9rem;
 }
 .pago-cuota-monto { white-space: nowrap; }
+/* «Quitar»: saca la cuota de la sesión sin tocar el libro. No se estira ni se parte. */
+.pago-cuota-quitar { flex: 0 0 auto; }
 
-/* «Restante: US$ …»: total a la derecha, destacado, justo debajo de la lista. */
+/* «Falta por repartir: US$ …»: a la derecha, destacado, justo debajo de la lista. */
 .pago-restante {
   margin: 4px 0 10px;
   text-align: right;

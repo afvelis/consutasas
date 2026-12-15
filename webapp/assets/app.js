@@ -4233,11 +4233,10 @@
 
   // ==================== PERSONAS (25 % por persona + diezmo) ====================
 
-  /* Pago en cuotas EN MEMORIA: las cuotas se acumulan aquí y solo se escriben en el
-   * libro al pulsar «Confirmar pago». «Recalcular» vacía `cuotas` (descarta lo cargado
-   * sin dejar rastro) y cerrar/cancelar anula la sesión entera: no se persiste nada.
-   *   { persona, objetivo (USD editable), fecha, cuotas: [{ accountId, currency,
-   *     amountNative, usd }] } */
+  /* Sesión EN MEMORIA del modal «Pagar a …»: las cuotas se acumulan aquí y solo se
+   * escriben en el libro al pulsar «Confirmar pago». Cerrar o cancelar anula la sesión
+   * entera (no se persiste nada) y abrir el modal la reinicia.
+   *   { persona, cuotas: [{ accountId, currency, amountNative, usd }], confirmando } */
   var pagoSesion = null;
 
   /* Card «Personas» del Balance: la deuda de cada persona se DERIVA del libro
@@ -5117,6 +5116,26 @@
     return usd * rate;
   }
 
+  /* Tasa de la cuenta elegida para el pago simple: USD vale 1; una moneda no-USD sin
+   * `unitsPerUsd` publicado no tiene tasa (`rate: null`) y el pago simple no se puede
+   * registrar desde esa cuenta (misma regla que `usdDeCuota` en cuotas). */
+  function tasaCuentaPago(cuentaId) {
+    const acc = cuentaId ? globalThis.CTEngine.accountById(S.ledger, cuentaId) : null;
+    if (!acc) return { acc: null, rate: null };
+    if (acc.currency === 'USD') return { acc: acc, rate: 1 };
+    const rate = S.fx ? S.fx.unitsPerUsd[acc.currency] : null;
+    return { acc: acc, rate: (rate != null && rate > 0) ? rate : null };
+  }
+
+  /* Código de la moneda de la cuenta elegida si el pago simple no puede valorarse por
+   * falta de tasa publicada (null si hay cuenta con tasa o si todavía no se eligió). */
+  function cuentaPagoSinTasa() {
+    const cuentaId = el('pago-cuenta') ? el('pago-cuenta').value : '';
+    if (!cuentaId) return null;
+    const t = tasaCuentaPago(cuentaId);
+    return (t.acc && t.rate == null) ? t.acc.currency : null;
+  }
+
   /* Valor en USD de una cuota en moneda nativa: nativo / unitsPerUsd. Devuelve null
    * si esa moneda no tiene tasa publicada: sin tasa la cuota no se puede comparar con
    * el restante ni valorar el pago, así que no se admite. */
@@ -5132,28 +5151,64 @@
     return pagoSesion.cuotas.reduce(function (suma, c) { return suma + c.usd; }, 0);
   }
 
-  /* Lo que falta por cubrir del objetivo (USD editable) menos las cuotas cargadas.
-   * Puede quedar negativo si el usuario baja el objetivo por debajo de lo ya cargado. */
-  function restantePagoPersona() {
+  /* Deuda viva de la persona según personLedger: es la cifra de «Deuda pendiente» y
+   * el tope duro del «Monto a pagar». Se DERIVA del libro, así que un pago registrado
+   * baja el tope sin guardar estado nuevo. */
+  function deudaPagoPersona() {
     if (!pagoSesion) return 0;
-    return pagoSesion.objetivo - totalCuotasPago();
+    const libro = globalThis.CTEngine.personLedger(S.ledger, S.fx);
+    const persona = libro ? libro[pagoSesion.persona] : null;
+    return (persona && persona.balance > 0) ? persona.balance : 0;
   }
 
-  /* Prellenado de «Monto»: el RESTANTE (no el objetivo) en la moneda de la cuenta
-   * elegida, que es lo que falta pagar desde esa cuenta. Se recalcula al cambiar de
-   * cuenta, al añadir una cuota y al recalcular. */
-  function prefillPagoPersona() {
+  /* Modo del modal: la casilla «Pagar en cuotas» decide si «Confirmar pago» registra
+   * UN withdrawal por el «Monto a pagar» (simple) o uno por cada cuota cargada. Se lee
+   * del DOM para que la casilla y la sesión no puedan desincronizarse. */
+  function pagoEnCuotas() {
+    const toggle = el('pago-cuotas-toggle');
+    return !!(toggle && toggle.checked);
+  }
+
+  /* Foto derivada de la sesión (nada de esto se persiste):
+   *   deuda     deuda viva de la persona (personLedger, positivo)
+   *   objetivo  «Monto a pagar» tecleado (0 si no es un número > 0)
+   *   objetivoOk / mensajeObjetivo  validez del objetivo y el aviso que la explica:
+   *             vacío o ≤ 0 → «…debe ser un número mayor a 0.»; por encima de la deuda
+   *             (+0,009 de tolerancia) → «No puedes pagar más de lo que debes (…)»
+   *   total     Σ cuotas cargadas (USD)
+   *   falta     objetivo − total: lo que falta por repartir. Puede quedar negativo si el
+   *             objetivo baja por debajo de lo ya cargado. */
+  function estadoPagoPersona() {
+    const deuda = deudaPagoPersona();
+    const tecleado = parseNumInput(el('pago-objetivo') ? el('pago-objetivo').value : '');
+    const objetivo = (Number.isFinite(tecleado) && tecleado > 0) ? tecleado : 0;
+    let mensajeObjetivo = '';
+    if (!Number.isFinite(tecleado) || tecleado <= 0) {
+      mensajeObjetivo = 'El monto a pagar debe ser un número mayor a 0.';
+    } else if (tecleado > deuda + 0.009) {
+      mensajeObjetivo = 'No puedes pagar más de lo que debes (' + fmtUsd(deuda) + ')';
+    }
+    const total = totalCuotasPago();
+    return { deuda: deuda, objetivo: objetivo, objetivoOk: !mensajeObjetivo, mensajeObjetivo: mensajeObjetivo, total: total, falta: objetivo - total };
+  }
+
+  /* Prellenado de «Monto de la cuota»: lo que falta por repartir convertido a la moneda
+   * de la cuenta elegida. Se llama al abrir, al cambiar de cuenta, al marcar «Pagar en
+   * cuotas», al añadir y al quitar una cuota. NO al teclear el objetivo ni la fecha:
+   * ahí se recalcula el estado pero no se pisa lo que el usuario está escribiendo. */
+  function prefillMontoCuota() {
     const monto = el('pago-monto');
     if (!monto) return;
     const cuenta = el('pago-cuenta');
-    const restante = restantePagoPersona();
-    monto.value = restante > 0
-      ? numInput(montoPagoEnCuenta(restante, cuenta ? cuenta.value : ''), 2)
+    const falta = estadoPagoPersona().falta;
+    monto.value = falta > 0
+      ? numInput(montoPagoEnCuenta(falta, cuenta ? cuenta.value : ''), 2)
       : '';
   }
 
-  /* Pinta las cuotas de la sesión: una fila por cuota con la cuenta de la que sale,
-   * el monto nativo y su equivalente en USD. */
+  /* Pinta las cuotas de la sesión: una fila por cuota con la cuenta de la que sale, el
+   * monto nativo, su equivalente en USD y «Quitar» (índice de la cuota en la sesión:
+   * al quitar una, las siguientes se renumeran solas al repintar). */
   function pintarCuotasPago() {
     const holder = el('pago-cuotas');
     if (!holder) return;
@@ -5166,41 +5221,68 @@
       return '<div class="pago-cuota"><span class="pago-cuota-cuenta">' + esc((i + 1) + '. ') +
         esc(acc ? acc.name : c.accountId) + '</span>' +
         '<span class="pago-cuota-monto num">' + esc(fmtMoney(c.amountNative, c.currency)) +
-        ' <span class="muted">≈ ' + esc(fmtUsd(c.usd)) + '</span></span></div>';
+        ' <span class="muted">≈ ' + esc(fmtUsd(c.usd)) + '</span></span>' +
+        '<button type="button" class="btn btn-small pago-cuota-quitar" data-quitar-cuota="' + i +
+        '">Quitar</button></div>';
     }).join('');
   }
 
-  /* Único punto que decide qué se ve tras cambiar la sesión: lista de cuotas,
-   * restante, monto prellenado y estado del botón «+ Añadir cuota» (se deshabilita
-   * cuando no queda nada por cubrir). El aviso de #pago-msg también sale de aquí
-   * para que añadir / recalcular / cambiar el objetivo no se pisen entre sí. */
+  /* Único punto que decide qué se ve tras cambiar la sesión: deuda mostrada, sección
+   * de cuotas (solo con «Pagar en cuotas» marcado), lista, «Falta por repartir» y el
+   * estado de los botones. El aviso de #pago-msg sale de aquí con esta prioridad:
+   * objetivo inválido > cuenta sin tasa (modo simple) > cuotas que superan el monto >
+   * falta por repartir > monto completo. */
   function refrescarPagoPersona() {
     if (!pagoSesion) return;
+    const enCuotas = pagoEnCuotas();
+    const est = estadoPagoPersona();
+    const sinTasa = enCuotas ? null : cuentaPagoSinTasa();
+    const cantidad = pagoSesion.cuotas.length;
+    const deudaEl = el('pago-deuda');
+    if (deudaEl) deudaEl.textContent = fmtUsd(est.deuda);
+    const seccion = el('pago-cuotas-seccion');
+    if (seccion) seccion.hidden = !enCuotas;
     pintarCuotasPago();
-    const restante = restantePagoPersona();
     const restEl = el('pago-restante');
-    if (restEl) restEl.textContent = 'Restante: ' + fmtUsd(restante);
-    const completo = restante <= 0.01;
+    if (restEl) {
+      restEl.textContent = 'Falta por repartir: ' + (est.objetivoOk ? fmtUsd(est.falta) : '—');
+    }
+    const completo = est.falta <= 0.01 && cantidad > 0;
+    const supera = est.total > est.objetivo + 0.01;
     const add = el('pago-anadir');
-    if (add) add.disabled = completo;
+    if (add) add.disabled = !est.objetivoOk || completo;
+    const ok = el('pago-ok');
+    if (ok) {
+      // Simple: objetivo válido y cuenta con tasa (no-USD sin tasa no se puede grabar).
+      // En cuotas: además no pasarse del monto a pagar y no dejar nada pendiente.
+      ok.disabled = !(est.objetivoOk && !sinTasa &&
+        (!enCuotas || (!supera && est.falta <= 0.01 && cantidad > 0)));
+    }
     const msg = el('pago-msg');
     if (msg) {
-      if (restante < -0.01) {
-        msg.textContent = 'Las cuotas cargadas (' + fmtUsd(totalCuotasPago()) +
-          ') superan el monto a pagar: subí el monto o pulsá Recalcular.';
-      } else if (completo && pagoSesion.cuotas.length) {
+      if (!est.objetivoOk) {
+        msg.textContent = est.mensajeObjetivo;
+      } else if (sinTasa) {
+        msg.textContent = 'Sin tasa publicada para ' + sinTasa +
+          ': el pago no se puede registrar desde esa cuenta.';
+      } else if (enCuotas && supera) {
+        msg.textContent = 'Las cuotas cargadas (' + fmtUsd(est.total) +
+          ') superan el monto a pagar: quitá una cuota o subí el monto.';
+      } else if (enCuotas && est.falta > 0.01 && cantidad > 0) {
+        msg.textContent = 'Falta por repartir ' + fmtUsd(est.falta) + ' para poder confirmar.';
+      } else if (enCuotas && completo) {
         msg.textContent = 'Monto completo: pulse Confirmar pago.';
       } else {
         msg.textContent = '';
       }
     }
-    prefillPagoPersona();
   }
 
-  /* Abre «Pagar a …»: nombre, objetivo = saldo pendiente (USD, editable), cuentas no
-   * archivadas, monto = restante en la moneda de la cuenta y fecha de hoy. La sesión
-   * arranca sin cuotas: no se escribe nada hasta «Confirmar pago». Mismo patrón de
-   * overlay que showConfirmDialog. */
+  /* Abre «Pagar a …» en estado limpio: deuda pendiente visible, objetivo = deuda
+   * completa (USD, editable), cuotas vacías, «Pagar en cuotas» desmarcado, cuenta por
+   * defecto la primera no archivada y fecha de hoy. La sesión arranca sin cuotas: no se
+   * escribe nada hasta «Confirmar pago». Mismo patrón de overlay que
+   * showConfirmDialog. */
   function abrirPagoPersona(name) {
     const dialog = el('dialog-pago-persona');
     if (!dialog) return;
@@ -5208,14 +5290,15 @@
     if (nom) nom.textContent = name;
     const id = el('pago-persona-id');
     if (id) id.value = name;
-    const persona = globalThis.CTEngine.personLedger(S.ledger, S.fx)[name];
-    const pendiente = (persona && persona.balance > 0) ? persona.balance : 0;
-    pagoSesion = { persona: name, objetivo: pendiente, fecha: todayISO(), cuotas: [] };
+    pagoSesion = { persona: name, cuotas: [], confirmando: false };
     const objetivo = el('pago-objetivo');
-    if (objetivo) objetivo.value = numInput(pendiente, 2);
+    if (objetivo) objetivo.value = numInput(deudaPagoPersona(), 2);
+    const toggle = el('pago-cuotas-toggle');
+    if (toggle) toggle.checked = false;
     const fecha = el('pago-fecha');
-    if (fecha) fecha.value = pagoSesion.fecha;
+    if (fecha) fecha.value = todayISO();
     fillAccountSelect('pago-cuenta');
+    prefillMontoCuota();
     refrescarPagoPersona();
     dialog.hidden = false;
     const overlay = el('modal-overlay');
@@ -5223,9 +5306,20 @@
     document.body.classList.add('modal-open');
   }
 
-  /* Cerrar o cancelar descarta la sesión: las cuotas no registradas desaparecen. */
+  /* Cerrar o cancelar descarta la sesión: las cuotas no registradas desaparecen y la
+   * casilla vuelve a desmarcada. Nada de esto toca el libro. */
   function cerrarPagoPersona() {
     pagoSesion = null;
+    const toggle = el('pago-cuotas-toggle');
+    if (toggle) toggle.checked = false;
+    const holder = el('pago-cuotas');
+    if (holder) holder.innerHTML = '';
+    const seccion = el('pago-cuotas-seccion');
+    if (seccion) seccion.hidden = true;
+    const restEl = el('pago-restante');
+    if (restEl) restEl.textContent = '';
+    const msg = el('pago-msg');
+    if (msg) msg.textContent = '';
     const dialog = el('dialog-pago-persona');
     if (dialog) dialog.hidden = true;
     const overlay = el('modal-overlay');
@@ -5233,27 +5327,13 @@
     document.body.classList.remove('modal-open');
   }
 
-  /* «Monto a pagar» editable: si queda por debajo de las cuotas ya cargadas, el
-   * restante se vuelve negativo, se avisa y no se pueden añadir más cuotas. */
-  function cambiarObjetivoPago() {
-    if (!pagoSesion) return;
-    const msg = el('pago-msg');
-    const valor = parseNumInput(el('pago-objetivo') ? el('pago-objetivo').value : '');
-    if (!Number.isFinite(valor) || valor < 0) {
-      if (msg) msg.textContent = 'El monto a pagar debe ser un número mayor o igual a 0.';
-      return;
-    }
-    pagoSesion.objetivo = valor;
-    refrescarPagoPersona();
-  }
-
   /* «+ Añadir cuota»: valida y ACUMULA en memoria. La cuota se valora en USD
-   * (nativo / unitsPerUsd) y no puede pasarse del restante (+0,01 de tolerancia por el
-   * redondeo de los inputs). Aquí no se escribe nada en el libro. */
+   * (nativo / unitsPerUsd) y no puede pasarse de lo que falta por repartir (+0,01 de
+   * tolerancia por el redondeo de los inputs). Aquí no se escribe nada en el libro. */
   function anadirCuotaPago() {
     const eng = globalThis.CTEngine;
     const msg = el('pago-msg');
-    if (!pagoSesion) return;
+    if (!pagoSesion || !pagoEnCuotas()) return;
     const cuentaId = el('pago-cuenta') ? el('pago-cuenta').value : '';
     const monto = parseNumInput(el('pago-monto') ? el('pago-monto').value : '');
     if (!cuentaId) { if (msg) msg.textContent = 'Elegí la cuenta de la que sale el pago.'; return; }
@@ -5268,28 +5348,34 @@
       if (msg) msg.textContent = 'Sin tasa publicada para ' + acc.currency + ': la cuota no se puede sumar al pago.';
       return;
     }
-    const restante = restantePagoPersona();
-    if (usd > restante + 0.01) {
-      if (msg) msg.textContent = 'La cuota (' + fmtUsd(usd) + ') supera el restante (' + fmtUsd(restante) + ').';
+    const falta = estadoPagoPersona().falta;
+    if (usd > falta + 0.01) {
+      if (msg) msg.textContent = 'La cuota (' + fmtUsd(usd) + ') supera lo que falta por repartir (' + fmtUsd(falta) + ').';
       return;
     }
     pagoSesion.cuotas.push({ accountId: acc.id, currency: acc.currency, amountNative: monto, usd: usd });
+    prefillMontoCuota();
     refrescarPagoPersona();
   }
 
-  /* «Recalcular»: descarta las cuotas de la sesión (restante = objetivo) sin tocar el
-   * libro. Lo que se había cargado no deja rastro. */
-  function recalcularPagoPersona() {
-    if (!pagoSesion) return;
-    pagoSesion.cuotas = [];
+  /* «Quitar» de una cuota: la saca de la sesión y recalcula (lo que queda se renumera
+   * al repintar). El libro no se toca. */
+  function quitarCuotaPago(indice) {
+    if (!pagoSesion || !Number.isFinite(indice)) return;
+    if (indice < 0 || indice >= pagoSesion.cuotas.length) return;
+    pagoSesion.cuotas.splice(indice, 1);
+    prefillMontoCuota();
     refrescarPagoPersona();
   }
 
-  /* «Confirmar pago»: registra UNA a UNA las cuotas como `withdrawal` con
-   * `meta.person` (personLedger las resta del saldo sin borrar histórico) y guarda el
-   * libro una sola vez al final. Si el motor rechaza alguna cuota, el modal NO se
-   * cierra, se informa cuántas entraron y las que faltan quedan en la sesión para
-   * reintentar sin duplicar (el objetivo baja lo ya registrado). */
+  /* «Confirmar pago». Flujo simple: UN `withdrawal` por el «Monto a pagar» desde la
+   * cuenta elegida, con `meta.person` y nota «Pago a <persona>». Con «Pagar en cuotas»:
+   * un `withdrawal` por cuota (en orden), notado «Pago a <persona> (cuota i/N)», cuando
+   * ya no falta nada por repartir. En los dos casos el libro se guarda una sola vez y
+   * personLedger resta el pago del saldo sin borrar histórico. Si el motor rechaza una
+   * cuota a mitad, el modal NO se cierra: se informa cuántas entraron y las que faltan
+   * quedan en la sesión para reintentar sin duplicar (el objetivo baja lo ya
+   * registrado). El flag `confirmando` + el botón deshabilitado evitan el doble clic. */
   function confirmarPagoPersona() {
     const eng = globalThis.CTEngine;
     const msg = el('pago-msg');
@@ -5297,15 +5383,75 @@
       if (msg) msg.textContent = 'No hay un pago en curso: cerrá y volvé a abrirlo.';
       return;
     }
+    if (pagoSesion.confirmando) return;
+    const est = estadoPagoPersona();
     const persona = pagoSesion.persona;
+    if (!est.objetivoOk) {
+      if (msg) msg.textContent = est.mensajeObjetivo;
+      return;
+    }
+    const fechaEl = el('pago-fecha');
+    const fecha = (fechaEl && fechaEl.value) || todayISO();
+    const botonOk = el('pago-ok');
+
+    if (!pagoEnCuotas()) {
+      const cuentaId = el('pago-cuenta') ? el('pago-cuenta').value : '';
+      if (!cuentaId) { if (msg) msg.textContent = 'Elegí la cuenta de la que sale el pago.'; return; }
+      const acc = eng.accountById(S.ledger, cuentaId);
+      if (!acc) { if (msg) msg.textContent = 'Cuenta no encontrada.'; return; }
+      // Misma validación que en cuotas: una cuenta no-USD sin tasa publicada no puede
+      // grabar un débito nativo (se omitiría `rateAt` y la magnitud sería el USD crudo).
+      const tasa = tasaCuentaPago(acc.id);
+      if (tasa.rate == null) {
+        if (msg) msg.textContent = 'Sin tasa publicada para ' + acc.currency +
+          ': el pago no se puede registrar desde esa cuenta.';
+        return;
+      }
+      const out = {
+        account: acc.id,
+        currency: acc.currency,
+        // 2 decimales: evita artefactos binarios (5,02 × 1.100 = 5521,999…).
+        amount: Math.round(montoPagoEnCuenta(est.objetivo, acc.id) * 100) / 100,
+        rateAt: tasa.rate
+      };
+      pagoSesion.confirmando = true;
+      if (botonOk) botonOk.disabled = true;
+      try {
+        eng.appendMovement(S.ledger, {
+          date: fecha, type: 'withdrawal', out: out,
+          note: 'Pago a ' + persona,
+          meta: { person: persona }
+        });
+        eng.save(S.ledger);
+      } catch (e) {
+        pagoSesion.confirmando = false;
+        refrescarPagoPersona();
+        if (msg) msg.textContent = 'No se pudo registrar el pago: ' + e.message;
+        return;
+      }
+      cerrarPagoPersona();
+      afterLedgerMutation();
+      toast('Pago de ' + fmtUsd(est.objetivo) + ' a ' + persona + ' registrado.');
+      return;
+    }
+
     const cuotas = pagoSesion.cuotas;
     const total = cuotas.length;
     if (!total) {
       if (msg) msg.textContent = 'Añadí al menos una cuota antes de confirmar.';
       return;
     }
-    const fechaEl = el('pago-fecha');
-    if (fechaEl && fechaEl.value) pagoSesion.fecha = fechaEl.value;
+    if (est.total > est.objetivo + 0.01) {
+      if (msg) msg.textContent = 'Las cuotas cargadas (' + fmtUsd(est.total) +
+        ') superan el monto a pagar: quitá una cuota o subí el monto.';
+      return;
+    }
+    if (est.falta > 0.01) {
+      if (msg) msg.textContent = 'Falta por repartir ' + fmtUsd(est.falta) + ' para poder confirmar.';
+      return;
+    }
+    pagoSesion.confirmando = true;
+    if (botonOk) botonOk.disabled = true;
     let registradas = 0;
     try {
       cuotas.forEach(function (c, i) {
@@ -5313,7 +5459,7 @@
         const rate = S.fx && S.fx.unitsPerUsd[c.currency];
         if (rate != null) out.rateAt = rate;
         eng.appendMovement(S.ledger, {
-          date: pagoSesion.fecha, type: 'withdrawal', out: out,
+          date: fecha, type: 'withdrawal', out: out,
           note: 'Pago a ' + persona + ' (cuota ' + (i + 1) + '/' + total + ')',
           meta: { person: persona }
         });
@@ -5322,14 +5468,16 @@
       eng.save(S.ledger);
     } catch (e) {
       const aviso = 'Se registraron ' + registradas + ' de ' + total + ' cuotas: ' + e.message;
+      pagoSesion.confirmando = false;
       if (registradas) {
         // Best effort: lo ya añadido al libro se persiste antes de seguir.
         try { eng.save(S.ledger); } catch (ignorado) { /* el aviso de abajo ya lo cubre */ }
         const pagado = cuotas.slice(0, registradas).reduce(function (suma, c) { return suma + c.usd; }, 0);
         pagoSesion.cuotas = cuotas.slice(registradas);
-        pagoSesion.objetivo = Math.max(0, pagoSesion.objetivo - pagado);
-        refrescarPagoPersona();
+        const objetivoEl = el('pago-objetivo');
+        if (objetivoEl) objetivoEl.value = numInput(Math.max(0, est.objetivo - pagado), 2);
       }
+      refrescarPagoPersona();
       if (msg) msg.textContent = aviso;
       return;
     }
@@ -5370,6 +5518,31 @@
       '</tr></thead><tbody>' + filas.join('') + '</tbody></table>';
   }
 
+  /* Valoración de un pago en el informe: `personReport` devuelve el importe NATIVO sin
+   * moneda ni tasa, así que se recuperan del movimiento del libro (mismo `seq`): nativo
+   * en su moneda + «≈ USD» con `amount / rateAt`, igual que `pagosDeTodas`/historial.
+   * Sin tasa publicada no se inventa el USD: se muestra el nativo con «— sin tasa —». */
+  function montoPagoInformeHtml(eng, p) {
+    const movs = (S.ledger && Array.isArray(S.ledger.movements)) ? S.ledger.movements : [];
+    let currency = null, rateAt = null;
+    for (let i = 0; i < movs.length; i++) {
+      const m = movs[i];
+      if (m && m.seq === p.seq && m.meta && m.meta.person && m.out) {
+        currency = m.out.currency || null;
+        rateAt = Number(m.out.rateAt);
+        break;
+      }
+    }
+    if (!currency && p.account) {
+      const acc = eng.accountById(S.ledger, p.account);
+      currency = acc ? acc.currency : null;
+    }
+    if (!currency) return fmtUsd(p.amount);
+    const nativo = fmtMoney(p.amount, currency);
+    const usd = currency === 'USD' ? p.amount : (rateAt > 0 ? p.amount / rateAt : null);
+    return nativo + ' ≈ ' + (usd != null ? fmtUsd(usd) : '— sin tasa —');
+  }
+
   /* «Pagos registrados» (Fecha | Monto | Cuenta): la sección que comparten los dos
    * informes. Se muestra SIEMPRE: sin pagos, el aviso (los pagos parciales y su
    * histórico tienen que verse dentro del informe, no solo cuando hay alguno). */
@@ -5378,7 +5551,7 @@
     return '<h2>Pagos registrados</h2>' + tablaInforme(['Fecha', 'Monto', 'Cuenta'],
       payments.map(function (p) {
         const acc = p.account && eng.accountById(S.ledger, p.account);
-        return '<tr><td>' + esc(p.date || '—') + '</td><td>' + esc(fmtUsd(p.amount)) + '</td>' +
+        return '<tr><td>' + esc(p.date || '—') + '</td><td>' + esc(montoPagoInformeHtml(eng, p)) + '</td>' +
           '<td>' + esc(acc ? acc.name : '—') + '</td></tr>';
       }));
   }
@@ -5602,25 +5775,56 @@
       okPago.dataset.bound = '1';
       okPago.addEventListener('click', confirmarPagoPersona);
     }
+    // Cambiar la cuenta cambia la moneda de la cuota: se reprellena lo que falta.
     const cuentaPago = el('pago-cuenta');
     if (cuentaPago && !cuentaPago.dataset.bound) {
       cuentaPago.dataset.bound = '1';
-      cuentaPago.addEventListener('change', prefillPagoPersona);
+      cuentaPago.addEventListener('change', function () {
+        if (!pagoSesion) return;
+        prefillMontoCuota();
+        refrescarPagoPersona();
+      });
     }
+    // El objetivo se valida en vivo (input) y al confirmar el campo (change): nunca
+    // reprellena el monto de la cuota, así no pisa lo que se está escribiendo.
     const objetivoPago = el('pago-objetivo');
     if (objetivoPago && !objetivoPago.dataset.bound) {
       objetivoPago.dataset.bound = '1';
-      objetivoPago.addEventListener('change', cambiarObjetivoPago);
+      objetivoPago.addEventListener('input', refrescarPagoPersona);
+      objetivoPago.addEventListener('change', refrescarPagoPersona);
+    }
+    const toggleCuotas = el('pago-cuotas-toggle');
+    if (toggleCuotas && !toggleCuotas.dataset.bound) {
+      toggleCuotas.dataset.bound = '1';
+      toggleCuotas.addEventListener('change', function () {
+        if (!pagoSesion) return;
+        // Desmarcar «Pagar en cuotas» descarta las cuotas cargadas: el modo simple no
+        // guarda estado oculto, así que al volver a marcar la lista arranca vacía y
+        // «Falta por repartir» vuelve al objetivo completo.
+        if (!pagoEnCuotas()) pagoSesion.cuotas = [];
+        prefillMontoCuota();
+        refrescarPagoPersona();
+      });
     }
     const anadirPago = el('pago-anadir');
     if (anadirPago && !anadirPago.dataset.bound) {
       anadirPago.dataset.bound = '1';
       anadirPago.addEventListener('click', anadirCuotaPago);
     }
-    const recalcularPago = el('pago-recalcular');
-    if (recalcularPago && !recalcularPago.dataset.bound) {
-      recalcularPago.dataset.bound = '1';
-      recalcularPago.addEventListener('click', recalcularPagoPersona);
+    // Delegación en la lista: los botones «Quitar» se rehacen en cada repintado.
+    const listaCuotas = el('pago-cuotas');
+    if (listaCuotas && !listaCuotas.dataset.bound) {
+      listaCuotas.dataset.bound = '1';
+      listaCuotas.addEventListener('click', function (ev) {
+        const t = ev && ev.target;
+        if (!t || !t.dataset || t.dataset.quitarCuota == null) return;
+        quitarCuotaPago(Number(t.dataset.quitarCuota));
+      });
+    }
+    const fechaPago = el('pago-fecha');
+    if (fechaPago && !fechaPago.dataset.bound) {
+      fechaPago.dataset.bound = '1';
+      fechaPago.addEventListener('change', refrescarPagoPersona);
     }
     const cancelPago = el('pago-cancel');
     if (cancelPago && !cancelPago.dataset.bound) {
