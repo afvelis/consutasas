@@ -3128,12 +3128,14 @@
 
   /**
    * Abre el dialog de contribución pre-llenado para cuadrar cuenta negativa.
-   * @param {string} accountId - ID de la cuenta con déficit
+   * El selector NO se filtra por moneda: se puede aportar a cualquier cuenta, así
+   * que la lista es la misma que la del botón «+ Contribuir capital».
+   * @param {string} accountId - ID de la cuenta con déficit (queda preseleccionada)
    * @param {number} amount - Monto a aportar
-   * @param {string} currency - Moneda de la cuenta
+   * @param {string} currency - Moneda de la cuenta (informativa; no filtra el selector)
    */
   function abrirAporte(accountId, amount, currency) {
-    fillAccountSelect('contrib-cuenta', currency);
+    fillAccountSelect('contrib-cuenta');
     var sel = el('contrib-cuenta');
     if (sel) sel.value = accountId;
     el('contrib-monto').value = amount;
@@ -3619,6 +3621,34 @@
     }).join('') || '<option value="">— sin cuentas —</option>';
   }
 
+  /* Saldo de la cuenta elegida en «Retirar capital». Sin cuenta seleccionada el aviso
+   * queda vacío. Se pinta al abrir el dialog y en cada cambio de cuenta. */
+  function pintarSaldoRetiro() {
+    var info = el('withdraw-saldo-info');
+    if (!info) return;
+    var sel = el('withdraw-cuenta');
+    if (!sel || !sel.value) { info.textContent = ''; return; }
+    var bal = globalThis.CTEngine.accountBalance(S.ledger, sel.value);
+    if (bal) info.textContent = 'Saldo actual: ' + fmtMoney(bal.native, bal.currency);
+  }
+
+  /* Aviso de «Convertir / Transferir» («→ Misma moneda (X)…» / «→ Diferente moneda
+   * (X → Y)…»). Sin ambas cuentas elegidas el aviso queda vacío. Se pinta al abrir el
+   * dialog y en cada cambio de cuenta origen/destino. */
+  function pintarInfoConversion() {
+    var info = el('convert-currency-info');
+    if (!info) return;
+    var fromId = el('convert-cuenta-from') && el('convert-cuenta-from').value;
+    var toId = el('convert-cuenta-to') && el('convert-cuenta-to').value;
+    var eng = globalThis.CTEngine;
+    var fromAcc = (fromId && toId) ? eng.accountById(S.ledger, fromId) : null;
+    var toAcc = (fromId && toId) ? eng.accountById(S.ledger, toId) : null;
+    if (!fromAcc || !toAcc) { info.textContent = ''; return; }
+    info.textContent = fromAcc.currency === toAcc.currency
+      ? '→ Misma moneda (' + fromAcc.currency + '): se registrará como Transferencia.'
+      : '→ Diferente moneda (' + fromAcc.currency + ' → ' + toAcc.currency + '): se registrará como Conversión.';
+  }
+
   function todayISO() {
     var d = new Date();
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -3939,9 +3969,11 @@
     if (btnContrib && !btnContrib.dataset.bound) {
       btnContrib.dataset.bound = '1';
       btnContrib.addEventListener('click', function () {
-        // Pre-seleccionar la cuenta primaria si existe
+        // Se puede aportar a cualquier cuenta de cualquier moneda: el selector lleva
+        // TODAS las cuentas no archivadas (con su moneda en el texto) y solo se
+        // pre-selecciona la primaria si existe.
         var primary = S.ledger.accounts.filter(function (a) { return !a.archived && a.primary; })[0];
-        fillAccountSelect('contrib-cuenta', primary && primary.currency);
+        fillAccountSelect('contrib-cuenta');
         if (primary) el('contrib-cuenta').value = primary.id;
         el('contrib-fecha').value = todayISO();
         el('contrib-monto').value = '';
@@ -3962,7 +3994,7 @@
         el('withdraw-destino').value = '';
         el('withdraw-tasa').value = '';
         el('withdraw-msg').textContent = '';
-        el('withdraw-saldo-info').textContent = '';
+        pintarSaldoRetiro();
         showDialog('dialog-withdraw');
       });
     }
@@ -3979,7 +4011,7 @@
         el('convert-monto-to').value = '';
         el('convert-nota').value = '';
         el('convert-msg').textContent = '';
-        el('convert-currency-info').textContent = '';
+        pintarInfoConversion();
         showDialog('dialog-convert');
       });
     }
@@ -4049,14 +4081,7 @@
       });
       // Live balance display on account change
       if (el('withdraw-cuenta')) {
-        el('withdraw-cuenta').addEventListener('change', function () {
-          var sel = el('withdraw-cuenta');
-          if (!sel || !sel.value) { el('withdraw-saldo-info').textContent = ''; return; }
-          var bal = eng.accountBalance(S.ledger, sel.value);
-          if (bal) {
-            el('withdraw-saldo-info').textContent = 'Saldo actual: ' + fmtMoney(bal.native, bal.currency);
-          }
-        });
+        el('withdraw-cuenta').addEventListener('change', pintarSaldoRetiro);
       }
     }
 
@@ -4098,21 +4123,7 @@
       // Currency info on account change
       ['convert-cuenta-from', 'convert-cuenta-to'].forEach(function (id) {
         var sel = el(id);
-        if (sel) {
-          sel.addEventListener('change', function () {
-            var fromId = el('convert-cuenta-from') && el('convert-cuenta-from').value;
-            var toId = el('convert-cuenta-to') && el('convert-cuenta-to').value;
-            if (fromId && toId) {
-              var fromAcc = eng.accountById(S.ledger, fromId);
-              var toAcc = eng.accountById(S.ledger, toId);
-              if (fromAcc && toAcc) {
-                el('convert-currency-info').textContent = fromAcc.currency === toAcc.currency
-                  ? '→ Misma moneda (' + fromAcc.currency + '): se registrará como Transferencia.'
-                  : '→ Diferente moneda (' + fromAcc.currency + ' → ' + toAcc.currency + '): se registrará como Conversión.';
-              }
-            }
-          });
-        }
+        if (sel) sel.addEventListener('change', pintarInfoConversion);
       });
     }
 
