@@ -1140,6 +1140,9 @@
     const obsEl = el('casos-obs');
     if (obsEl) obsEl.value = '';
     // Limpiar selects de cuenta para que no persista la selección del par anterior
+    // (invalidar la moneda poblada: el próximo render vuelve a la primaria aunque
+    // un lado del par nuevo comparta moneda con el par viejo, p. ej. VES/PEN → VES/COP).
+    invalidarSeleccionCuentas();
     const inSel = el('casos-cuenta-in');
     if (inSel) inSel.value = '';
     const outSel = el('casos-cuenta-out');
@@ -1207,22 +1210,48 @@
     return opts.join('');
   }
 
+  /* Moneda con la que se pobló por última vez cada select de cuenta (por lado).
+   * Es la única huella que decide si la selección del usuario sobrevive a un
+   * repintado; se invalida al cambiar de par y al iniciar una operación nueva
+   * (ahí la selección anterior NO debe sobrevivir). */
+  var _cuentasMoneda = { in: null, out: null };
+
+  function invalidarSeleccionCuentas() { _cuentasMoneda = { in: null, out: null }; }
+
+  function cuentaExiste(code, id) {
+    if (!id) return false;
+    return S.ledger.accounts.some(function (a) {
+      return a.id === id && a.currency === code && !a.archived;
+    });
+  }
+
   function renderCuentaSelects() {
     if (S._resettingNewOp) return; // no repoblar selects durante "Iniciar nueva operación"
     const c = currenciesInPlay();
     if (!c) return;
     const inSel = el('casos-cuenta-in'), outSel = el('casos-cuenta-out');
     if (!inSel || !outSel) return;
-    // No preservar selección previa: al cambiar par, las cuentas del par anterior
-    // pueden no corresponder al nuevo par (p. ej. VES/PEN → VES/COP).
+    // Conservar la selección vigente del usuario por lado mientras la moneda de
+    // ese lado no haya cambiado y el valor siga siendo una opción válida: este
+    // repoblado corre en cada renderCasos()/renderTab('casos')/refreshRates()
+    // (auto-refresh de 60 s, visibilitychange, online/offline, afterLedgerMutation)
+    // y antes devolvía «— externo (sin cuenta) —» a la primaria en silencio, así
+    // que el movimiento acababa saliendo de la cuenta primaria sin avisar.
+    const prevIn = inSel.value, prevOut = outSel.value;
     const defIn = primaryOf(c.currencyIn), defOut = primaryOf(c.currencyOut);
-    const selIn = defIn ? defIn.id : '';
+    const selIn = (_cuentasMoneda.in === c.currencyIn && cuentaExiste(c.currencyIn, prevIn))
+      ? prevIn
+      : (defIn ? defIn.id : '');
+    // `out` incluye «— externo (sin cuenta) —» (''), que siempre es válido.
+    const outVigente = _cuentasMoneda.out === c.currencyOut &&
+      (prevOut === '' || cuentaExiste(c.currencyOut, prevOut));
     const hasOutAccounts = S.ledger.accounts.some(function (a) { return a.currency === c.currencyOut && !a.archived; });
-    const selOut = hasOutAccounts ? (defOut ? defOut.id : '') : '';
+    const selOut = outVigente ? prevOut : (hasOutAccounts ? (defOut ? defOut.id : '') : '');
     inSel.innerHTML = accountOptions(c.currencyIn, selIn, false);
     outSel.innerHTML = accountOptions(c.currencyOut, selOut, true);
     inSel.value = selIn;
     outSel.value = selOut;
+    _cuentasMoneda = { in: c.currencyIn, out: c.currencyOut };
   }
 
   // Panel EUR manual: solo visible si el caso involucra EUR y el snapshot no trae eurRef.
@@ -2277,6 +2306,8 @@
               S.scDestManual = null;
               _lastQuote = null;
               hideConfirmDialog();
+              // Operación nueva: la selección de cuentas anterior no sobrevive.
+              invalidarSeleccionCuentas();
               // Limpiar todos los campos del formulario de casos
               const pairA = el('casos-pair-a'), pairB = el('casos-pair-b');
               if (pairA) pairA.selectedIndex = 0;
@@ -2322,6 +2353,11 @@
   var _lastQuote = null; // quote actual para recalcular
   var _confirmOrigin = null; // currencyIn original
   var _confirmDest = null; // currencyOut original
+  // Foto de las cuentas seleccionadas en el formulario al abrir el modal de
+  // confirmación. Mientras el diálogo está abierto un auto-refresh puede
+  // repoblar los selects; la operación debe salir de las cuentas que el usuario
+  // vio al pulsar «Confirmar y registrar», no de lo que el refresh dejó puesto.
+  var _pendingAcc = null;
   // Nombre de quien manda el trade cuando la casilla «Tercero» está marcada
   // (#dialog-persona, por defecto Chiqui). Es estado de FORMULARIO, como
   // terceroOn(): no se persiste; el nombre viaja al movimiento registrado.
@@ -2377,6 +2413,16 @@
     return globalThis.CTEngine.caseQuoteScenario(S.ledger.settings, fx, req);
   }
 
+  /* Cuentas elegidas en los selects del caso: `in` = id o null; `out` = id o
+   * null cuando el select está en «— externo (sin cuenta) —» (''). */
+  function leerCuentasSeleccionadas() {
+    const inEl = el('casos-cuenta-in'), outEl = el('casos-cuenta-out');
+    return {
+      in: (inEl && inEl.value) || null,
+      out: (outEl && outEl.value) || null
+    };
+  }
+
   /**
    * Muestra el diálogo de confirmación con la cotización actual
    * y permite modificar deposit o delivered.
@@ -2385,6 +2431,7 @@
     _lastQuote = q;
     _confirmOrigin = c.currencyIn;
     _confirmDest = c.currencyOut;
+    _pendingAcc = leerCuentasSeleccionadas();
     const dialog = el('dialog-confirm-op');
     if (!dialog) { toast('ERROR: dialog element not found!'); return; }
     const depositInput = el('confirm-deposit');
@@ -2411,6 +2458,7 @@
     const msg = el('confirm-msg');
     if (msg) msg.textContent = '';
     _lastQuote = null;
+    _pendingAcc = null;
     // Desactivar overlay y desbloquear fondo
     const overlay = el('modal-overlay');
     if (overlay) overlay.classList.remove('active');
@@ -2578,9 +2626,11 @@
 
     // Construir request final con los valores confirmados
     const obs = (el('casos-obs') && el('casos-obs').value) || '';
-    const inAcc = (el('casos-cuenta-in') && el('casos-cuenta-in').value) || null;
-    const outRaw = el('casos-cuenta-out') ? el('casos-cuenta-out').value : '';
-    const outAcc = outRaw === '' ? null : outRaw;
+    // Cuentas capturadas al abrir el modal (no se releen de los selects: un
+    // auto-refresh pudo repoblarlos mientras el diálogo estaba abierto).
+    const acc = _pendingAcc || leerCuentasSeleccionadas();
+    const inAcc = acc.in;
+    const outAcc = acc.out;
     const execState = Object.assign({}, S.ledger, { settings: Object.assign({}, S.ledger.settings) });
 
     let req, fx;
