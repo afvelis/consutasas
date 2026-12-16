@@ -1235,6 +1235,24 @@ body.modal-open #dialog-confirm-op {
 }
 .dialog-reiniciar[hidden] { display: none !important; }
 
+/* Modal «Confirmar» (#dialog-confirm), reutilizable por cualquier acción que antes
+ * usaba el confirm() nativo del navegador: centrado con scroll propio, mismo patrón que
+ * .dialog-reiniciar (z-index por encima de #modal-overlay = 9998) y fuera de <main> para
+ * que body.modal-open no lo atenúe. El h2 ya sale en mayúsculas por `.card h2`; el
+ * párrafo del mensaje es texto legible normal (sin text-transform). */
+.dialog-confirm {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10050;
+  width: min(440px, 94vw);
+  max-height: 85vh;
+  overflow: auto;
+}
+.dialog-confirm[hidden] { display: none !important; }
+.dialog-confirm-acciones { display: flex; gap: 8px; flex-wrap: wrap; }
+
 /* «Reiniciar libro» cierra la fila de acciones de Cuentas, separado a la derecha del
  * resto y en tamaño pequeño: es la acción destructiva, no la principal de la pestaña. */
 .acciones-cuentas #btn-reiniciar { margin-left: auto; }

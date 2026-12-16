@@ -9,6 +9,11 @@
  *      alertas de integridad (pata sin cuenta). El handler llama a
  *      `afterLedgerMutation()` (mismo refresco global que cualquier otra mutación).
  *
+ * Los tres usos de `window.confirm` de la app pasan por el modal propio
+ * `#dialog-confirm` (`CT.showConfirmAction`): «Cerrar mes», «Corregir» y la conversión
+ * sugerida (#0 y #3). Aquí se verifica que el modal abre con el mensaje exacto, que
+ * Confirmar ejecuta la acción y que Cancelar cierra sin tocar el libro.
+ *
  * El reloj se fija al 15-ene-2026 (hora local) para que el «mes anterior» sea
  * 2025-12 y el test no dependa de la fecha real. El snapshot de tasas es el fixture
  * de siempre; como `guardarSnapshotTasas()` solo sella el mes en curso, 2025-12
@@ -22,6 +27,8 @@ const vm = require('vm');
 
 const engine = require('../assets/engine.js');
 const appSrc = fs.readFileSync(path.join(__dirname, '..', 'assets', 'app.js'), 'utf8');
+const indexSrc = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const stylesSrc = fs.readFileSync(path.join(__dirname, '..', 'assets', 'styles.css'), 'utf8');
 
 let failures = 0, checks = 0;
 function check(name, cond, detail) {
@@ -141,8 +148,9 @@ documentStub.body.appendChild = () => {};
   documentStub.getElementById('tab-' + t).hidden = t !== 'casos';
   documentStub.getElementById('nav-' + t).dataset = { tab: t };
 });
-/* En index.html el modal de alertas nace oculto; el stub no parsea atributos. */
+/* En index.html los modales nacen ocultos; el stub no parsea atributos. */
 documentStub.getElementById('dialog-alertas').hidden = true;
+documentStub.getElementById('dialog-confirm').hidden = true;
 
 const mkStore = () => {
   const m = new Map();
@@ -152,6 +160,9 @@ const mkStore = () => {
     removeItem: k => m.delete(k)
   };
 };
+
+/* Contador de llamadas al confirm() nativo del navegador: debe quedar en 0. */
+let confirmCalls = 0;
 
 const sandbox = {
   document: documentStub,
@@ -175,7 +186,9 @@ const sandbox = {
   URLSearchParams,
   Blob: function (parts, opts) { this.parts = parts; this.opts = opts; },
   FileReader: function () {},
-  confirm: () => true,
+  /* La app ya NO usa el confirm() nativo del navegador: si alguien lo vuelve a
+   * llamar, el contador lo delata (y el flujo seguiría como si aceptara). */
+  confirm: function () { confirmCalls++; return true; },
   CTEngine: engine
 };
 sandbox.globalThis = sandbox;
@@ -221,9 +234,61 @@ async function until(fn, ms) {
 
 (async () => {
   check('CT queda expuesto', !!CT && typeof CT.afterLedgerMutation === 'function');
+  check('CT.showConfirmAction/closeConfirmAction expuestos para las acciones con confirmación',
+    typeof CT.showConfirmAction === 'function' && typeof CT.closeConfirmAction === 'function');
   check('espera snapshot y ledger', await until(() => CT.S.fx && CT.S.ledger));
 
   const st = CT.S.ledger;
+
+  /* ============ [0] Modal de confirmación reutilizable ============ */
+  console.log('\n[0] #dialog-confirm: modal propio en vez del confirm() nativo');
+  check('app.js ya no llama al confirm() nativo del navegador',
+    !/window\.confirm\s*\(/.test(appSrc) && !/globalThis\.confirm\s*\(/.test(appSrc));
+  check('index.html: #dialog-confirm vive fuera de <main> (body.modal-open no lo atenúa) y nace oculto',
+    indexSrc.indexOf('<div class="card dialog-confirm" id="dialog-confirm" hidden') > indexSrc.indexOf('</main>'));
+  check('index.html: modal con título, mensaje y botones Confirmar/Cancelar (OK sin disabled)',
+    /<h2 id="dialog-confirm-title">Confirmar<\/h2>\s*<p id="dialog-confirm-message"><\/p>\s*<div class="dialog-confirm-acciones">\s*<button type="button" id="dialog-confirm-ok" class="btn btn-primary">Confirmar<\/button>\s*<button type="button" id="dialog-confirm-cancel" class="btn">Cancelar<\/button>/.test(indexSrc));
+  check('styles.css: .dialog-confirm centrado sobre el overlay (z-index 10050), [hidden] !important y acciones en fila',
+    /\.dialog-confirm\s*\{[\s\S]*?position: fixed;[\s\S]*?top: 50%;[\s\S]*?left: 50%;[\s\S]*?transform: translate\(-50%, -50%\);[\s\S]*?z-index: 10050;[\s\S]*?width: min\(440px, 94vw\);[\s\S]*?max-height: 85vh;[\s\S]*?overflow: auto;\s*\}/.test(stylesSrc) &&
+    /\.dialog-confirm\[hidden\]\s*\{\s*display: none !important;\s*\}/.test(stylesSrc) &&
+    /\.dialog-confirm-acciones\s*\{\s*display: flex;\s*gap: 8px;\s*flex-wrap: wrap;\s*\}/.test(stylesSrc));
+  check('#dialog-confirm nace oculto en el stub (no se abre solo)', el('dialog-confirm').hidden === true);
+
+  /* El botón OK alterna btn-danger/btn-primary según `danger`, y Cancelar no ejecuta. */
+  let ejecutada = 0;
+  CT.showConfirmAction({ title: 'T', message: 'm', okLabel: 'Hacer', danger: true }, function () { ejecutada++; });
+  check('showConfirmAction(danger): abre el modal, pinta título/mensaje/rótulo y deja OK en btn-danger (sin btn-primary)',
+    el('dialog-confirm').hidden === false &&
+    el('dialog-confirm-title').textContent === 'T' &&
+    el('dialog-confirm-message').textContent === 'm' &&
+    el('dialog-confirm-ok').textContent === 'Hacer' &&
+    el('dialog-confirm-ok').classList.contains('btn-danger') &&
+    !el('dialog-confirm-ok').classList.contains('btn-primary') &&
+    el('modal-overlay').classList.contains('active') &&
+    documentStub.body.classList.contains('modal-open') &&
+    el('dialog-confirm-ok').disabled === false,
+    el('dialog-confirm-ok').className);
+  CT.showConfirmAction({ message: 'm2' }, function () { ejecutada++; });
+  check('showConfirmAction sin danger vuelve a btn-primary (sin btn-danger) y usa los rótulos por defecto',
+    el('dialog-confirm-ok').classList.contains('btn-primary') &&
+    !el('dialog-confirm-ok').classList.contains('btn-danger') &&
+    el('dialog-confirm-ok').textContent === 'Confirmar' &&
+    el('dialog-confirm-title').textContent === 'Confirmar');
+  click('dialog-confirm-cancel');
+  check('Cancelar cierra el modal (overlay y body.modal-open incluidos) sin ejecutar la acción',
+    el('dialog-confirm').hidden === true && ejecutada === 0 &&
+    !el('modal-overlay').classList.contains('active') &&
+    !documentStub.body.classList.contains('modal-open'));
+  CT.showConfirmAction({ message: 'm3' }, function () { ejecutada++; });
+  click('dialog-confirm-ok');
+  check('Confirmar cierra el modal y ejecuta la acción una sola vez',
+    el('dialog-confirm').hidden === true && ejecutada === 1 &&
+    !el('modal-overlay').classList.contains('active') &&
+    !documentStub.body.classList.contains('modal-open'));
+  CT.showConfirmAction({ message: 'm4' }, function () { throw new Error('boom'); });
+  click('dialog-confirm-ok');
+  check('si la acción confirmada lanza, el modal queda cerrado y el error sale como toast',
+    el('dialog-confirm').hidden === true && /No se pudo completar: boom/.test(toastText()), toastText());
   check('el reloj fijo deja todayISO en 2026-01-15', CT.todayISO() === '2026-01-15', CT.todayISO());
 
   /* Semilla: una operación de 2025-12 con pata externa (out.account = null). */
@@ -252,6 +317,34 @@ async function until(fn, ms) {
   el('hist-cierre-mes').value = '2025-12';
   el('dialog-alertas').hidden = true; // si estaba cerrado, el cierre no debe abrirlo
   click('hist-cerrar');
+
+  check('«Cerrar mes» abre el modal #dialog-confirm en vez del confirm() nativo',
+    el('dialog-confirm').hidden === false && confirmCalls === 0);
+  check('el modal trae el mensaje exacto, título y rótulo de la acción',
+    el('dialog-confirm-message').textContent === '¿Cerrar 2025 · diciembre? No se aceptarán más movimientos de ese mes.' &&
+    el('dialog-confirm-title').textContent === 'Cerrar mes' &&
+    el('dialog-confirm-ok').textContent === 'Cerrar mes',
+    JSON.stringify(el('dialog-confirm-message').textContent));
+  check('«Cerrar mes» es destructivo: el OK va en btn-danger',
+    el('dialog-confirm-ok').classList.contains('btn-danger') &&
+    !el('dialog-confirm-ok').classList.contains('btn-primary'));
+  check('el mes NO está cerrado todavía (falta confirmar)',
+    !(st.periods['2025-12'] && st.periods['2025-12'].closedAt));
+
+  /* Cancelar: el modal se cierra y el libro queda intacto. */
+  click('dialog-confirm-cancel');
+  check('Cancelar cierra el modal sin cerrar el mes',
+    el('dialog-confirm').hidden === true &&
+    !(st.periods['2025-12'] && st.periods['2025-12'].closedAt) &&
+    !el('modal-overlay').classList.contains('active') &&
+    !documentStub.body.classList.contains('modal-open'));
+
+  click('hist-cerrar');
+  check('segundo intento: el modal se reabre para el mismo mes',
+    el('dialog-confirm').hidden === false &&
+    el('dialog-confirm-message').textContent === '¿Cerrar 2025 · diciembre? No se aceptarán más movimientos de ese mes.');
+  click('dialog-confirm-ok');
+  check('Confirmar cierra el modal y ejecuta el cierre', el('dialog-confirm').hidden === true);
 
   check('closePeriod dejó 2025-12 cerrado', !!(st.periods['2025-12'] && st.periods['2025-12'].closedAt));
   check('tras cerrar: el aviso «no está cerrado» desaparece de la banda sin recargar',
@@ -285,6 +378,32 @@ async function until(fn, ms) {
   el('dialog-alertas').hidden = true;
   btn1.__listeners.click.forEach(fn => fn({ target: btn1 }));
 
+  check('«Corregir» abre el modal #dialog-confirm en vez del confirm() nativo',
+    el('dialog-confirm').hidden === false && confirmCalls === 0);
+  check('el modal trae el mensaje exacto de la reversa, título y rótulo de la acción',
+    el('dialog-confirm-message').textContent === '¿Crear reversa de movimiento #1 (operation)? Esto no borra el original: se agrega una reversa al final del libro.' &&
+    el('dialog-confirm-title').textContent === 'Corregir operación' &&
+    el('dialog-confirm-ok').textContent === 'Corregir',
+    JSON.stringify(el('dialog-confirm-message').textContent));
+  check('«Corregir» es destructiva: el OK va en btn-danger',
+    el('dialog-confirm-ok').classList.contains('btn-danger') &&
+    !el('dialog-confirm-ok').classList.contains('btn-primary'));
+  check('la reversa NO se creó todavía (falta confirmar)', st.movements.length === 1);
+
+  /* Cancelar: no se anexa nada y el modal se cierra. */
+  click('dialog-confirm-cancel');
+  check('Cancelar no crea la reversa y cierra el modal',
+    st.movements.length === 1 && el('dialog-confirm').hidden === true &&
+    !el('modal-overlay').classList.contains('active') &&
+    !documentStub.body.classList.contains('modal-open'));
+
+  btn1.__listeners.click.forEach(fn => fn({ target: btn1 }));
+  check('segundo intento: el modal se reabre para la misma operación',
+    el('dialog-confirm').hidden === false && st.movements.length === 1);
+  click('dialog-confirm-ok');
+  check('Confirmar cierra el modal y anexa la reversa',
+    el('dialog-confirm').hidden === true && st.movements.length === 2);
+
   check('la reversa se anexó como movimiento #2',
     st.movements.length === 2 && st.movements[1].seq === 2 && st.movements[1].note.indexOf('REVERSA #1') === 0,
     JSON.stringify(st.movements[1] && { seq: st.movements[1].seq, note: st.movements[1].note }));
@@ -313,6 +432,36 @@ async function until(fn, ms) {
   check('la banda sigue visible, el modal no se abrió solo y el periodo sigue cerrado',
     el('alertas-wrap').hidden === false && el('dialog-alertas').hidden === true &&
     !/no está cerrado/.test(panelHtml()) && /no tiene tasa de cierre guardada/.test(panelHtml()));
+
+  /* ============ [3] «Usar esta conversión» (conversión sugerida) ============ */
+  console.log('\n[3] La conversión sugerida también confirma con el modal propio');
+  const sug = {
+    fromAccId: 'zelle', fromAccName: 'Zelle', fromCurrency: 'USD',
+    toCurrency: 'VES', amountFrom: 10, amountDelivered: 28000, rate: 2800, coversDeficit: true
+  };
+  const msgConv = 'Convertir ' + CT.fmtMoney(sug.amountFrom, sug.fromCurrency) + ' de ' + sug.fromAccName +
+    ' a ' + CT.fmtMoney(sug.amountDelivered, sug.toCurrency) + ' a tasa ' + CT.fmt(sug.rate, 4) + '?';
+  const movsAntes = st.movements.length;
+  CT.executeConversionSuggestion(sug);
+  check('la sugerencia de conversión abre el modal con el mensaje exacto (sin confirm() nativo)',
+    el('dialog-confirm').hidden === false && confirmCalls === 0 &&
+    el('dialog-confirm-message').textContent === msgConv &&
+    el('dialog-confirm-title').textContent === 'Convertir' &&
+    el('dialog-confirm-ok').textContent === 'Convertir',
+    JSON.stringify({ msg: el('dialog-confirm-message').textContent, esperado: msgConv }));
+  check('la conversión es acción normal (no destructiva): el OK va en btn-primary',
+    el('dialog-confirm-ok').classList.contains('btn-primary') &&
+    !el('dialog-confirm-ok').classList.contains('btn-danger'));
+  click('dialog-confirm-cancel');
+  check('Cancelar no registra la conversión y cierra el modal',
+    st.movements.length === movsAntes && el('dialog-confirm').hidden === true);
+
+  CT.executeConversionSuggestion(sug);
+  click('dialog-confirm-ok');
+  check('Confirmar ejecuta la acción de la conversión y cierra el modal',
+    el('dialog-confirm').hidden === true &&
+    /Conversión registrada|No se pudo registrar la conversión/.test(toastText()), toastText());
+  check('el confirm() nativo nunca se llamó en toda la suite', confirmCalls === 0);
 
   console.log('\n===== ALERTAS-UI: ' + (checks - failures) + '/' + checks + ' pruebas OK, ' + failures + ' fallidas =====');
   process.exit(failures ? 1 : 0);

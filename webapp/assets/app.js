@@ -2953,6 +2953,69 @@
     document.body.classList.remove('modal-open');
   }
 
+  /* ---------- Modal de confirmación reutilizable (#dialog-confirm) ----------
+   * La app no usa diálogos nativos del navegador (el confirm() de la ventana): toda
+   * acción que necesita un «¿seguro?» abre este modal con el estilo de la app. Mismo
+   * patrón de overlay que los demás modales; Cancelar cierra sin ejecutar y OK ejecuta la
+   * acción una sola vez, ya con el modal cerrado. */
+  var _confirmActionCb = null;
+
+  /** Abre el modal. `opts.title` / `opts.message` / `opts.okLabel` y `opts.danger` (OK en
+   * rojo para acciones destructivas) son opcionales; `onOk` corre al confirmar. */
+  function showConfirmAction(opts, onOk) {
+    opts = opts || {};
+    _confirmActionCb = typeof onOk === 'function' ? onOk : null;
+    var title = el('dialog-confirm-title');
+    if (title) title.textContent = opts.title || 'Confirmar';
+    var msg = el('dialog-confirm-message');
+    if (msg) msg.textContent = opts.message || '';
+    var ok = el('dialog-confirm-ok');
+    if (ok) {
+      ok.textContent = opts.okLabel || 'Confirmar';
+      ok.classList.remove('btn-primary');
+      ok.classList.remove('btn-danger');
+      ok.classList.add(opts.danger ? 'btn-danger' : 'btn-primary');
+    }
+    var dialog = el('dialog-confirm');
+    if (dialog) dialog.hidden = false;
+    var overlay = el('modal-overlay');
+    if (overlay) overlay.classList.add('active');
+    document.body.classList.add('modal-open');
+  }
+  CT.showConfirmAction = showConfirmAction;
+
+  /** Cierra el modal sin ejecutar la acción pendiente. */
+  function closeConfirmAction() {
+    var dialog = el('dialog-confirm');
+    if (dialog) dialog.hidden = true;
+    var overlay = el('modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+    document.body.classList.remove('modal-open');
+    _confirmActionCb = null;
+  }
+  CT.closeConfirmAction = closeConfirmAction;
+
+  /** Bind único de los dos botones del modal; guarda por `data-bound` porque los
+   * handlers de las acciones pueden repintar la UI sin reabrir el modal. */
+  function bindConfirmAction() {
+    var ok = el('dialog-confirm-ok');
+    if (ok && !ok.dataset.bound) {
+      ok.dataset.bound = '1';
+      ok.addEventListener('click', function () {
+        var cb = _confirmActionCb;
+        closeConfirmAction();
+        if (cb) {
+          try { cb(); } catch (e) { toast('No se pudo completar: ' + e.message); }
+        }
+      });
+    }
+    var cancel = el('dialog-confirm-cancel');
+    if (cancel && !cancel.dataset.bound) {
+      cancel.dataset.bound = '1';
+      cancel.addEventListener('click', closeConfirmAction);
+    }
+  }
+
   /** Alertas de integridad del libro (`CTEngine.alertasMovimientos`): patas faltantes en
    * movimientos de dos patas y patas sin cuenta. Sin motor (o sin libro) no hay nada que
    * alertar y la forma del resultado se mantiene igual. */
@@ -3795,19 +3858,21 @@
 
   function executeConversionSuggestion(s) {
     if (!s || !s.fromAccId) return;
-    // Confirmar
+    // Confirmar (modal propio de la app, no el diálogo nativo del navegador)
     var msg = 'Convertir ' + fmtMoney(s.amountFrom, s.fromCurrency) + ' de ' + s.fromAccName +
       ' a ' + fmtMoney(s.amountDelivered, s.toCurrency) + ' a tasa ' + fmt(s.rate, 4) + '?';
-    if (!window.confirm(msg)) return;
-    var date = todayISO();
-    if (createExchange(s.fromAccId, null, s.amountFrom, s.rate, date)) {
-      toast('Conversión registrada. Recargando...');
-      // Re-render para reflejar cambios
-      afterLedgerMutation();
-    } else {
-      toast('No se pudo registrar la conversión.');
-    }
+    showConfirmAction({ title: 'Convertir', message: msg, okLabel: 'Convertir' }, function () {
+      var date = todayISO();
+      if (createExchange(s.fromAccId, null, s.amountFrom, s.rate, date)) {
+        toast('Conversión registrada. Recargando...');
+        // Re-render para reflejar cambios
+        afterLedgerMutation();
+      } else {
+        toast('No se pudo registrar la conversión.');
+      }
+    });
   }
+  CT.executeConversionSuggestion = executeConversionSuggestion;
 
   function renderCapitalMovements() {
     var container = el('capital-movimientos');
@@ -6151,20 +6216,29 @@
           if (isNaN(seq)) return;
           var mv = S.ledger.movements.filter(function (m) { return m.seq === seq; })[0];
           if (!mv) { toast('Movimiento no encontrado.'); return; }
-          if (!globalThis.confirm || !window.confirm('¿Crear reversa de movimiento #' + seq + ' (' + mv.type + ')? Esto no borra el original: se agrega una reversa al final del libro.')) return;
-          try {
-            var reversal = createReversal(mv);
-            if (reversal) {
-              eng.appendMovement(S.ledger, reversal);
-              eng.save(S.ledger);
-              toast('Reversa de #' + seq + ' registrada (movimiento #' + reversal.seq + ').');
-              // La reversa puede añadir/cambiar alertas de integridad (pata sin cuenta):
-              // mismo refresco global que cualquier otra mutación del libro.
-              afterLedgerMutation();
+          // `seq`/`mv` quedan capturados por el closure: la reversa se arma recién al
+          // confirmar, y `appendMovement` valida antes de tocar el libro (si el mes está
+          // cerrado lanza y aquí solo se avisa: no queda movimiento a medias).
+          showConfirmAction({
+            title: 'Corregir operación',
+            message: '¿Crear reversa de movimiento #' + seq + ' (' + mv.type + ')? Esto no borra el original: se agrega una reversa al final del libro.',
+            okLabel: 'Corregir',
+            danger: true
+          }, function () {
+            try {
+              var reversal = createReversal(mv);
+              if (reversal) {
+                eng.appendMovement(S.ledger, reversal);
+                eng.save(S.ledger);
+                toast('Reversa de #' + seq + ' registrada (movimiento #' + reversal.seq + ').');
+                // La reversa puede añadir/cambiar alertas de integridad (pata sin cuenta):
+                // mismo refresco global que cualquier otra mutación del libro.
+                afterLedgerMutation();
+              }
+            } catch (e) {
+              toast('No se pudo registrar reversa: ' + e.message);
             }
-          } catch (e) {
-            toast('No se pudo registrar reversa: ' + e.message);
-          }
+          });
         });
       }
     });
@@ -6201,16 +6275,22 @@
       cerrar.addEventListener('click', function () {
         const periodo = (el('hist-cierre-mes') && el('hist-cierre-mes').value) || '';
         if (!periodo) { toast('No hay mes para cerrar.'); return; }
-        if (!globalThis.confirm || !window.confirm('¿Cerrar ' + monthLabel(periodo) + '? No se aceptarán más movimientos de ese mes.')) return;
-        try {
-          globalThis.CTEngine.closePeriod(S.ledger, periodo, S.fx);
-          globalThis.CTEngine.save(S.ledger);
-          toast('Periodo ' + monthLabel(periodo) + ' cerrado.');
-          renderHistorico();
-          // El aviso «<mes> no está cerrado» vive en la banda global: se repinta
-          // aquí sin abrir/cerrar modales (el de alertas, si está abierto, se queda).
-          renderAlertasCuentas();
-        } catch (e) { toast('No se pudo cerrar: ' + e.message); }
+        showConfirmAction({
+          title: 'Cerrar mes',
+          message: '¿Cerrar ' + monthLabel(periodo) + '? No se aceptarán más movimientos de ese mes.',
+          okLabel: 'Cerrar mes',
+          danger: true
+        }, function () {
+          try {
+            globalThis.CTEngine.closePeriod(S.ledger, periodo, S.fx);
+            globalThis.CTEngine.save(S.ledger);
+            toast('Periodo ' + monthLabel(periodo) + ' cerrado.');
+            renderHistorico();
+            // El aviso «<mes> no está cerrado» vive en la banda global: se repinta
+            // aquí sin abrir/cerrar modales (el de alertas, si está abierto, se queda).
+            renderAlertasCuentas();
+          } catch (e) { toast('No se pudo cerrar: ' + e.message); }
+        });
       });
     }
     const expJ = el('hist-exp-json');
@@ -6775,6 +6855,7 @@
     avisarMigracion();
     bindTabs();
     bindRefresh();
+    bindConfirmAction();
     bindCasos();
     bindCuentas();
     bindCapitalForms();

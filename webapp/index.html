@@ -392,6 +392,17 @@
     <button type="button" id="persona-cancel" class="btn">Cancelar</button>
   </div>
 
+  <!-- Confirmación reutilizable (sustituye al confirm() nativo del navegador): modal
+       FUERA de <main>, mismo patrón que #dialog-persona. Lo abre showConfirmAction(). -->
+  <div class="card dialog-confirm" id="dialog-confirm" hidden role="dialog" aria-modal="true" aria-labelledby="dialog-confirm-title">
+    <h2 id="dialog-confirm-title">Confirmar</h2>
+    <p id="dialog-confirm-message"></p>
+    <div class="dialog-confirm-acciones">
+      <button type="button" id="dialog-confirm-ok" class="btn btn-primary">Confirmar</button>
+      <button type="button" id="dialog-confirm-cancel" class="btn">Cancelar</button>
+    </div>
+  </div>
+
   <!-- Alertas de cuentas negativas: modal FUERA de <main>, mismo patrón que
        #dialog-capital-wrap. El id #alertas-panel se conserva: ahí se pintan las tarjetas
        y se bindean por delegación los botones de aporte/flujo. -->
