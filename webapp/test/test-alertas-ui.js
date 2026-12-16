@@ -151,6 +151,7 @@ documentStub.body.appendChild = () => {};
 /* En index.html los modales nacen ocultos; el stub no parsea atributos. */
 documentStub.getElementById('dialog-alertas').hidden = true;
 documentStub.getElementById('dialog-confirm').hidden = true;
+documentStub.getElementById('dialog-capital-wrap').hidden = true;
 
 const mkStore = () => {
   const m = new Map();

@@ -139,7 +139,8 @@ documentStub.body.appendChild = () => {};
   documentStub.getElementById('nav-' + t).dataset = { tab: t };
 });
 /* En index.html los modales nacen ocultos; el stub no parsea atributos. */
-['dialog-alertas', 'dialog-capital-wrap', 'dialog-contrib', 'dialog-withdraw', 'dialog-convert']
+['dialog-alertas', 'dialog-capital-wrap', 'dialog-contrib', 'dialog-withdraw', 'dialog-convert',
+  'dialog-flujo-interno', 'dialog-confirm']
   .forEach(id => { documentStub.getElementById(id).hidden = true; });
 
 const mkStore = () => {
@@ -300,6 +301,8 @@ function clickAporteAlerta(aid, amt, cur) {
     JSON.stringify([mvVes && mvVes.note, mvVes && mvVes.in.rateAt]));
   check('toast: «Contribución de VES Bs 20,0000 registrada.»',
     toastText() === 'Contribución de VES ' + fmtMoney(20, 'VES') + ' registrada.', JSON.stringify(toastText()));
+  check('un envío exitoso no abre el modal de aviso (#dialog-confirm sigue oculto)',
+    el('dialog-confirm').hidden === true, JSON.stringify(el('dialog-confirm').hidden));
 
   /* Aporte a Perú (PEN) con tasa manual: escribe rateAt válido. */
   clearToast();
@@ -421,6 +424,223 @@ function clickAporteAlerta(aid, amt, cur) {
   click('btn-convert');
   check('reabrir sin cuentas elegidas deja el aviso vacío (no arrastra el texto anterior)',
     el('convert-currency-info').textContent === '', JSON.stringify(el('convert-currency-info').textContent));
+
+  /* ============ [7] Fallo al registrar: modal de aviso con el motivo real ============ */
+  console.log('\n[7] Fallo al registrar: modal de aviso con el motivo real y solo botón OK');
+  const modal = () => el('dialog-confirm');
+  const overlay = () => el('modal-overlay');
+  const bodyModalOpen = () => documentStub.body.classList.contains('modal-open');
+
+  /* Periodo 2026-11 cerrado: contribuir 5 VES a Provincial con fecha 2026-11-30 falla. */
+  st.periods['2026-11'] = { closedAt: '2026-12-01T00:00:00.000Z' };
+  click('btn-contrib');
+  setVal('contrib-cuenta', 'provincial');
+  el('contrib-monto').value = '5';
+  el('contrib-origen').value = '';
+  el('contrib-tasa').value = '';
+  el('contrib-fecha').value = '2026-11-30';
+  const movsAntesCerrado = st.movements.length;
+  submit('form-contrib');
+  const motivoCerrado = 'El periodo 2026-11 está cerrado; no se aceptan movimientos de 2026-11-30.';
+  check('mes cerrado: el submit falla y no agrega ningún movimiento',
+    st.movements.length === movsAntesCerrado, movsAntesCerrado + ' → ' + st.movements.length);
+  check('abre #dialog-confirm con título «No se pudo registrar»',
+    modal().hidden === false && el('dialog-confirm-title').textContent === 'No se pudo registrar',
+    JSON.stringify([modal().hidden, el('dialog-confirm-title').textContent]));
+  check('el mensaje del modal contiene el motivo exacto del periodo cerrado',
+    el('dialog-confirm-message').textContent.indexOf(motivoCerrado) >= 0,
+    JSON.stringify(el('dialog-confirm-message').textContent));
+  check('solo queda visible el botón OK («Entendido») con clase btn-danger y Cancelar oculto',
+    el('dialog-confirm-cancel').hidden === true &&
+    el('dialog-confirm-ok').textContent === 'Entendido' &&
+    el('dialog-confirm-ok').classList.contains('btn-danger'),
+    JSON.stringify([el('dialog-confirm-cancel').hidden, el('dialog-confirm-ok').textContent,
+      el('dialog-confirm-ok').className]));
+  check('overlay activo y body.modal-open mientras el aviso está abierto',
+    overlay().classList.contains('active') && bodyModalOpen(),
+    JSON.stringify([overlay().className, documentStub.body.className]));
+  check('se mantienen el hint existente y el toast con el motivo',
+    el('contrib-msg').textContent === 'Error al registrar. Revisá los datos.' &&
+    toastText().indexOf('No se pudo registrar: ' + motivoCerrado) >= 0,
+    JSON.stringify([el('contrib-msg').textContent, toastText()]));
+  click('dialog-confirm-ok');
+  check('al pulsar Entendido se cierra solo el aviso: #dialog-confirm oculto, pero el capital modal sigue visible con overlay y body.modal-open',
+    modal().hidden === true && el('dialog-capital-wrap').hidden === false &&
+    overlay().classList.contains('active') && bodyModalOpen(),
+    JSON.stringify([modal().hidden, el('dialog-capital-wrap').hidden, overlay().className,
+      documentStub.body.className]));
+  click('btn-capital-close');
+  check('al cerrar el capital modal (#btn-capital-close) se limpian overlay y body.modal-open',
+    el('dialog-capital-wrap').hidden === true && !overlay().classList.contains('active') &&
+    !bodyModalOpen(),
+    JSON.stringify([el('dialog-capital-wrap').hidden, overlay().className, documentStub.body.className]));
+
+  /* Otro camino de fallo: retiro con saldo insuficiente. */
+  click('btn-withdraw');
+  setVal('withdraw-cuenta', 'peru');
+  el('withdraw-monto').value = '999999';
+  el('withdraw-fecha').value = '2026-01-16';
+  const movsAntesRetiro = st.movements.length;
+  submit('form-withdraw');
+  check('retiro con saldo insuficiente: abre el modal con su motivo real',
+    modal().hidden === false && /Saldo insuficiente/.test(el('dialog-confirm-message').textContent) &&
+    el('dialog-confirm-cancel').hidden === true && st.movements.length === movsAntesRetiro,
+    JSON.stringify([modal().hidden, el('dialog-confirm-message').textContent]));
+  check('no arrastra el motivo del intento anterior (no menciona 2026-11)',
+    el('dialog-confirm-message').textContent.indexOf('2026-11') < 0,
+    JSON.stringify(el('dialog-confirm-message').textContent));
+  click('dialog-confirm-ok');
+
+  /* Conversión: validación propia (misma cuenta origen y destino). */
+  click('btn-convert');
+  setVal('convert-cuenta-from', 'banesco');
+  setVal('convert-cuenta-to', 'banesco');
+  el('convert-fecha').value = '2026-01-16';
+  submit('form-convert');
+  check('conversión con misma cuenta: el aviso muestra el motivo de validación',
+    modal().hidden === false &&
+    el('dialog-confirm-message').textContent === 'Las cuentas origen y destino deben ser distintas.' &&
+    el('dialog-confirm-cancel').hidden === true,
+    JSON.stringify([modal().hidden, el('dialog-confirm-message').textContent]));
+  click('dialog-confirm-ok');
+
+  /* Flujo interno: validación propia (faltan cuentas). */
+  click('btn-flujo');
+  el('flujo-origen').value = '';
+  el('flujo-destino').value = '';
+  el('flujo-fecha').value = '2026-01-16';
+  submit('form-flujo');
+  check('flujo interno sin cuentas: el aviso muestra el motivo de validación',
+    modal().hidden === false &&
+    el('dialog-confirm-message').textContent === 'Selecciona cuenta origen y destino.' &&
+    el('dialog-confirm-cancel').hidden === true,
+    JSON.stringify([modal().hidden, el('dialog-confirm-message').textContent]));
+  click('dialog-confirm-ok');
+
+  /* Validaciones propias de contribuir y retirar: mismo modal de aviso, OK en rojo. */
+  click('btn-contrib');
+  setVal('contrib-cuenta', '');
+  el('contrib-monto').value = '5';
+  el('contrib-fecha').value = '2026-01-16';
+  submit('form-contrib');
+  check('contribuir sin cuenta elegida: motivo «Elegí una cuenta destino.» y OK btn-danger',
+    modal().hidden === false &&
+    el('dialog-confirm-message').textContent === 'Elegí una cuenta destino.' &&
+    el('dialog-confirm-cancel').hidden === true &&
+    el('dialog-confirm-ok').classList.contains('btn-danger'),
+    JSON.stringify([modal().hidden, el('dialog-confirm-message').textContent,
+      el('dialog-confirm-ok').className]));
+  click('dialog-confirm-ok');
+
+  click('btn-contrib');
+  setVal('contrib-cuenta', 'banesco');
+  el('contrib-monto').value = '0';
+  el('contrib-fecha').value = '2026-01-16';
+  submit('form-contrib');
+  check('contribuir con monto inválido: motivo «Monto debe ser un número > 0.» y OK btn-danger',
+    modal().hidden === false &&
+    el('dialog-confirm-message').textContent === 'Monto debe ser un número > 0.' &&
+    el('dialog-confirm-ok').classList.contains('btn-danger'),
+    JSON.stringify([modal().hidden, el('dialog-confirm-message').textContent,
+      el('dialog-confirm-ok').className]));
+  click('dialog-confirm-ok');
+
+  click('btn-contrib');
+  setVal('contrib-cuenta', 'banesco');
+  el('contrib-monto').value = '5';
+  el('contrib-fecha').value = '';
+  submit('form-contrib');
+  check('contribuir con fecha vacía: motivo «Fecha inválida.» y OK btn-danger',
+    modal().hidden === false &&
+    el('dialog-confirm-message').textContent === 'Fecha inválida.' &&
+    el('dialog-confirm-ok').classList.contains('btn-danger'),
+    JSON.stringify([modal().hidden, el('dialog-confirm-message').textContent,
+      el('dialog-confirm-ok').className]));
+  click('dialog-confirm-ok');
+
+  click('btn-withdraw');
+  setVal('withdraw-cuenta', '');
+  el('withdraw-monto').value = '5';
+  el('withdraw-fecha').value = '2026-01-16';
+  submit('form-withdraw');
+  check('retirar sin cuenta elegida: motivo «Elegí una cuenta origen.» y OK btn-danger',
+    modal().hidden === false &&
+    el('dialog-confirm-message').textContent === 'Elegí una cuenta origen.' &&
+    el('dialog-confirm-cancel').hidden === true &&
+    el('dialog-confirm-ok').classList.contains('btn-danger'),
+    JSON.stringify([modal().hidden, el('dialog-confirm-message').textContent,
+      el('dialog-confirm-ok').className]));
+  click('dialog-confirm-ok');
+
+  click('btn-withdraw');
+  setVal('withdraw-cuenta', 'peru');
+  el('withdraw-monto').value = 'abc';
+  el('withdraw-fecha').value = '2026-01-16';
+  submit('form-withdraw');
+  check('retirar con monto inválido: motivo «Monto debe ser un número > 0.» y OK btn-danger',
+    modal().hidden === false &&
+    el('dialog-confirm-message').textContent === 'Monto debe ser un número > 0.' &&
+    el('dialog-confirm-ok').classList.contains('btn-danger'),
+    JSON.stringify([modal().hidden, el('dialog-confirm-message').textContent,
+      el('dialog-confirm-ok').className]));
+  click('dialog-confirm-ok');
+
+  click('btn-withdraw');
+  setVal('withdraw-cuenta', 'peru');
+  el('withdraw-monto').value = '5';
+  el('withdraw-fecha').value = '';
+  submit('form-withdraw');
+  check('retirar con fecha vacía: motivo «Fecha inválida.» y OK btn-danger',
+    modal().hidden === false &&
+    el('dialog-confirm-message').textContent === 'Fecha inválida.' &&
+    el('dialog-confirm-ok').classList.contains('btn-danger'),
+    JSON.stringify([modal().hidden, el('dialog-confirm-message').textContent,
+      el('dialog-confirm-ok').className]));
+  click('dialog-confirm-ok');
+
+  /* Un envío exitoso posterior no debe reabrir el modal ni reusar el motivo anterior. */
+  click('btn-withdraw');
+  setVal('withdraw-cuenta', 'peru');
+  el('withdraw-monto').value = '1';
+  el('withdraw-fecha').value = '2026-01-16';
+  const movsAntesExito = st.movements.length;
+  submit('form-withdraw');
+  check('un envío exitoso posterior no abre el modal de aviso',
+    modal().hidden === true && st.movements.length === movsAntesExito + 1,
+    JSON.stringify([modal().hidden, movsAntesExito, st.movements.length]));
+  click('btn-capital-close');
+
+  /* ============ [8] Confirm normal después de un aviso ============ */
+  console.log('\n[8] Tras un aviso, un confirm normal vuelve a mostrar Cancelar y ejecuta el callback');
+  check('el capital modal quedó cerrado tras el envío exitoso (overlay y modal-open limpios)',
+    el('dialog-capital-wrap').hidden === true && !overlay().classList.contains('active') &&
+    !bodyModalOpen(),
+    JSON.stringify([el('dialog-capital-wrap').hidden, overlay().className, documentStub.body.className]));
+  check('CT expone showMessageAction y showConfirmAction',
+    CT && typeof CT.showMessageAction === 'function' && typeof CT.showConfirmAction === 'function');
+  let ejecutado = 0;
+  CT.showConfirmAction({ title: 'Confirmar normal', message: '¿Seguir?', okLabel: 'Sí, seguir' }, function () {
+    ejecutado++;
+  });
+  check('el confirm normal vuelve a mostrar Cancelar (hidden=false) y su label de OK',
+    modal().hidden === false && el('dialog-confirm-cancel').hidden === false &&
+    el('dialog-confirm-title').textContent === 'Confirmar normal' &&
+    el('dialog-confirm-ok').textContent === 'Sí, seguir',
+    JSON.stringify([modal().hidden, el('dialog-confirm-cancel').hidden, el('dialog-confirm-ok').textContent]));
+  check('overlay y body.modal-open activos en el confirm',
+    overlay().classList.contains('active') && bodyModalOpen(),
+    JSON.stringify([overlay().className, documentStub.body.className]));
+  click('dialog-confirm-ok');
+  check('OK ejecuta el callback una sola vez y cierra/limpia el modal',
+    ejecutado === 1 && modal().hidden === true &&
+    !overlay().classList.contains('active') && !bodyModalOpen(),
+    JSON.stringify([ejecutado, modal().hidden, overlay().className, documentStub.body.className]));
+
+  CT.showMessageAction({ title: 'Aviso', message: 'Solo aviso', danger: true });
+  click('dialog-confirm-ok');
+  check('un aviso posterior no reejecuta el callback del confirm anterior y cierra limpio',
+    ejecutado === 1 && modal().hidden === true && !overlay().classList.contains('active') && !bodyModalOpen(),
+    JSON.stringify([ejecutado, modal().hidden, overlay().className, documentStub.body.className]));
 
   console.log('\n===== CAPITAL-UI: ' + (checks - failures) + '/' + checks + ' OK, ' + failures + ' fallidas =====');
   if (failures) process.exit(1);

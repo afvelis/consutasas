@@ -2961,7 +2961,9 @@
   var _confirmActionCb = null;
 
   /** Abre el modal. `opts.title` / `opts.message` / `opts.okLabel` y `opts.danger` (OK en
-   * rojo para acciones destructivas) son opcionales; `onOk` corre al confirmar. */
+   * rojo para acciones destructivas) son opcionales; `onOk` corre al confirmar.
+   * Con `opts.hideCancel = true` funciona como aviso de un solo botón OK (por defecto
+   * «Entendido»), sin callback: `showMessageAction()` lo envuelve. */
   function showConfirmAction(opts, onOk) {
     opts = opts || {};
     _confirmActionCb = typeof onOk === 'function' ? onOk : null;
@@ -2971,11 +2973,13 @@
     if (msg) msg.textContent = opts.message || '';
     var ok = el('dialog-confirm-ok');
     if (ok) {
-      ok.textContent = opts.okLabel || 'Confirmar';
+      ok.textContent = opts.okLabel || (opts.hideCancel ? 'Entendido' : 'Confirmar');
       ok.classList.remove('btn-primary');
       ok.classList.remove('btn-danger');
       ok.classList.add(opts.danger ? 'btn-danger' : 'btn-primary');
     }
+    var cancel = el('dialog-confirm-cancel');
+    if (cancel) cancel.hidden = !!opts.hideCancel;
     var dialog = el('dialog-confirm');
     if (dialog) dialog.hidden = false;
     var overlay = el('modal-overlay');
@@ -2984,13 +2988,26 @@
   }
   CT.showConfirmAction = showConfirmAction;
 
-  /** Cierra el modal sin ejecutar la acción pendiente. */
+  /** Aviso de un solo botón OK sobre el mismo modal (#dialog-confirm): oculta Cancelar
+   * y no ejecuta callback al cerrar. */
+  function showMessageAction(opts) {
+    var o = Object.assign({}, opts || {}, { hideCancel: true });
+    showConfirmAction(o);
+  }
+  CT.showMessageAction = showMessageAction;
+
+  /** Cierra el modal sin ejecutar la acción pendiente. Si el modal amplio de capital
+   * (#dialog-capital-wrap) sigue abierto debajo (el aviso de error se abre encima), no
+   * quita overlay ni body.modal-open: el capital modal debe seguir atenuado y bloqueado. */
   function closeConfirmAction() {
     var dialog = el('dialog-confirm');
     if (dialog) dialog.hidden = true;
-    var overlay = el('modal-overlay');
-    if (overlay) overlay.classList.remove('active');
-    document.body.classList.remove('modal-open');
+    var capitalWrap = el('dialog-capital-wrap');
+    if (!capitalWrap || capitalWrap.hidden) {
+      var overlay = el('modal-overlay');
+      if (overlay) overlay.classList.remove('active');
+      document.body.classList.remove('modal-open');
+    }
     _confirmActionCb = null;
   }
   CT.closeConfirmAction = closeConfirmAction;
@@ -3188,10 +3205,26 @@
       }).join('');
   }
 
+  /* Último motivo de fallo de los 4 formularios de capital (validación propia o
+   * excepción del motor). Se limpia al iniciar cada envío y se pinta en el modal de
+   * aviso al fallar, para que el motivo no quede solo en el toast efímero o el hint. */
+  var _ultimoErrorCapital = '';
+
+  function avisoErrorCapital(motivo) {
+    var texto = motivo || _ultimoErrorCapital || 'Error al registrar. Revisá los datos.';
+    showMessageAction({
+      title: 'No se pudo registrar',
+      message: texto,
+      okLabel: 'Entendido',
+      danger: true
+    });
+  }
+
   /**
    * Ejecuta el flujo interno: genera movimiento de tipo transfer/exchange vía createExchange.
    */
   function ejecutarFlujoInterno() {
+    _ultimoErrorCapital = '';
     var msgEl = el('flujo-msg');
     var fromId = el('flujo-origen').value;
     var toId = el('flujo-destino').value;
@@ -3199,19 +3232,27 @@
     var date = el('flujo-fecha').value;
 
     if (!fromId || !toId) {
-      if (msgEl) msgEl.textContent = 'Selecciona cuenta origen y destino.';
+      _ultimoErrorCapital = 'Selecciona cuenta origen y destino.';
+      if (msgEl) msgEl.textContent = _ultimoErrorCapital;
+      avisoErrorCapital();
       return;
     }
     if (!Number.isFinite(amount) || amount <= 0) {
-      if (msgEl) msgEl.textContent = 'Monto debe ser mayor a 0.';
+      _ultimoErrorCapital = 'Monto debe ser mayor a 0.';
+      if (msgEl) msgEl.textContent = _ultimoErrorCapital;
+      avisoErrorCapital();
       return;
     }
     if (fromId === toId) {
-      if (msgEl) msgEl.textContent = 'Origen y destino deben ser cuentas diferentes.';
+      _ultimoErrorCapital = 'Origen y destino deben ser cuentas diferentes.';
+      if (msgEl) msgEl.textContent = _ultimoErrorCapital;
+      avisoErrorCapital();
       return;
     }
     if (!date) {
-      if (msgEl) msgEl.textContent = 'Fecha inválida.';
+      _ultimoErrorCapital = 'Fecha inválida.';
+      if (msgEl) msgEl.textContent = _ultimoErrorCapital;
+      avisoErrorCapital();
       return;
     }
 
@@ -3219,7 +3260,9 @@
     var fromAcc = eng.accountById(S.ledger, fromId);
     var toAcc = eng.accountById(S.ledger, toId);
     if (!fromAcc || !toAcc) {
-      if (msgEl) msgEl.textContent = 'Cuenta no encontrada.';
+      _ultimoErrorCapital = 'Cuenta no encontrada.';
+      if (msgEl) msgEl.textContent = _ultimoErrorCapital;
+      avisoErrorCapital();
       return;
     }
 
@@ -3229,14 +3272,17 @@
       var rateInput = el('flujo-tasa');
       rate = parseFloat(rateInput && rateInput.value);
       if (!Number.isFinite(rate) || rate <= 0) {
-        if (msgEl) msgEl.textContent = 'Monedas diferentes: proporciona tasa de cambio válida.';
+        _ultimoErrorCapital = 'Monedas diferentes: proporciona tasa de cambio válida.';
+        if (msgEl) msgEl.textContent = _ultimoErrorCapital;
+        avisoErrorCapital();
         return;
       }
     }
     if (createExchange(fromId, toId, amount, rate, date, leerAmbito('flow-ambito'))) {
       hideAllDialogs();
-    } else if (msgEl) {
-      msgEl.textContent = 'Error al registrar. Revisá los datos (posible saldo insuficiente).';
+    } else {
+      if (msgEl) msgEl.textContent = 'Error al registrar. Revisá los datos (posible saldo insuficiente).';
+      avisoErrorCapital();
     }
   }
 
@@ -3675,8 +3721,8 @@
   function createContribution(accountId, amount, origin, rate, date, ambito) {
     var eng = globalThis.CTEngine;
     var acc = eng.accountById(S.ledger, accountId);
-    if (!acc) { toast('Cuenta no encontrada.'); return false; }
-    if (amount <= 0) { toast('Monto debe ser > 0.'); return false; }
+    if (!acc) { _ultimoErrorCapital = 'Cuenta no encontrada.'; toast(_ultimoErrorCapital); return false; }
+    if (amount <= 0) { _ultimoErrorCapital = 'Monto debe ser > 0.'; toast(_ultimoErrorCapital); return false; }
     var mv = {
       date: date || todayISO(),
       type: 'contribution',
@@ -3692,8 +3738,10 @@
       eng.save(S.ledger);
       toast('Contribución de ' + acc.currency + ' ' + fmtMoney(amount, acc.currency) + ' registrada.');
       afterLedgerMutation();
+      _ultimoErrorCapital = '';
       return true;
     } catch (e) {
+      _ultimoErrorCapital = e.message;
       toast('No se pudo registrar: ' + e.message);
       return false;
     }
@@ -3702,11 +3750,12 @@
   function createWithdrawal(accountId, amount, destination, rate, date, ambito) {
     var eng = globalThis.CTEngine;
     var acc = eng.accountById(S.ledger, accountId);
-    if (!acc) { toast('Cuenta no encontrada.'); return false; }
-    if (amount <= 0) { toast('Monto debe ser > 0.'); return false; }
+    if (!acc) { _ultimoErrorCapital = 'Cuenta no encontrada.'; toast(_ultimoErrorCapital); return false; }
+    if (amount <= 0) { _ultimoErrorCapital = 'Monto debe ser > 0.'; toast(_ultimoErrorCapital); return false; }
     var bal = eng.accountBalance(S.ledger, accountId);
     if (amount > bal.native + 1e-9) {
-      toast('⚠️ Saldo insuficiente: ' + acc.name + ' tiene ' + fmtMoney(bal.native, acc.currency) + ', intentas retirar ' + fmtMoney(amount, acc.currency));
+      _ultimoErrorCapital = '⚠️ Saldo insuficiente: ' + acc.name + ' tiene ' + fmtMoney(bal.native, acc.currency) + ', intentas retirar ' + fmtMoney(amount, acc.currency);
+      toast(_ultimoErrorCapital);
       return false;
     }
     var mv = {
@@ -3724,8 +3773,10 @@
       eng.save(S.ledger);
       toast('Retiro de ' + acc.currency + ' ' + fmtMoney(amount, acc.currency) + ' registrado.');
       afterLedgerMutation();
+      _ultimoErrorCapital = '';
       return true;
     } catch (e) {
+      _ultimoErrorCapital = e.message;
       toast('No se pudo registrar: ' + e.message);
       return false;
     }
@@ -3735,13 +3786,14 @@
     var eng = globalThis.CTEngine;
     var fromAcc = eng.accountById(S.ledger, fromId);
     var toAcc = eng.accountById(S.ledger, toId);
-    if (!fromAcc) { toast('Cuenta origen no encontrada.'); return false; }
-    if (!toAcc) { toast('Cuenta destino no encontrada.'); return false; }
-    if (fromAmount <= 0) { toast('Monto origen debe ser > 0.'); return false; }
-    if (rate <= 0) { toast('Tasa debe ser > 0.'); return false; }
+    if (!fromAcc) { _ultimoErrorCapital = 'Cuenta origen no encontrada.'; toast(_ultimoErrorCapital); return false; }
+    if (!toAcc) { _ultimoErrorCapital = 'Cuenta destino no encontrada.'; toast(_ultimoErrorCapital); return false; }
+    if (fromAmount <= 0) { _ultimoErrorCapital = 'Monto origen debe ser > 0.'; toast(_ultimoErrorCapital); return false; }
+    if (rate <= 0) { _ultimoErrorCapital = 'Tasa debe ser > 0.'; toast(_ultimoErrorCapital); return false; }
     var fromBal = eng.accountBalance(S.ledger, fromId);
     if (fromAmount > fromBal.native + 1e-9) {
-      toast('⚠️ Saldo insuficiente: ' + fromAcc.name + ' tiene ' + fmtMoney(fromBal.native, fromAcc.currency) + ', intentas convertir ' + fmtMoney(fromAmount, fromAcc.currency));
+      _ultimoErrorCapital = '⚠️ Saldo insuficiente: ' + fromAcc.name + ' tiene ' + fmtMoney(fromBal.native, fromAcc.currency) + ', intentas convertir ' + fmtMoney(fromAmount, fromAcc.currency);
+      toast(_ultimoErrorCapital);
       return false;
     }
     var delivered = fromAmount * rate;
@@ -3762,8 +3814,10 @@
         ? 'Transferencia de ' + curOut + ' a ' + curIn + ' registrada.'
         : 'Conversión de ' + curOut + ' a ' + curIn + ' registrada.');
       afterLedgerMutation();
+      _ultimoErrorCapital = '';
       return true;
     } catch (e) {
+      _ultimoErrorCapital = e.message;
       toast('No se pudo registrar: ' + e.message);
       return false;
     }
@@ -4039,20 +4093,22 @@
       formContrib.dataset.bound = '1';
       formContrib.addEventListener('submit', function (ev) {
         ev.preventDefault();
+        _ultimoErrorCapital = '';
         var msgEl = el('contrib-msg');
         var accountId = el('contrib-cuenta') && el('contrib-cuenta').value;
         var amount = parseFloat(el('contrib-monto') && el('contrib-monto').value);
         var origin = (el('contrib-origen') && el('contrib-origen').value) || '';
         var rate = parseFloat(el('contrib-tasa') && el('contrib-tasa').value);
         var date = el('contrib-fecha') && el('contrib-fecha').value;
-        if (!accountId) { msgEl.textContent = 'Elegí una cuenta destino.'; return; }
-        if (!Number.isFinite(amount) || amount <= 0) { msgEl.textContent = 'Monto debe ser un número > 0.'; return; }
-        if (!date) { msgEl.textContent = 'Fecha inválida.'; return; }
+        if (!accountId) { _ultimoErrorCapital = 'Elegí una cuenta destino.'; msgEl.textContent = _ultimoErrorCapital; avisoErrorCapital(); return; }
+        if (!Number.isFinite(amount) || amount <= 0) { _ultimoErrorCapital = 'Monto debe ser un número > 0.'; msgEl.textContent = _ultimoErrorCapital; avisoErrorCapital(); return; }
+        if (!date) { _ultimoErrorCapital = 'Fecha inválida.'; msgEl.textContent = _ultimoErrorCapital; avisoErrorCapital(); return; }
         rate = Number.isFinite(rate) && rate > 0 ? rate : undefined;
         if (createContribution(accountId, amount, origin, rate, date, leerAmbito('contrib-ambito'))) {
           hideAllDialogs();
         } else {
           msgEl.textContent = 'Error al registrar. Revisá los datos.';
+          avisoErrorCapital();
         }
       });
     }
@@ -4063,20 +4119,22 @@
       formWithdraw.dataset.bound = '1';
       formWithdraw.addEventListener('submit', function (ev) {
         ev.preventDefault();
+        _ultimoErrorCapital = '';
         var msgEl = el('withdraw-msg');
         var accountId = el('withdraw-cuenta') && el('withdraw-cuenta').value;
         var amount = parseFloat(el('withdraw-monto') && el('withdraw-monto').value);
         var destination = (el('withdraw-destino') && el('withdraw-destino').value) || '';
         var rate = parseFloat(el('withdraw-tasa') && el('withdraw-tasa').value);
         var date = el('withdraw-fecha') && el('withdraw-fecha').value;
-        if (!accountId) { msgEl.textContent = 'Elegí una cuenta origen.'; return; }
-        if (!Number.isFinite(amount) || amount <= 0) { msgEl.textContent = 'Monto debe ser un número > 0.'; return; }
-        if (!date) { msgEl.textContent = 'Fecha inválida.'; return; }
+        if (!accountId) { _ultimoErrorCapital = 'Elegí una cuenta origen.'; msgEl.textContent = _ultimoErrorCapital; avisoErrorCapital(); return; }
+        if (!Number.isFinite(amount) || amount <= 0) { _ultimoErrorCapital = 'Monto debe ser un número > 0.'; msgEl.textContent = _ultimoErrorCapital; avisoErrorCapital(); return; }
+        if (!date) { _ultimoErrorCapital = 'Fecha inválida.'; msgEl.textContent = _ultimoErrorCapital; avisoErrorCapital(); return; }
         rate = Number.isFinite(rate) && rate > 0 ? rate : undefined;
         if (createWithdrawal(accountId, amount, destination, rate, date, leerAmbito('withdraw-ambito'))) {
           hideAllDialogs();
         } else {
           msgEl.textContent = 'Error al registrar. Revisá los datos (posible saldo insuficiente).';
+          avisoErrorCapital();
         }
       });
       // Live balance display on account change
@@ -4091,6 +4149,7 @@
       formConvert.dataset.bound = '1';
       formConvert.addEventListener('submit', function (ev) {
         ev.preventDefault();
+        _ultimoErrorCapital = '';
         var msgEl = el('convert-msg');
         var fromId = el('convert-cuenta-from') && el('convert-cuenta-from').value;
         var toId = el('convert-cuenta-to') && el('convert-cuenta-to').value;
@@ -4099,15 +4158,16 @@
         var manualTo = parseFloat(el('convert-monto-to') && el('convert-monto-to').value);
         var nota = (el('convert-nota') && el('convert-nota').value) || '';
         var date = el('convert-fecha') && el('convert-fecha').value;
-        if (!fromId || !toId) { msgEl.textContent = 'Elegí ambas cuentas.'; return; }
-        if (fromId === toId) { msgEl.textContent = 'Las cuentas origen y destino deben ser distintas.'; return; }
-        if (!Number.isFinite(fromAmount) || fromAmount <= 0) { msgEl.textContent = 'Monto origen debe ser > 0.'; return; }
-        if (!Number.isFinite(rate) || rate <= 0) { msgEl.textContent = 'Tasa debe ser un número > 0.'; return; }
-        if (!date) { msgEl.textContent = 'Fecha inválida.'; return; }
+        if (!fromId || !toId) { _ultimoErrorCapital = 'Elegí ambas cuentas.'; msgEl.textContent = _ultimoErrorCapital; avisoErrorCapital(); return; }
+        if (fromId === toId) { _ultimoErrorCapital = 'Las cuentas origen y destino deben ser distintas.'; msgEl.textContent = _ultimoErrorCapital; avisoErrorCapital(); return; }
+        if (!Number.isFinite(fromAmount) || fromAmount <= 0) { _ultimoErrorCapital = 'Monto origen debe ser > 0.'; msgEl.textContent = _ultimoErrorCapital; avisoErrorCapital(); return; }
+        if (!Number.isFinite(rate) || rate <= 0) { _ultimoErrorCapital = 'Tasa debe ser un número > 0.'; msgEl.textContent = _ultimoErrorCapital; avisoErrorCapital(); return; }
+        if (!date) { _ultimoErrorCapital = 'Fecha inválida.'; msgEl.textContent = _ultimoErrorCapital; avisoErrorCapital(); return; }
         if (createExchange(fromId, toId, fromAmount, rate, date, leerAmbito('conv-ambito'))) {
           hideAllDialogs();
         } else {
           msgEl.textContent = 'Error al registrar. Revisá los datos.';
+          avisoErrorCapital();
         }
       });
       // Auto-calculate delivered amount on rate change
