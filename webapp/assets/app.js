@@ -4689,25 +4689,31 @@
   }
   CT.renderPrestamos = renderPrestamos;
 
-  /* Cuentas desde las que puede salir dinero: no archivadas y con saldo nativo > 0
-   * (mismo criterio que «Compensar descubierto»). */
-  function cuentasConSaldo() {
+  /* Cuentas de UNA moneda desde las que puede salir dinero: no archivadas, de esa
+   * moneda y con saldo nativo > 0 (mismo criterio que «Compensar descubierto», pero
+   * sin convertir nada: un préstamo sale de una cuenta de SU moneda). */
+  function cuentasConSaldoDeMoneda(moneda) {
     const eng = globalThis.CTEngine;
     return S.ledger.accounts.filter(function (a) {
       if (a.archived) return false;
+      if (a.currency !== moneda) return false;
       const bal = eng.accountBalance(S.ledger, a.id);
       return !!bal && bal.native > 1e-9;
     });
   }
 
-  function llenarCuentasConSaldo(selId) {
+  /* Reconstruye el selector con las cuentas de `moneda` con saldo (orden del libro).
+   * Conserva la cuenta elegida si sigue en la lista; si no, selecciona la primera. */
+  function llenarCuentasConSaldo(selId, moneda) {
     const sel = el(selId);
     if (!sel) return;
-    const cuentas = cuentasConSaldo();
+    const previa = sel.value;
+    const cuentas = cuentasConSaldoDeMoneda(moneda);
     sel.innerHTML = cuentas.map(function (a) {
       return '<option value="' + esc(a.id) + '">' + esc(a.name) + ' (' + esc(a.currency) + ')</option>';
-    }).join('') || '<option value="">— sin cuentas con saldo —</option>';
-    if (cuentas.length) sel.value = cuentas[0].id;
+    }).join('') || '<option value="">— sin cuentas ' + esc(moneda) + ' con saldo —</option>';
+    const sigue = cuentas.filter(function (a) { return a.id === previa; })[0];
+    sel.value = sigue ? sigue.id : (cuentas[0] ? cuentas[0].id : '');
   }
 
   /* Primera divisa distinta de USD con tasa publicada: la moneda por defecto del
@@ -4738,9 +4744,18 @@
     tasa.value = rate != null ? String(rate) : '';
   }
 
+  /* Moneda en la que se contrata el préstamo: el tipo A se debe en USD (la moneda se
+   * oculta y queda fija en USD); el tipo B, en la del selector #pr-moneda. */
+  function monedaDePrestamo() {
+    const tipo = (el('pr-tipo') && el('pr-tipo').value) === 'B' ? 'B' : 'A';
+    if (tipo === 'A') return 'USD';
+    return String((el('pr-moneda') && el('pr-moneda').value) || 'USD');
+  }
+
   /* Tipo A: la deuda es fija en USD (la moneda se oculta y queda en USD, porque en A
    * se presta en USD). Tipo B: se debe en la moneda elegida y se revalúa a la tasa de
-   * hoy, así que moneda y tasa de origen se muestran. */
+   * hoy, así que moneda y tasa de origen se muestran. El selector de cuenta se
+   * reconstruye siempre: solo ofrece cuentas de la moneda del préstamo. */
   function aplicarTipoPrestamo(tipoValor) {
     const esB = tipoValor === 'B';
     const campoTasa = el('pr-tasa-campo');
@@ -4754,46 +4769,50 @@
       else if (selMoneda.value === 'USD') selMoneda.value = monedaAbiertaPorDefecto();
     }
     prefillTasaPrestamo();
+    llenarCuentasConSaldo('pr-cuenta', monedaDePrestamo());
     actualizarResumenPrestamo();
   }
 
   /* Lectura del formulario y cifras derivadas: la comparten el resumen (que pinta y
    * habilita «Crear prestamo») y el propio «Crear prestamo» (que vuelve a validar),
    * así pantalla y registro no pueden discrepar.
-   *   usdSale    = USD que salen HOY de la cuenta (al cambio de mercado de la moneda)
-   *   montoNativo= importe REAL que sale de la cuenta, en SU moneda (mismo monto si
-   *                la cuenta está en la moneda del préstamo; si no, convertido)
-   *   usdDeuda   = valor de la deuda a la tasa de ORIGEN (lo que el préstamo vale
-   *                para ti): en tipo A es el `monto`; en B, `monto / tasaOrigen` */
+   *   montoNativo = importe REAL que sale de la cuenta, en SU moneda: la cuenta es
+   *                 SIEMPRE de la moneda del préstamo, así que es el mismo `monto`
+   *                 (no hay ninguna conversión)
+   *   usdDeuda    = valor de la deuda a la tasa de ORIGEN (lo que el préstamo vale
+   *                 para ti): en tipo A es el `monto`; en B, `monto / tasaOrigen`
+   *   sinTasa     = la moneda del préstamo no tiene tasa publicada hoy: el asiento
+   *                 no se puede valorar, así que no se puede registrar
+   *   hayCuentas  = hay alguna cuenta de esa moneda con saldo para prestar */
   function leerNuevoPrestamo() {
     const eng = globalThis.CTEngine;
     const persona = String((el('pr-persona') && el('pr-persona').value) || '').trim();
     const tipo = (el('pr-tipo') && el('pr-tipo').value) === 'B' ? 'B' : 'A';
-    const moneda = tipo === 'A' ? 'USD' : String((el('pr-moneda') && el('pr-moneda').value) || 'USD');
+    const moneda = monedaDePrestamo();
     const monto = parseNumInput(el('pr-monto') ? el('pr-monto').value : '');
     const tasaOrigen = tipo === 'A' ? 1 : parseNumInput(el('pr-tasa') ? el('pr-tasa').value : '');
     const cuentaId = el('pr-cuenta') ? el('pr-cuenta').value : '';
     const cuenta = cuentaId ? eng.accountById(S.ledger, cuentaId) : null;
     const fecha = (el('pr-fecha') && el('pr-fecha').value) || todayISO();
     const rateMoneda = moneda === 'USD' ? 1 : (S.fx ? S.fx.unitsPerUsd[moneda] : null);
-    const rateCuenta = cuenta ? (cuenta.currency === 'USD' ? 1 : (S.fx ? S.fx.unitsPerUsd[cuenta.currency] : null)) : null;
+    const sinTasa = rateMoneda == null;
+    // La cuenta tiene que ser de la MISMA moneda que el préstamo (se revalida aquí
+    // aunque el selector ya la filtre: manipular el DOM no puede grabar otra divisa).
+    const cuentaValida = !!cuenta && cuenta.currency === moneda;
     const montoOk = Number.isFinite(monto) && monto > 0;
     const tasaOk = tipo === 'A' || (Number.isFinite(tasaOrigen) && tasaOrigen > 0);
-    const usdSale = (montoOk && rateMoneda != null)
-      ? (moneda === 'USD' ? monto : monto / rateMoneda)
-      : null;
-    const montoNativo = (usdSale != null && rateCuenta != null && cuenta)
-      ? (cuenta.currency === moneda ? monto : Math.round(usdSale * rateCuenta * 100) / 100)
-      : null;
     const usdDeuda = (montoOk && tasaOk) ? (tipo === 'A' ? monto : monto / tasaOrigen) : null;
-    const saldo = cuenta ? eng.accountBalance(S.ledger, cuenta.id) : null;
-    const saldoUsd = (saldo && rateCuenta != null) ? saldo.native / rateCuenta : null;
-    const saldoInsuficiente = usdSale != null && saldoUsd != null && usdSale > saldoUsd + 1e-9;
+    const saldo = cuentaValida ? eng.accountBalance(S.ledger, cuenta.id) : null;
+    const saldoNativo = saldo ? saldo.native : null;
+    const saldoInsuficiente = !!(montoOk && saldoNativo != null && monto > saldoNativo + 1e-9);
+    const hayCuentas = cuentasConSaldoDeMoneda(moneda).length > 0;
     return {
       persona: persona, tipo: tipo, moneda: moneda, monto: monto, tasaOrigen: tasaOrigen,
-      cuenta: cuenta, fecha: fecha, montoNativo: montoNativo, usdDeuda: usdDeuda,
-      saldoUsd: saldoUsd, saldoInsuficiente: saldoInsuficiente,
-      valido: !!persona && montoOk && tasaOk && !!cuenta && montoNativo != null && !saldoInsuficiente
+      cuenta: cuentaValida ? cuenta : null, fecha: fecha, montoNativo: montoOk ? monto : null,
+      usdDeuda: usdDeuda, saldoNativo: saldoNativo, saldoInsuficiente: saldoInsuficiente,
+      sinTasa: sinTasa, hayCuentas: hayCuentas,
+      valido: !!persona && montoOk && tasaOk && cuentaValida && !saldoInsuficiente &&
+        !sinTasa && hayCuentas
     };
   }
 
@@ -4811,17 +4830,24 @@
     } else {
       html += '<p class="muted hint">Elegí el monto' + (d.tipo === 'B' ? ' y la tasa de origen' : '') + '.</p>';
     }
-    if (d.saldoInsuficiente) {
+    // Un solo aviso, el que bloquea: sin tasa no hay valoración posible; sin cuentas
+    // de la moneda no hay de dónde sacar el dinero; con cuenta, el saldo nativo manda.
+    if (d.sinTasa) {
+      html += '<p class="neg">⚠ Sin tasa publicada para ' + esc(d.moneda) +
+        ': el préstamo no se puede registrar.</p>';
+    } else if (!d.hayCuentas) {
+      html += '<p class="neg">⚠ No hay cuentas ' + esc(d.moneda) + ' con saldo para prestar.</p>';
+    } else if (d.saldoInsuficiente) {
       html += '<p class="neg">⚠ La cuenta elegida no tiene saldo suficiente (tiene ' +
-        esc(fmtUsd(d.saldoUsd)) + ').</p>';
+        esc(fmtMoney(d.saldoNativo, d.moneda)) + ').</p>';
     }
     holder.innerHTML = html;
     if (ok) ok.disabled = !d.valido;
   }
 
   /* Abre «Nuevo prestamo»: tipo A (deuda fija en USD) por defecto, fecha de hoy,
-   * cuentas no archivadas con saldo y el resumen en vivo. Mismo patrón de overlay que
-   * el resto de modales; cerrar o cancelar no deja rastro en el libro. */
+   * cuentas de la moneda del préstamo con saldo y el resumen en vivo. Mismo patrón de
+   * overlay que el resto de modales; cerrar o cancelar no deja rastro en el libro. */
   function abrirNuevoPrestamo() {
     const dialog = el('dialog-prestamo');
     if (!dialog || !S.ledger) return;
@@ -4835,7 +4861,6 @@
     const fecha = el('pr-fecha');
     if (fecha) fecha.value = todayISO();
     llenarMonedasPrestamo();
-    llenarCuentasConSaldo('pr-cuenta');
     aplicarTipoPrestamo('A');
     dialog.hidden = false;
     const overlay = el('modal-overlay');
@@ -4857,17 +4882,19 @@
    * `monto` de `meta.prestamo` es la DEUDA (USD en tipo A, moneda nativa en tipo B);
    * `out.amount` es el importe REAL que sale de la cuenta, en su moneda, y
    * `out.rateAt` la tasa de mercado de hoy de esa moneda (lo que el motor valora).
+   * La cuenta es de la moneda del préstamo, así que el importe que sale y la deuda
+   * del tipo B son el mismo número: no hay conversión de por medio.
    * Si el motor rechaza el asiento, el modal queda abierto para corregir. */
   function confirmarNuevoPrestamo() {
     const eng = globalThis.CTEngine;
     const d = leerNuevoPrestamo();
     if (!d.valido) { toast('Revisá el nombre, el monto, la tasa y el saldo de la cuenta.'); return; }
-    const rateCuenta = d.cuenta.currency === 'USD' ? 1 : S.fx.unitsPerUsd[d.cuenta.currency];
+    const rateAt = d.moneda === 'USD' ? 1 : S.fx.unitsPerUsd[d.moneda];
     try {
       eng.appendMovement(S.ledger, {
         date: d.fecha,
         type: 'withdrawal',
-        out: { account: d.cuenta.id, currency: d.cuenta.currency, amount: d.montoNativo, rateAt: rateCuenta },
+        out: { account: d.cuenta.id, currency: d.moneda, amount: d.montoNativo, rateAt: rateAt },
         note: 'Prestamo a ' + d.persona,
         meta: {
           person: d.persona,
@@ -4897,15 +4924,15 @@
     return lista.filter(function (p) { return p.id === prestamoId; })[0] || null;
   }
 
-  /* Prellenado de «Cobrar prestamo»: el pendiente en USD se convierte a la moneda de
-   * la cuenta de entrada con la tasa de hoy (la que se escribe en `in.rateAt`) y esa
-   * tasa queda editable. Se recalcula al cambiar de cuenta, no al editar la tasa. */
+  /* Prellenado de «Cobrar prestamo»: el pendiente en USD se lleva a la moneda DEL
+   * PRÉSTAMO con la tasa de hoy de esa moneda (la que se escribe en `in.rateAt`) y
+   * esa tasa queda editable. La cuenta de entrada es siempre de esa moneda, así que
+   * no hay cambio de divisa oculto. Se recalcula al cambiar de cuenta, no al editar
+   * la tasa. */
   function prefillCobroMonto() {
     const p = cobroSesion ? prestamoPorId(cobroSesion.prestamoId) : null;
-    const cuentaId = el('co-cuenta') ? el('co-cuenta').value : '';
-    const cuenta = (p && cuentaId) ? globalThis.CTEngine.accountById(S.ledger, cuentaId) : null;
-    const rate = (cuenta && S.fx)
-      ? (cuenta.currency === 'USD' ? 1 : S.fx.unitsPerUsd[cuenta.currency])
+    const rate = (p && S.fx)
+      ? (p.moneda === 'USD' ? 1 : S.fx.unitsPerUsd[p.moneda])
       : null;
     const tasa = el('co-tasa');
     if (tasa) tasa.value = rate != null ? String(rate) : '';
@@ -4918,6 +4945,9 @@
     actualizarResumenCobro();
   }
 
+  /* Lectura del cobro: la cuenta es obligatoria y de la MISMA moneda del préstamo
+   * (se revalida aunque el selector ya la filtre), `usdCobrado = monto / tasa` y
+   * `hayCuentas` dice si hay alguna cuenta de esa moneda donde recibir el dinero. */
   function leerCobro() {
     if (!cobroSesion) return null;
     const p = prestamoPorId(cobroSesion.prestamoId);
@@ -4925,6 +4955,7 @@
     const eng = globalThis.CTEngine;
     const cuentaId = el('co-cuenta') ? el('co-cuenta').value : '';
     const cuenta = cuentaId ? eng.accountById(S.ledger, cuentaId) : null;
+    const cuentaValida = !!cuenta && cuenta.currency === p.moneda;
     const monto = parseNumInput(el('co-monto') ? el('co-monto').value : '');
     const tasa = parseNumInput(el('co-tasa') ? el('co-tasa').value : '');
     const fecha = (el('co-fecha') && el('co-fecha').value) || todayISO();
@@ -4932,10 +4963,13 @@
     const usdCobrado = (Number.isFinite(monto) && monto > 0 && tasaOk) ? monto / tasa : null;
     // Mismo cálculo que el motor tras el cobro: pendiente = usdHoy − cobrado.
     const pendienteTras = (usdCobrado != null && p.pendienteUsd != null) ? p.pendienteUsd - usdCobrado : null;
+    const hayCuentas = S.ledger.accounts.some(function (a) {
+      return !a.archived && a.currency === p.moneda;
+    });
     return {
-      p: p, cuenta: cuenta, monto: monto, tasa: tasa, fecha: fecha,
-      usdCobrado: usdCobrado, pendienteTras: pendienteTras,
-      valido: !!cuenta && Number.isFinite(monto) && monto > 0 && tasaOk
+      p: p, cuenta: cuentaValida ? cuenta : null, monto: monto, tasa: tasa, fecha: fecha,
+      usdCobrado: usdCobrado, pendienteTras: pendienteTras, hayCuentas: hayCuentas,
+      valido: cuentaValida && Number.isFinite(monto) && monto > 0 && tasaOk
     };
   }
 
@@ -4944,7 +4978,7 @@
     const ok = el('co-ok');
     const etiquetaMoneda = el('co-monto-moneda');
     const d = leerCobro();
-    if (etiquetaMoneda) etiquetaMoneda.textContent = d && d.cuenta ? '(' + d.cuenta.currency + ')' : '';
+    if (etiquetaMoneda) etiquetaMoneda.textContent = d && d.p ? '(' + d.p.moneda + ')' : '';
     if (!holder) return;
     if (!d) {
       holder.innerHTML = '<p class="muted hint">Sin prestamo en sesión.</p>';
@@ -4955,15 +4989,23 @@
       return '<div class="rowline"><span class="name">' + esc(etiqueta) + '</span>' +
         '<span class="val num">' + esc(valor) + '</span></div>';
     };
-    holder.innerHTML =
-      linea('Cobras', fmtMoney(d.monto, d.cuenta ? d.cuenta.currency : null) + ' = ' + fmtUsd(d.usdCobrado)) +
-      linea('Pendiente tras el cobro', fmtUsd(d.pendienteTras));
+    // Al prellenar el pendiente completo el resto puede quedar en -1e-16: se pinta
+    // 0,00 en vez de «US$ -0,0000» (solo presentación; el cálculo no cambia).
+    const pendienteMostrado = (d.pendienteTras != null && Math.abs(d.pendienteTras) < 0.005)
+      ? 0
+      : d.pendienteTras;
+    let html = linea('Cobras', fmtMoney(d.monto, d.p.moneda) + ' = ' + fmtUsd(d.usdCobrado)) +
+      linea('Pendiente tras el cobro', fmtUsd(pendienteMostrado));
+    if (!d.hayCuentas) {
+      html += '<p class="neg">⚠ No hay cuentas ' + esc(d.p.moneda) + ' para recibir el cobro.</p>';
+    }
+    holder.innerHTML = html;
     if (ok) ok.disabled = !d.valido;
   }
 
-  /* Abre «Cobrar prestamo»: entra el dinero en la cuenta elegida (por defecto, una de
-   * la moneda del préstamo si existe), monto = pendiente convertido a esa moneda y la
-   * tasa de hoy editable. Solo se ofrecen préstamos pendientes. */
+  /* Abre «Cobrar prestamo»: entra el dinero en una cuenta de la MONEDA DEL PRÉSTAMO
+   * (la primera de la lista), monto = pendiente llevado a esa moneda y la tasa de hoy
+   * editable. Solo se ofrecen préstamos pendientes. */
   function abrirCobro(prestamoId) {
     const dialog = el('dialog-cobro');
     if (!dialog || !S.ledger) return;
@@ -4978,13 +5020,14 @@
         ' · pendiente ' + esc(fmtUsd(p.pendienteUsd));
     }
     const sel = el('co-cuenta');
-    const cuentas = S.ledger.accounts.filter(function (a) { return !a.archived; });
+    const cuentas = S.ledger.accounts.filter(function (a) {
+      return !a.archived && a.currency === p.moneda;
+    });
     if (sel) {
       sel.innerHTML = cuentas.map(function (a) {
         return '<option value="' + esc(a.id) + '">' + esc(a.name) + ' (' + esc(a.currency) + ')</option>';
-      }).join('') || '<option value="">— sin cuentas —</option>';
-      const misma = cuentas.filter(function (a) { return a.currency === p.moneda; })[0];
-      sel.value = misma ? misma.id : (cuentas[0] ? cuentas[0].id : '');
+      }).join('') || '<option value="">— sin cuentas ' + esc(p.moneda) + ' —</option>';
+      sel.value = cuentas[0] ? cuentas[0].id : '';
     }
     const fecha = el('co-fecha');
     if (fecha) fecha.value = todayISO();
@@ -5006,8 +5049,8 @@
 
   /* «Cobrar»: registra UN movimiento `contribution` con `meta.concepto='cobro'` y el
    * `prestamoId` del préstamo (el motor lo aplica como devolución, admitiendo cobros
-   * parciales). El monto va en la moneda de la cuenta que recibe y `in.rateAt` es la
-   * tasa de hoy que el usuario confirmó. */
+   * parciales). El monto va en la moneda del préstamo (la misma de la cuenta que
+   * recibe) y `in.rateAt` es la tasa de hoy que el usuario confirmó. */
   function confirmarCobro() {
     const eng = globalThis.CTEngine;
     const d = leerCobro();
@@ -5017,7 +5060,7 @@
       eng.appendMovement(S.ledger, {
         date: d.fecha,
         type: 'contribution',
-        in: { account: d.cuenta.id, currency: d.cuenta.currency, amount: d.monto, rateAt: d.tasa },
+        in: { account: d.cuenta.id, currency: d.p.moneda, amount: d.monto, rateAt: d.tasa },
         note: 'Cobro de prestamo de ' + d.p.persona,
         meta: { person: d.p.persona, concepto: 'cobro', prestamoId: d.p.id }
       });
@@ -5027,7 +5070,7 @@
       return;
     }
     const persona = d.p.persona;
-    const cobrado = fmtMoney(d.monto, d.cuenta.currency);
+    const cobrado = fmtMoney(d.monto, d.p.moneda);
     const usd = fmtUsd(d.usdCobrado);
     cerrarCobro();
     afterLedgerMutation();
@@ -5061,6 +5104,7 @@
       moneda.dataset.bound = '1';
       moneda.addEventListener('change', function () {
         prefillTasaPrestamo();
+        llenarCuentasConSaldo('pr-cuenta', monedaDePrestamo());
         actualizarResumenPrestamo();
       });
     }
