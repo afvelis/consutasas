@@ -6108,7 +6108,9 @@
               eng.appendMovement(S.ledger, reversal);
               eng.save(S.ledger);
               toast('Reversa de #' + seq + ' registrada (movimiento #' + reversal.seq + ').');
-              renderHistorico();
+              // La reversa puede añadir/cambiar alertas de integridad (pata sin cuenta):
+              // mismo refresco global que cualquier otra mutación del libro.
+              afterLedgerMutation();
             }
           } catch (e) {
             toast('No se pudo registrar reversa: ' + e.message);
@@ -6155,6 +6157,9 @@
           globalThis.CTEngine.save(S.ledger);
           toast('Periodo ' + monthLabel(periodo) + ' cerrado.');
           renderHistorico();
+          // El aviso «<mes> no está cerrado» vive en la banda global: se repinta
+          // aquí sin abrir/cerrar modales (el de alertas, si está abierto, se queda).
+          renderAlertasCuentas();
         } catch (e) { toast('No se pudo cerrar: ' + e.message); }
       });
     }
