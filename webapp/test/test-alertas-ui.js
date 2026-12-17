@@ -152,6 +152,9 @@ documentStub.body.appendChild = () => {};
 documentStub.getElementById('dialog-alertas').hidden = true;
 documentStub.getElementById('dialog-confirm').hidden = true;
 documentStub.getElementById('dialog-capital-wrap').hidden = true;
+/* closeConfirmAction() preserva overlay si #dialog-confirm-op (que abre el aviso
+ * encima) sigue visible: el stub debe reflejar que nace oculto. */
+documentStub.getElementById('dialog-confirm-op').hidden = true;
 
 const mkStore = () => {
   const m = new Map();

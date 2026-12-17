@@ -2353,6 +2353,9 @@
   var _lastQuote = null; // quote actual para recalcular
   var _confirmOrigin = null; // currencyIn original
   var _confirmDest = null; // currencyOut original
+  // Registro en curso: un segundo clic en «Confirmar y registrar» (doble clic) no
+  // debe producir un segundo movimiento ni un toast de error.
+  var _registrandoConfirm = false;
   // Foto de las cuentas seleccionadas en el formulario al abrir el modal de
   // confirmación. Mientras el diálogo está abierto un auto-refresh puede
   // repoblar los selects; la operación debe salir de las cuentas que el usuario
@@ -2465,6 +2468,31 @@
     document.body.classList.remove('modal-open');
   }
 
+  /* Motivo legible de un importe rechazado del modal de confirmación. `label` es el
+   * rótulo visible del campo («Cliente deposita» / «Tú entregas»); devuelve '' si el
+   * valor sirve (número finito > 0). */
+  function motivoImporteInvalido(label, raw) {
+    const n = parseNumInput(raw);
+    if (!Number.isFinite(n)) {
+      return '«' + label + '» está vacío o no es un número. Escribe un monto mayor que cero.';
+    }
+    if (n <= 0) return '«' + label + '» debe ser mayor que cero.';
+    return '';
+  }
+
+  /* Estado de error del modal de confirmación: el motivo queda en #confirm-msg y el
+   * desglose se sustituye por el aviso, para que las cifras del quote anterior no
+   * sigan a la vista de un monto que ya no se puede registrar. */
+  function renderConfirmInvalido(motivo) {
+    const msg = el('confirm-msg');
+    if (msg) { msg.textContent = motivo; msg.className = 'warnline'; }
+    const bd = el('confirm-breakdown');
+    if (bd) {
+      bd.innerHTML = '<p class="warnline">⚠ Monto inválido: ' + esc(motivo) +
+        ' El desglose se recalcula cuando el monto es válido.</p>';
+    }
+  }
+
   function renderConfirmBreakdown(q, c) {
     const bd = el('confirm-breakdown');
     if (!bd) return;
@@ -2523,25 +2551,27 @@
       const inp = el(id);
       if (!inp || inp.dataset.bound) return;
       inp.dataset.bound = '1';
+      const label = id === 'confirm-deposit' ? 'Cliente deposita' : 'Tú entregas';
       inp.addEventListener('input', function () {
         if (!S.pairKey || !S.ledger || !S.fx) return;
         const q = _lastQuote;
         if (!q || !q.ok) return;
         const c = currenciesInPlay();
         if (!c) return;
+        // El aviso se limpia aquí; el repintado de error no depende de que
+        // #confirm-msg exista (lo hace renderConfirmInvalido).
         const msg = el('confirm-msg');
-        if (!msg) return;
-        msg.textContent = '';
+        if (msg) { msg.textContent = ''; msg.className = 'muted hint'; }
 
         if (id === 'confirm-deposit' && inp.value !== lastDeposit) {
           lastDeposit = inp.value;
           lastDelivered = '';
           // Recalcular delivered: deposit fijo, delivered se calcula
-          const nv = parseNumInput(inp.value);
-          if (!Number.isFinite(nv) || nv <= 0) { if (msg) msg.textContent = 'Monto inválido.'; return; }
-          const rq = recalcQuote('deposit', nv);
+          const motivo = motivoImporteInvalido(label, inp.value);
+          if (motivo) { renderConfirmInvalido(motivo); return; }
+          const rq = recalcQuote('deposit', parseNumInput(inp.value));
           if (!rq || !rq.ok) {
-            if (msg) msg.textContent = rq ? (rq.error || 'Error al recalcular.') : 'No se puede recalcular.';
+            renderConfirmInvalido(rq ? (rq.error || 'Error al recalcular.') : 'No se puede recalcular.');
             return;
           }
           lastDelivered = String(rq.delivered);
@@ -2551,11 +2581,11 @@
           lastDelivered = inp.value;
           lastDeposit = '';
           // Recalcular deposit: target fijo, deposit se calcula (reversed)
-          const nv = parseNumInput(inp.value);
-          if (!Number.isFinite(nv) || nv <= 0) { if (msg) msg.textContent = 'Monto inválido.'; return; }
-          const rq = recalcQuote('delivered', nv);
+          const motivo = motivoImporteInvalido(label, inp.value);
+          if (motivo) { renderConfirmInvalido(motivo); return; }
+          const rq = recalcQuote('delivered', parseNumInput(inp.value));
           if (!rq || !rq.ok) {
-            if (msg) msg.textContent = rq ? (rq.error || 'Error al recalcular.') : 'No se puede recalcular.';
+            renderConfirmInvalido(rq ? (rq.error || 'Error al recalcular.') : 'No se puede recalcular.');
             return;
           }
           lastDeposit = String(rq.deposit);
@@ -2571,6 +2601,10 @@
    * en el diálogo de confirmación (que pueden haber sido recalculados).
    */
   function confirmarOperacion() {
+    // Anti doble clic: con el diálogo ya cerrado (el primer clic registró) o un
+    // registro en curso no hay nada que confirmar, y tampoco es un error del usuario.
+    const opDialog = el('dialog-confirm-op');
+    if (!opDialog || opDialog.hidden || _registrandoConfirm) return;
     const q = _lastQuote;
     if (!q || !q.ok) { toast('No hay cotización válida para registrar.'); return; }
     const c = currenciesInPlay();
@@ -2590,9 +2624,14 @@
     // ≤ 0 también se rechaza: recalcQuote() lo rechaza, pero el request llegaría
     // al motor y recotizaría con el monto de referencia → se registraría un
     // movimiento con importes distintos a los mostrados en el diálogo.
-    if (!Number.isFinite(finalDeposit) || finalDeposit <= 0 ||
-        !Number.isFinite(finalDelivered) || finalDelivered <= 0) {
-      toast('Monto del diálogo inválido: «Cliente deposita» y «Tú entregas» deben ser mayores que cero.');
+    // El aviso visible es el modal de alerta de la app (un toast quedaría tapado
+    // por el overlay del diálogo, que sigue abierto para que el usuario corrija).
+    const motivos = [
+      motivoImporteInvalido('Cliente deposita', depositInput.value),
+      motivoImporteInvalido('Tú entregas', deliveredInput.value)
+    ].filter(Boolean).join(' ');
+    if (motivos) {
+      showMessageAction({ title: 'Monto inválido', message: motivos, okLabel: 'Entendido', danger: true });
       return;
     }
 
@@ -2704,6 +2743,11 @@
     // Sin casilla marcada no hay tercero y el nombre no se guarda.
     req.terceroNombre = terceroOn() ? (terceroNombre || 'Chiqui') : '';
 
+    // Botón deshabilitado mientras se registra: el finally lo restaura también en el
+    // camino de error, que deja el diálogo abierto para reintentar.
+    const okBtn = el('confirm-ok');
+    _registrandoConfirm = true;
+    if (okBtn) okBtn.disabled = true;
     try {
       const r = globalThis.CTEngine.executeCase(execState, fx, req);
       globalThis.CTEngine.save(S.ledger);
@@ -2717,6 +2761,9 @@
       renderResultado();
     } catch (e) {
       toast('No se pudo registrar: ' + e.message);
+    } finally {
+      _registrandoConfirm = false;
+      if (okBtn) okBtn.disabled = false;
     }
   }
   CT.confirmarOperacion = confirmarOperacion;
@@ -2997,13 +3044,16 @@
   CT.showMessageAction = showMessageAction;
 
   /** Cierra el modal sin ejecutar la acción pendiente. Si el modal amplio de capital
-   * (#dialog-capital-wrap) sigue abierto debajo (el aviso de error se abre encima), no
-   * quita overlay ni body.modal-open: el capital modal debe seguir atenuado y bloqueado. */
+   * (#dialog-capital-wrap) o el diálogo de confirmación de operación
+   * (#dialog-confirm-op, sobre el que este aviso se abre encima) siguen abiertos
+   * debajo, no quita overlay ni body.modal-open: deben seguir atenuados y bloqueados. */
   function closeConfirmAction() {
     var dialog = el('dialog-confirm');
     if (dialog) dialog.hidden = true;
     var capitalWrap = el('dialog-capital-wrap');
-    if (!capitalWrap || capitalWrap.hidden) {
+    var opDialog = el('dialog-confirm-op');
+    var quedaModalAbierto = (capitalWrap && !capitalWrap.hidden) || (opDialog && !opDialog.hidden);
+    if (!quedaModalAbierto) {
       var overlay = el('modal-overlay');
       if (overlay) overlay.classList.remove('active');
       document.body.classList.remove('modal-open');

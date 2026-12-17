@@ -139,8 +139,10 @@ documentStub.body.appendChild = () => {};
   documentStub.getElementById('nav-' + t).dataset = { tab: t };
 });
 /* En index.html los modales nacen ocultos; el stub no parsea atributos. */
+/* #dialog-confirm-op (diálogo de confirmación de operación) también nace oculto:
+ * closeConfirmAction() no limpia overlay mientras siga visible. */
 ['dialog-alertas', 'dialog-capital-wrap', 'dialog-contrib', 'dialog-withdraw', 'dialog-convert',
-  'dialog-flujo-interno', 'dialog-confirm']
+  'dialog-flujo-interno', 'dialog-confirm', 'dialog-confirm-op']
   .forEach(id => { documentStub.getElementById(id).hidden = true; });
 
 const mkStore = () => {
