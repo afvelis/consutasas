@@ -1,0 +1,2014 @@
+{
+  "schema": "consutasas/rates.v1",
+  "generatedAt": "2026-12-19T17:23:22Z",
+  "generatedAtCaracas": "2026-12-19T13:23:22-04:00",
+  "sources": {
+    "bcv": {
+      "status": "ok",
+      "http": 200,
+      "samples": {
+        "usd": 947.4028,
+        "eur": 1011.44722928
+      },
+      "url": "https://www.bcv.org.ve/",
+      "fuente": "BCV-Web",
+      "actualizado": "Lunes, 21 Diciembre  2026"
+    },
+    "binance": {
+      "status": "ok",
+      "http": 200,
+      "samples": {
+        "ads": 408
+      },
+      "url": "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search"
+    },
+    "bybit": {
+      "status": "ok",
+      "http": 200,
+      "samples": {
+        "ads": 392
+      },
+      "url": "https://api2.bybit.com/fiat/otc/item/online"
+    }
+  },
+  "pairs": {
+    "VES": {
+      "code": "VES",
+      "status": "ok",
+      "compra": 1107.6215,
+      "venta": 1096.5666,
+      "spreadPct": -1.0,
+      "mejorCompra": 1101.0,
+      "mejorVenta": 1103.0,
+      "mejorSpreadPct": 0.18,
+      "muestras": {
+        "buy": 81,
+        "sell": 81,
+        "total": 162
+      },
+      "promediosPorPagina": {
+        "compra": {
+          "page1": 1106.6712,
+          "page2": 1108.5956
+        },
+        "venta": {
+          "page1": 1097.9183,
+          "page2": 1095.1811
+        }
+      },
+      "porPlataforma": {
+        "binance": {
+          "compra": 1106.7407,
+          "venta": 1100.4364,
+          "muestras": {
+            "compra": 41,
+            "venta": 41
+          }
+        },
+        "bybit": {
+          "compra": 1108.5243,
+          "venta": 1092.6001,
+          "muestras": {
+            "compra": 40,
+            "venta": 40
+          }
+        }
+      },
+      "ads": {
+        "compra": [
+          {
+            "price": 1101.0,
+            "min": 1000.0,
+            "max": 3000.0,
+            "available": 327.52,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1103.0,
+            "min": 10000.0,
+            "max": 165450.0,
+            "available": 150.0,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 1103.0,
+            "min": 10000.0,
+            "max": 60665.0,
+            "available": 55.0,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 1103.0,
+            "min": 1103.0,
+            "max": 70000.0,
+            "available": 63.7991,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 1103.45,
+            "min": 5000.0,
+            "max": 104897.046,
+            "available": 95.0628,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 1103.9,
+            "min": 50000.0,
+            "max": 155955.128,
+            "available": 141.2765,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 1104.7,
+            "min": 10000.0,
+            "max": 132564.0,
+            "available": 120.0,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 1104.999,
+            "min": 1000000.0,
+            "max": 36450000.0,
+            "available": 25556.87,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1104.999,
+            "min": 9000.0,
+            "max": 73007.725,
+            "available": 66.0704,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 1105.0,
+            "min": 1000000.0,
+            "max": 36450000.0,
+            "available": 73177.22,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1105.0,
+            "min": 1105.0,
+            "max": 44200.0,
+            "available": 40.0,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 1105.0,
+            "min": 1120.0,
+            "max": 4453.039,
+            "available": 4.0299,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 1105.0,
+            "min": 100000.0,
+            "max": 2092213.298,
+            "available": 1893.4057,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 1105.0,
+            "min": 1105.0,
+            "max": 221000.0,
+            "available": 200.0,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 1105.398,
+            "min": 7000000.0,
+            "max": 36450000.0,
+            "available": 14928.41,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1105.399,
+            "min": 10000000.0,
+            "max": 36450000.0,
+            "available": 26037.28,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1105.399,
+            "min": 1000000.0,
+            "max": 36450000.0,
+            "available": 2516.34,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1105.4,
+            "min": 750000.0,
+            "max": 3000000.0,
+            "available": 987.67,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1105.4,
+            "min": 3000000.0,
+            "max": 36400000.0,
+            "available": 27905.7,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1105.498,
+            "min": 750000.0,
+            "max": 36450000.0,
+            "available": 1241.34,
+            "platform": "binance",
+            "page": 1
+          }
+        ],
+        "venta": [
+          {
+            "price": 1103.0,
+            "min": 900000.0,
+            "max": 1950000.0,
+            "available": 3301.52,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1103.0,
+            "min": 300.0,
+            "max": 4000000.0,
+            "available": 0.35,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1103.0,
+            "min": 1000000.0,
+            "max": 3800000.0,
+            "available": 5000.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1103.0,
+            "min": 3000000.0,
+            "max": 36450000.0,
+            "available": 11347.3,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1103.0,
+            "min": 1000000.0,
+            "max": 4000000.0,
+            "available": 17200.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1102.6,
+            "min": 500000.0,
+            "max": 4000000.0,
+            "available": 12050.8,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1102.348,
+            "min": 1000000.0,
+            "max": 4000000.0,
+            "available": 4849.02,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1102.348,
+            "min": 200000.0,
+            "max": 2060000.0,
+            "available": 1000.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1102.11,
+            "min": 158250.0,
+            "max": 158313.0,
+            "available": 150.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1102.1,
+            "min": 3000000.0,
+            "max": 36450000.0,
+            "available": 40528.33,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1102.1,
+            "min": 3000000.0,
+            "max": 36450000.0,
+            "available": 10825.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1102.05,
+            "min": 2000000.0,
+            "max": 36000000.0,
+            "available": 2908.55,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1102.05,
+            "min": 698900.0,
+            "max": 699000.0,
+            "available": 651.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1102.001,
+            "min": 1000000.0,
+            "max": 35000000.0,
+            "available": 16144.23,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1102.0,
+            "min": 1000000.0,
+            "max": 36450000.0,
+            "available": 27918.79,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1102.0,
+            "min": 5000000.0,
+            "max": 36450000.0,
+            "available": 5408.36,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1102.0,
+            "min": 700000.0,
+            "max": 36450000.0,
+            "available": 20179.21,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1102.0,
+            "min": 500000.0,
+            "max": 4000000.0,
+            "available": 5000.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1102.0,
+            "min": 4000000.0,
+            "max": 36450000.0,
+            "available": 50000.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1102.0,
+            "min": 200000.0,
+            "max": 3000000.0,
+            "available": 222.61,
+            "platform": "binance",
+            "page": 1
+          }
+        ]
+      }
+    },
+    "PEN": {
+      "code": "PEN",
+      "status": "ok",
+      "compra": 3.5174,
+      "venta": 3.439,
+      "spreadPct": -2.23,
+      "mejorCompra": 3.18,
+      "mejorVenta": 3.47,
+      "mejorSpreadPct": 9.12,
+      "muestras": {
+        "buy": 81,
+        "sell": 81,
+        "total": 162
+      },
+      "promediosPorPagina": {
+        "compra": {
+          "page1": 3.4755,
+          "page2": 3.5604
+        },
+        "venta": {
+          "page1": 3.452,
+          "page2": 3.4256
+        }
+      },
+      "porPlataforma": {
+        "binance": {
+          "compra": 3.4803,
+          "venta": 3.4514,
+          "muestras": {
+            "compra": 41,
+            "venta": 41
+          }
+        },
+        "bybit": {
+          "compra": 3.5555,
+          "venta": 3.4262,
+          "muestras": {
+            "compra": 40,
+            "venta": 40
+          }
+        }
+      },
+      "ads": {
+        "compra": [
+          {
+            "price": 3.18,
+            "min": 8.0,
+            "max": 10.347,
+            "available": 3.2538,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3.467,
+            "min": 30.0,
+            "max": 37695.0,
+            "available": 199.98,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.469,
+            "min": 100.0,
+            "max": 37695.0,
+            "available": 94.7,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.469,
+            "min": 500.0,
+            "max": 21153.911,
+            "available": 6097.9855,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3.47,
+            "min": 500.0,
+            "max": 37695.0,
+            "available": 2481.38,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.47,
+            "min": 100.0,
+            "max": 37695.0,
+            "available": 12971.04,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.47,
+            "min": 1200.0,
+            "max": 35133.116,
+            "available": 10124.8174,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3.473,
+            "min": 2000.0,
+            "max": 30000.0,
+            "available": 70627.28,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.473,
+            "min": 20.0,
+            "max": 8823.345,
+            "available": 2540.5545,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3.473,
+            "min": 200.0,
+            "max": 5435.267,
+            "available": 1565.0064,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3.474,
+            "min": 2000.0,
+            "max": 50000.0,
+            "available": 64995.58,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.474,
+            "min": 2000.0,
+            "max": 75390.0,
+            "available": 16986.61,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.474,
+            "min": 100.0,
+            "max": 10585.952,
+            "available": 3047.1943,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3.474,
+            "min": 100.0,
+            "max": 648.306,
+            "available": 186.6167,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3.475,
+            "min": 2000.0,
+            "max": 75000.0,
+            "available": 12372.06,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.475,
+            "min": 500.0,
+            "max": 75390.0,
+            "available": 1049.27,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.475,
+            "min": 300.0,
+            "max": 75000.0,
+            "available": 77776.87,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.475,
+            "min": 200.0,
+            "max": 2369.0,
+            "available": 681.75,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.475,
+            "min": 500.0,
+            "max": 8000.0,
+            "available": 7449.7,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.475,
+            "min": 2500.0,
+            "max": 75000.0,
+            "available": 19123.56,
+            "platform": "binance",
+            "page": 1
+          }
+        ],
+        "venta": [
+          {
+            "price": 3.47,
+            "min": 100.0,
+            "max": 37695.0,
+            "available": 800.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.465,
+            "min": 2100.0,
+            "max": 2700.0,
+            "available": 800.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.465,
+            "min": 300.0,
+            "max": 15000.0,
+            "available": 700.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.462,
+            "min": 800.0,
+            "max": 3346.4,
+            "available": 966.6089,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3.462,
+            "min": 600.0,
+            "max": 1732.345,
+            "available": 500.3886,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3.461,
+            "min": 387.0,
+            "max": 390.0,
+            "available": 112.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.461,
+            "min": 500.0,
+            "max": 15755.0,
+            "available": 4552.1526,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3.461,
+            "min": 20.0,
+            "max": 1827.354,
+            "available": 527.9846,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3.461,
+            "min": 30.0,
+            "max": 1211.35,
+            "available": 350.0,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3.46,
+            "min": 100.0,
+            "max": 3400.0,
+            "available": 983.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.46,
+            "min": 100.0,
+            "max": 10000.0,
+            "available": 36.57,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.46,
+            "min": 30.0,
+            "max": 200.0,
+            "available": 121.14,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.46,
+            "min": 30.0,
+            "max": 501.0,
+            "available": 145.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.46,
+            "min": 200.0,
+            "max": 1110.86,
+            "available": 321.0579,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3.459,
+            "min": 50.0,
+            "max": 4679.319,
+            "available": 1352.7954,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3.458,
+            "min": 480.0,
+            "max": 481.0,
+            "available": 430.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.458,
+            "min": 300.0,
+            "max": 3000.0,
+            "available": 19270.9977,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3.457,
+            "min": 30.0,
+            "max": 400.0,
+            "available": 150.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.457,
+            "min": 50.0,
+            "max": 37695.0,
+            "available": 232.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3.456,
+            "min": 300.0,
+            "max": 999.0,
+            "available": 252.61,
+            "platform": "binance",
+            "page": 1
+          }
+        ]
+      }
+    },
+    "CLP": {
+      "code": "CLP",
+      "status": "ok",
+      "compra": 1046.6499,
+      "venta": 1008.496,
+      "spreadPct": -3.65,
+      "mejorCompra": 875.0,
+      "mejorVenta": 1032.24,
+      "mejorSpreadPct": 17.97,
+      "muestras": {
+        "buy": 72,
+        "sell": 80,
+        "total": 152
+      },
+      "promediosPorPagina": {
+        "compra": {
+          "page1": 1025.9008,
+          "page2": 1072.5863
+        },
+        "venta": {
+          "page1": 1016.4645,
+          "page2": 1000.5275
+        }
+      },
+      "porPlataforma": {
+        "binance": {
+          "compra": 1031.7573,
+          "venta": 1022.9935,
+          "muestras": {
+            "compra": 40,
+            "venta": 40
+          }
+        },
+        "bybit": {
+          "compra": 1065.2656,
+          "venta": 993.9985,
+          "muestras": {
+            "compra": 32,
+            "venta": 40
+          }
+        }
+      },
+      "ads": {
+        "compra": [
+          {
+            "price": 875.0,
+            "min": 1838.0,
+            "max": 3500.0,
+            "available": 4.0,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 876.0,
+            "min": 1838.0,
+            "max": 2850.32,
+            "available": 3.2538,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 1028.0,
+            "min": 320000.0,
+            "max": 4000000.0,
+            "available": 542.29,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1028.83,
+            "min": 100000.0,
+            "max": 14000000.0,
+            "available": 15000.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1028.83,
+            "min": 170000.0,
+            "max": 7000000.0,
+            "available": 11263.23,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1028.84,
+            "min": 200000.0,
+            "max": 7000000.0,
+            "available": 5079.72,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1028.84,
+            "min": 200000.0,
+            "max": 7000000.0,
+            "available": 15000.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1028.86,
+            "min": 200000.0,
+            "max": 7000000.0,
+            "available": 15015.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1028.93,
+            "min": 250000.0,
+            "max": 5500000.0,
+            "available": 2691.92,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1028.95,
+            "min": 200000.0,
+            "max": 2000000.0,
+            "available": 521.07,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1028.98,
+            "min": 150000.0,
+            "max": 7000000.0,
+            "available": 15231.4,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1029.0,
+            "min": 300000.0,
+            "max": 5000000.0,
+            "available": 13947.29,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1029.0,
+            "min": 100000.0,
+            "max": 7000000.0,
+            "available": 12580.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1029.5,
+            "min": 200000.0,
+            "max": 2000000.0,
+            "available": 1887.39,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1029.79,
+            "min": 50000.0,
+            "max": 950000.0,
+            "available": 124.1,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1029.8,
+            "min": 20000.0,
+            "max": 18600000.0,
+            "available": 201.94,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1029.88,
+            "min": 50000.0,
+            "max": 14000000.0,
+            "available": 15000.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1029.89,
+            "min": 70000.0,
+            "max": 2000000.0,
+            "available": 3172.51,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1029.9,
+            "min": 150000.0,
+            "max": 18600000.0,
+            "available": 5171.93,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1030.7,
+            "min": 100000.0,
+            "max": 5000000.0,
+            "available": 3276.18,
+            "platform": "binance",
+            "page": 1
+          }
+        ],
+        "venta": [
+          {
+            "price": 1032.24,
+            "min": 10000.0,
+            "max": 9000000.0,
+            "available": 10000.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1028.1,
+            "min": 100000.0,
+            "max": 150000.0,
+            "available": 148.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1027.65,
+            "min": 7500.0,
+            "max": 400000.0,
+            "available": 90.76,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1027.61,
+            "min": 50000.0,
+            "max": 165200.0,
+            "available": 61.07,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1027.6,
+            "min": 30000.0,
+            "max": 250000.0,
+            "available": 1372.03,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1027.15,
+            "min": 180000.0,
+            "max": 250000.0,
+            "available": 244.61,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1025.73,
+            "min": 10000.0,
+            "max": 135000.0,
+            "available": 52.51,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1025.66,
+            "min": 10000.0,
+            "max": 1500000.0,
+            "available": 70.07,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1025.51,
+            "min": 10000.0,
+            "max": 495000.0,
+            "available": 340.23,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1025.5,
+            "min": 70000.0,
+            "max": 200000.0,
+            "available": 420.07,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1025.21,
+            "min": 50000.0,
+            "max": 450000.0,
+            "available": 50.36,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1025.02,
+            "min": 10000.0,
+            "max": 500000.0,
+            "available": 18.06,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1025.0,
+            "min": 280000.0,
+            "max": 720000.0,
+            "available": 2500.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1024.3,
+            "min": 30000.0,
+            "max": 900000.0,
+            "available": 100.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1024.25,
+            "min": 10000.0,
+            "max": 350000.0,
+            "available": 912.51,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1024.02,
+            "min": 10000.0,
+            "max": 55000.0,
+            "available": 92.3,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1023.5,
+            "min": 10000.0,
+            "max": 15000.0,
+            "available": 3400.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1022.66,
+            "min": 250000.0,
+            "max": 1700000.0,
+            "available": 1535.99,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1022.61,
+            "min": 10000.0,
+            "max": 5000000.0,
+            "available": 17607.49,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 1022.6,
+            "min": 70000.0,
+            "max": 310000.0,
+            "available": 103.21,
+            "platform": "binance",
+            "page": 1
+          }
+        ]
+      }
+    },
+    "COP": {
+      "code": "COP",
+      "status": "ok",
+      "compra": 3430.9716,
+      "venta": 3383.7559,
+      "spreadPct": -1.38,
+      "mejorCompra": 2999.0,
+      "mejorVenta": 3410.0,
+      "mejorSpreadPct": 13.7,
+      "muestras": {
+        "buy": 81,
+        "sell": 81,
+        "total": 162
+      },
+      "promediosPorPagina": {
+        "compra": {
+          "page1": 3409.6559,
+          "page2": 3452.8202
+        },
+        "venta": {
+          "page1": 3387.851,
+          "page2": 3379.5585
+        }
+      },
+      "porPlataforma": {
+        "binance": {
+          "compra": 3418.9515,
+          "venta": 3393.0437,
+          "muestras": {
+            "compra": 41,
+            "venta": 41
+          }
+        },
+        "bybit": {
+          "compra": 3443.2922,
+          "venta": 3374.236,
+          "muestras": {
+            "compra": 40,
+            "venta": 40
+          }
+        }
+      },
+      "ads": {
+        "compra": [
+          {
+            "price": 2999.0,
+            "min": 7500.0,
+            "max": 9758.14,
+            "available": 3.2538,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3409.0,
+            "min": 1000000.0,
+            "max": 42000000.0,
+            "available": 2280.41,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3409.0,
+            "min": 2980000.0,
+            "max": 4000000.0,
+            "available": 878.54,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3410.0,
+            "min": 50000.0,
+            "max": 42000000.0,
+            "available": 531.42,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3410.0,
+            "min": 1000000.0,
+            "max": 17000000.0,
+            "available": 459.41,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3410.0,
+            "min": 50000.0,
+            "max": 42000000.0,
+            "available": 17.11,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3410.0,
+            "min": 300000.0,
+            "max": 1500400.0,
+            "available": 440.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3411.85,
+            "min": 40000.0,
+            "max": 150000.0,
+            "available": 191.13,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3413.0,
+            "min": 3000000.0,
+            "max": 3180000.0,
+            "available": 923.93,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3413.0,
+            "min": 500000.0,
+            "max": 8532500.0,
+            "available": 2500.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3413.49,
+            "min": 50000.0,
+            "max": 1826640.08,
+            "available": 535.1239,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3413.7,
+            "min": 7500.0,
+            "max": 3561988.05,
+            "available": 1043.4391,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3413.74,
+            "min": 50000.0,
+            "max": 3044235.75,
+            "available": 891.7597,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3414.0,
+            "min": 400000.0,
+            "max": 3000000.0,
+            "available": 2100.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3414.0,
+            "min": 100000.0,
+            "max": 252681.06,
+            "available": 74.0132,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3414.0,
+            "min": 7500.0,
+            "max": 142022.4,
+            "available": 41.6,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3414.95,
+            "min": 2000000.0,
+            "max": 42000000.0,
+            "available": 7665.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3415.0,
+            "min": 900000.0,
+            "max": 5000000.0,
+            "available": 266.55,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3415.0,
+            "min": 2000000.0,
+            "max": 10000000.0,
+            "available": 3274.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3415.0,
+            "min": 100000.0,
+            "max": 1440000.0,
+            "available": 320.73,
+            "platform": "binance",
+            "page": 1
+          }
+        ],
+        "venta": [
+          {
+            "price": 3410.0,
+            "min": 3000000.0,
+            "max": 11000000.0,
+            "available": 3769.72,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3407.0,
+            "min": 3000000.0,
+            "max": 7800000.0,
+            "available": 1300.07,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3405.0,
+            "min": 1000000.0,
+            "max": 72000000.0,
+            "available": 2690.14,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3405.0,
+            "min": 1500000.0,
+            "max": 30000000.0,
+            "available": 2199.5,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3402.0,
+            "min": 1700000.0,
+            "max": 42000000.0,
+            "available": 510.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3400.0,
+            "min": 800000.0,
+            "max": 1810000.0,
+            "available": 613.94,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3400.0,
+            "min": 2500000.0,
+            "max": 3000000.0,
+            "available": 1470.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3400.0,
+            "min": 2000000.0,
+            "max": 17400000.14,
+            "available": 5117.6471,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 3399.0,
+            "min": 3000000.0,
+            "max": 12000000.0,
+            "available": 38534.7,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3399.0,
+            "min": 35000.0,
+            "max": 110000.0,
+            "available": 1000.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3398.1,
+            "min": 500000.0,
+            "max": 15000000.0,
+            "available": 12756.91,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3398.0,
+            "min": 500000.0,
+            "max": 3000000.0,
+            "available": 358.64,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3396.97,
+            "min": 2500000.0,
+            "max": 72700000.0,
+            "available": 50000.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3396.97,
+            "min": 3000000.0,
+            "max": 72700000.0,
+            "available": 50000.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3396.96,
+            "min": 3000000.0,
+            "max": 15712200.0,
+            "available": 30000.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3396.9,
+            "min": 500000.0,
+            "max": 2800000.0,
+            "available": 493.76,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3396.0,
+            "min": 4000000.0,
+            "max": 20000000.0,
+            "available": 2000.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3395.9,
+            "min": 500000.0,
+            "max": 1100000.0,
+            "available": 299.7,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3395.7,
+            "min": 700000.0,
+            "max": 2999700.0,
+            "available": 6965.83,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 3395.68,
+            "min": 3000000.0,
+            "max": 72000000.0,
+            "available": 50000.0,
+            "platform": "binance",
+            "page": 1
+          }
+        ]
+      }
+    },
+    "MXN": {
+      "code": "MXN",
+      "status": "ok",
+      "compra": 20.7635,
+      "venta": 19.9642,
+      "spreadPct": -3.85,
+      "mejorCompra": 20.22,
+      "mejorVenta": 20.26,
+      "mejorSpreadPct": 0.2,
+      "muestras": {
+        "buy": 81,
+        "sell": 81,
+        "total": 162
+      },
+      "promediosPorPagina": {
+        "compra": {
+          "page1": 20.3346,
+          "page2": 21.203
+        },
+        "venta": {
+          "page1": 20.0824,
+          "page2": 19.843
+        }
+      },
+      "porPlataforma": {
+        "binance": {
+          "compra": 20.3468,
+          "venta": 20.1161,
+          "muestras": {
+            "compra": 41,
+            "venta": 41
+          }
+        },
+        "bybit": {
+          "compra": 21.1905,
+          "venta": 19.8085,
+          "muestras": {
+            "compra": 40,
+            "venta": 40
+          }
+        }
+      },
+      "ads": {
+        "compra": [
+          {
+            "price": 20.22,
+            "min": 2000.0,
+            "max": 20111.0,
+            "available": 7425.77,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.24,
+            "min": 3000.0,
+            "max": 12500.0,
+            "available": 3623.2077,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 20.25,
+            "min": 3000.0,
+            "max": 10000.0,
+            "available": 209.78,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.26,
+            "min": 671.0,
+            "max": 30000.0,
+            "available": 33.19,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.26,
+            "min": 2000.0,
+            "max": 329956.94,
+            "available": 16286.1277,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 20.27,
+            "min": 10000.0,
+            "max": 520200.0,
+            "available": 7263.54,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.27,
+            "min": 36.0,
+            "max": 360000.0,
+            "available": 7.19,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.27,
+            "min": 144.0,
+            "max": 180000.0,
+            "available": 945.2,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.28,
+            "min": 5000.0,
+            "max": 150000.0,
+            "available": 35465.66,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.28,
+            "min": 2000.0,
+            "max": 520200.0,
+            "available": 17759.94,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.28,
+            "min": 2000.0,
+            "max": 100000.0,
+            "available": 40096.84,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.28,
+            "min": 2000.0,
+            "max": 520200.0,
+            "available": 42474.66,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.28,
+            "min": 5000.0,
+            "max": 300000.0,
+            "available": 949.1,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.29,
+            "min": 144.0,
+            "max": 180000.0,
+            "available": 538.31,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.29,
+            "min": 1000.0,
+            "max": 520200.0,
+            "available": 9189.16,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.29,
+            "min": 1001.0,
+            "max": 389546.7,
+            "available": 19198.9505,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 20.29,
+            "min": 5000.0,
+            "max": 18665.03,
+            "available": 919.913,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 20.3,
+            "min": 1000.0,
+            "max": 520000.0,
+            "available": 30926.78,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.3,
+            "min": 1000.0,
+            "max": 14000.0,
+            "available": 60963.76,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.3,
+            "min": 4000.0,
+            "max": 20000.0,
+            "available": 1553.41,
+            "platform": "binance",
+            "page": 1
+          }
+        ],
+        "venta": [
+          {
+            "price": 20.26,
+            "min": 5000.0,
+            "max": 12400.0,
+            "available": 614.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.25,
+            "min": 2000.0,
+            "max": 20300.0,
+            "available": 1000.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.23,
+            "min": 1000.0,
+            "max": 15650.0,
+            "available": 265.25,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.22,
+            "min": 144.0,
+            "max": 960.0,
+            "available": 21.48,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.22,
+            "min": 2000.0,
+            "max": 10000.0,
+            "available": 1100.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.21,
+            "min": 300.0,
+            "max": 2000.0,
+            "available": 100.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.21,
+            "min": 1000.0,
+            "max": 150000.0,
+            "available": 247.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.21,
+            "min": 1000.0,
+            "max": 150000.0,
+            "available": 174.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.2,
+            "min": 500.0,
+            "max": 20000.0,
+            "available": 270.45,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.2,
+            "min": 4390.0,
+            "max": 4400.0,
+            "available": 300.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.18,
+            "min": 500.0,
+            "max": 1000.0,
+            "available": 49.57,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.16,
+            "min": 1000.0,
+            "max": 3847.0,
+            "available": 190.82,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.16,
+            "min": 200.0,
+            "max": 9000.0,
+            "available": 100.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.15,
+            "min": 2000.0,
+            "max": 19500.0,
+            "available": 10000.0,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.15,
+            "min": 144.0,
+            "max": 30000.0,
+            "available": 742.81,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.15,
+            "min": 200.0,
+            "max": 18250.0,
+            "available": 670.89,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.15,
+            "min": 1000.0,
+            "max": 21000.0,
+            "available": 962.07,
+            "platform": "binance",
+            "page": 1
+          },
+          {
+            "price": 20.15,
+            "min": 500.0,
+            "max": 5602.97,
+            "available": 278.0634,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 20.14,
+            "min": 1000.0,
+            "max": 14098.0,
+            "available": 700.0,
+            "platform": "bybit",
+            "page": 1
+          },
+          {
+            "price": 20.13,
+            "min": 150.0,
+            "max": 4000.0,
+            "available": 199.5,
+            "platform": "binance",
+            "page": 1
+          }
+        ]
+      }
+    }
+  },
+  "vesDetail": {
+    "compraTotal": 1107.6215,
+    "ventaTotal": 1096.5666,
+    "mejorPrecioCompra": 1101.0,
+    "mejorPrecioVenta": 1103.0,
+    "compraPromP1": 1106.6712,
+    "compraPromP2": 1108.5956,
+    "ventaPromP1": 1097.9183,
+    "ventaPromP2": 1095.1811,
+    "spreadTotal": -1.0,
+    "spreadMejores": 0.18,
+    "muestras": {
+      "compra": 81,
+      "venta": 81
+    },
+    "status": "ok"
+  },
+  "eurRef": {
+    "usd": 1.0704,
+    "ves": 1011.4472,
+    "vesImplicito": 1014.1,
+    "diffPct": -0.26,
+    "source": "frankfurter",
+    "fetchedAt": "2026-12-19T17:23:22Z",
+    "status": "ok"
+  },
+  "cross": {
+    "BCV USD → Binance VES": {
+      "origen": 947.4028,
+      "destino": 1100.4364,
+      "pctVariacion": 16.15
+    },
+    "BCV USD → Bybit VES": {
+      "origen": 947.4028,
+      "destino": 1092.6001,
+      "pctVariacion": 15.33
+    },
+    "Binance VES → Bybit VES": {
+      "origen": 1100.4364,
+      "destino": 1092.6001,
+      "pctVariacion": -0.71
+    },
+    "BCV USD → BCV EUR": {
+      "origen": 947.4028,
+      "destino": 1011.44722928,
+      "pctVariacion": 6.76
+    },
+    "BCV EUR → Binance VES": {
+      "origen": 1011.44722928,
+      "destino": 1100.4364,
+      "pctVariacion": 8.8
+    },
+    "BCV EUR → Bybit VES": {
+      "origen": 1011.44722928,
+      "destino": 1092.6001,
+      "pctVariacion": 8.02
+    }
+  },
+  "variations": [
+    {
+      "name": "BCV USD → Binance VES",
+      "pct": 16.15
+    },
+    {
+      "name": "BCV USD → Bybit VES",
+      "pct": 15.33
+    },
+    {
+      "name": "Binance VES → Bybit VES",
+      "pct": -0.71
+    },
+    {
+      "name": "BCV USD → BCV EUR",
+      "pct": 6.76
+    },
+    {
+      "name": "BCV EUR → Binance VES",
+      "pct": 8.8
+    },
+    {
+      "name": "BCV EUR → Bybit VES",
+      "pct": 8.02
+    }
+  ],
+  "purchasingPower": [
+    {
+      "name": "BCV USD → Binance VES",
+      "lossPct": 13.91,
+      "factor": 1.1615
+    },
+    {
+      "name": "BCV USD → Bybit VES",
+      "lossPct": 13.29,
+      "factor": 1.1533
+    },
+    {
+      "name": "BCV EUR → Binance VES",
+      "lossPct": 8.09,
+      "factor": 1.088
+    },
+    {
+      "name": "BCV EUR → Bybit VES",
+      "lossPct": 7.43,
+      "factor": 1.0802
+    }
+  ],
+  "diagnostics": {
+    "binanceRequests": {
+      "requests": 20,
+      "ok": 20,
+      "fallos": 0
+    },
+    "bybitRequests": {
+      "requests": 20,
+      "ok": 20,
+      "fallos": 0
+    },
+    "elapsedSeconds": 14.59,
+    "pagePromedios": "media simple (fmean) por página y lado; promediosPorPagina usa solo la página indicada"
+  },
+  "warnings": [],
+  "meta": {
+    "pages": 2,
+    "rows": 20,
+    "fiats": [
+      "VES",
+      "PEN",
+      "CLP",
+      "COP",
+      "MXN"
+    ],
+    "schemaVersion": "2"
+  }
+}
