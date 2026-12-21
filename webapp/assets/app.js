@@ -2353,6 +2353,23 @@
   var _lastQuote = null; // quote actual para recalcular
   var _confirmOrigin = null; // currencyIn original
   var _confirmDest = null; // currencyOut original
+  // Importes con los que el caso ABRIÓ el modal (no los recalculados): la
+  // confirmación extra de «Cambio grande de monto» compara contra estos.
+  var _confirmOriginal = null;
+  // Umbral de desviación relativa (25 %) a partir del cual registrar exige una
+  // segunda confirmación con la causa visible.
+  var UMBRAL_CAMBIO_GRANDE = 0.25;
+  // Último valor VISTO en cada input del modal (lo que el usuario tecleó o lo que
+  // se rellenó al abrir/recalcular). `showConfirmDialog` los sincroniza con lo que
+  // muestra: si no, el guard `inp.value !== lastX` se compara contra un valor viejo
+  // (o contra nada) y puede ignorar un tecleo legítimo.
+  var _lastConfirmDeposit = '';
+  var _lastConfirmDelivered = '';
+  // Campo que el usuario editó en el modal ('deposit' | 'delivered' | null).
+  // Manda sobre el modo del caso: editar «Cliente deposita» fija el depósito
+  // (forward) y editar «Tú entregas» fija el target (reverso), para que el
+  // desglose y el movimiento registrado usen lo que el usuario tecleó.
+  var _confirmEditado = null;
   // Registro en curso: un segundo clic en «Confirmar y registrar» (doble clic) no
   // debe producir un segundo movimiento ni un toast de error.
   var _registrandoConfirm = false;
@@ -2369,8 +2386,9 @@
   /**
    * Recalcula la cotización desde los valores del panel de escenarios,
    * modificando solo el monto indicado.
-   * - 'deposit' → campo deposit se actualiza (modo forward)
-   * - 'delivered' → campo target se actualiza (modo reverse, reversed:true)
+   * - 'deposit' → fija el depósito y deriva la entrega (forward), también en
+   *   casos que abrieron en modo inverso.
+   * - 'delivered' → fija el target y deriva el depósito (reversed:true).
    */
   function recalcQuote(confirmField, confirmValue) {
     if (!S.pairKey || !S.ledger || !S.fx) return null;
@@ -2379,7 +2397,6 @@
     if (!pair) return null;
     const c = currenciesInPlay();
     if (!c) return null;
-    const reverse = !!(S.modo && !S.modo._fwd);
 
     // Construir request base igual que scenarioReq pero con el campo modificado
     syncManualRates();
@@ -2397,19 +2414,17 @@
     const comision = parseFloat(el('casos-esc-comision') && el('casos-esc-comision').value);
     if (Number.isFinite(comision) && comision >= 0 && comision <= 100) req.commissionPct = comision / 100;
 
-    // Si el caso era originalmente inverso, mantener reversed=true
-    const isReversed = reverse || confirmField === 'delivered';
-    if (isReversed) {
-      // Para modo inverso: target se fija, deposit se calcula
-      const targetVal = confirmField === 'delivered' ? parseNumInput(confirmValue) : _lastQuote ? _lastQuote.delivered : null;
-      if (!Number.isFinite(targetVal) || targetVal <= 0) return null;
-      req.target = targetVal;
+    // El sentido del recálculo lo decide el CAMPO editado, no el modo del caso:
+    // editar «Cliente deposita» fija el depósito y deriva la entrega (forward),
+    // aunque el caso haya abierto en modo inverso; editar «Tú entregas» fija el
+    // target y deriva el depósito (reversed:true), aunque el caso sea forward.
+    const valor = parseNumInput(confirmValue);
+    if (!Number.isFinite(valor) || valor <= 0) return null;
+    if (confirmField === 'delivered') {
+      req.target = valor;
       req.reversed = true;
     } else {
-      // Modo forward: deposit se fija, delivered se calcula
-      const depositVal = confirmField === 'deposit' ? parseNumInput(confirmValue) : _lastQuote ? _lastQuote.deposit : null;
-      if (!Number.isFinite(depositVal) || depositVal <= 0) return null;
-      req.deposit = depositVal;
+      req.deposit = valor;
     }
 
     const fx = scenarioFx(c.currencyIn, c.currencyOut);
@@ -2444,8 +2459,14 @@
     // numInput (no fmtEN): un <input type="number"> rechaza "26,784.00" y queda vacío.
     depositInput.value = numInput(q.deposit, 2);
     deliveredInput.value = numInput(q.delivered, 2);
+    _lastConfirmDeposit = depositInput.value;
+    _lastConfirmDelivered = deliveredInput.value;
+    _confirmEditado = null;
+    _confirmOriginal = { deposit: q.deposit, delivered: q.delivered };
 
     renderConfirmBreakdown(q, c);
+    // Al abrir los dos campos traen importes válidos del quote: se puede confirmar.
+    setConfirmOkDisabled(false);
 
     dialog.hidden = false;
     dialog.scrollIntoView({ behavior: 'smooth' });
@@ -2462,6 +2483,10 @@
     if (msg) msg.textContent = '';
     _lastQuote = null;
     _pendingAcc = null;
+    _confirmOriginal = null;
+    _lastConfirmDeposit = '';
+    _lastConfirmDelivered = '';
+    _confirmEditado = null;
     // Desactivar overlay y desbloquear fondo
     const overlay = el('modal-overlay');
     if (overlay) overlay.classList.remove('active');
@@ -2478,6 +2503,14 @@
     }
     if (n <= 0) return '«' + label + '» debe ser mayor que cero.';
     return '';
+  }
+
+  /* «Confirmar y registrar» se deshabilita mientras algún campo del modal esté vacío
+   * o inválido, y se rehabilita cuando el recálculo vuelve a producir un desglose
+   * válido con los dos importes. */
+  function setConfirmOkDisabled(disabled) {
+    const okBtn = el('confirm-ok');
+    if (okBtn) okBtn.disabled = !!disabled;
   }
 
   /* Estado de error del modal de confirmación: el motivo queda en #confirm-msg y el
@@ -2544,14 +2577,15 @@
       cancelBtn.dataset.bound = '1';
       cancelBtn.addEventListener('click', function () { hideConfirmDialog(); });
     }
-    // Detectar qué campo cambió y recalcularel otro
-    var lastDeposit = '';
-    var lastDelivered = '';
+    // Detectar qué campo cambió y recalcularel otro (latches _lastConfirmDeposit /
+    // _lastConfirmDelivered, que showConfirmDialog sincroniza al abrir el modal).
     ['confirm-deposit', 'confirm-delivered'].forEach(function (id) {
       const inp = el(id);
       if (!inp || inp.dataset.bound) return;
       inp.dataset.bound = '1';
-      const label = id === 'confirm-deposit' ? 'Cliente deposita' : 'Tú entregas';
+      const esDeposito = id === 'confirm-deposit';
+      const label = esDeposito ? 'Cliente deposita' : 'Tú entregas';
+      const otroInput = esDeposito ? deliveredInput : depositInput;
       inp.addEventListener('input', function () {
         if (!S.pairKey || !S.ledger || !S.fx) return;
         const q = _lastQuote;
@@ -2563,37 +2597,84 @@
         const msg = el('confirm-msg');
         if (msg) { msg.textContent = ''; msg.className = 'muted hint'; }
 
-        if (id === 'confirm-deposit' && inp.value !== lastDeposit) {
-          lastDeposit = inp.value;
-          lastDelivered = '';
+        /* Campo inválido o recálculo fallido: se ANULA la contraparte. Vaciar el otro
+         * input (asignar .value no dispara `input`, así que no hay recálculo en falso)
+         * y limpiar su `last*` evita dos cosas: que quede a la vista la cifra vieja del
+         * otro lado, y que el guard `inp.value !== lastX` ignore el próximo valor
+         * válido si coincide con el que estaba antes. «Confirmar y registrar» se
+         * deshabilita hasta que los dos importes vuelvan a ser válidos. */
+        function anularContraparte(motivo) {
+          otroInput.value = '';
+          if (esDeposito) _lastConfirmDelivered = ''; else _lastConfirmDeposit = '';
+          _confirmEditado = null;
+          renderConfirmInvalido(motivo);
+          setConfirmOkDisabled(true);
+        }
+
+        if (esDeposito && inp.value !== _lastConfirmDeposit) {
+          _lastConfirmDeposit = inp.value;
+          _lastConfirmDelivered = '';
           // Recalcular delivered: deposit fijo, delivered se calcula
           const motivo = motivoImporteInvalido(label, inp.value);
-          if (motivo) { renderConfirmInvalido(motivo); return; }
+          if (motivo) { anularContraparte(motivo); return; }
           const rq = recalcQuote('deposit', parseNumInput(inp.value));
           if (!rq || !rq.ok) {
-            renderConfirmInvalido(rq ? (rq.error || 'Error al recalcular.') : 'No se puede recalcular.');
+            anularContraparte(rq ? (rq.error || 'Error al recalcular.') : 'No se puede recalcular.');
             return;
           }
-          lastDelivered = String(rq.delivered);
           deliveredInput.value = numInput(rq.delivered, 2);
+          _lastConfirmDelivered = deliveredInput.value;
+          _confirmEditado = 'deposit';
           renderConfirmBreakdown(rq, c);
-        } else if (id === 'confirm-delivered' && inp.value !== lastDelivered) {
-          lastDelivered = inp.value;
-          lastDeposit = '';
+          setConfirmOkDisabled(false);
+        } else if (!esDeposito && inp.value !== _lastConfirmDelivered) {
+          _lastConfirmDelivered = inp.value;
+          _lastConfirmDeposit = '';
           // Recalcular deposit: target fijo, deposit se calcula (reversed)
           const motivo = motivoImporteInvalido(label, inp.value);
-          if (motivo) { renderConfirmInvalido(motivo); return; }
+          if (motivo) { anularContraparte(motivo); return; }
           const rq = recalcQuote('delivered', parseNumInput(inp.value));
           if (!rq || !rq.ok) {
-            renderConfirmInvalido(rq ? (rq.error || 'Error al recalcular.') : 'No se puede recalcular.');
+            anularContraparte(rq ? (rq.error || 'Error al recalcular.') : 'No se puede recalcular.');
             return;
           }
-          lastDeposit = String(rq.deposit);
           depositInput.value = numInput(rq.deposit, 2);
+          _lastConfirmDeposit = depositInput.value;
+          _confirmEditado = 'delivered';
           renderConfirmBreakdown(rq, c);
+          setConfirmOkDisabled(false);
         }
       });
     });
+  }
+
+  /* Desviación relativa de un importe respecto al original del caso. Sin original
+   * (> 0) no hay nada que comparar: 0. */
+  function desvioRelativo(nuevo, original) {
+    if (!Number.isFinite(nuevo) || !(original > 0)) return 0;
+    return Math.abs(nuevo - original) / original;
+  }
+
+  /* Frase de causa de un campo que se apartó más del 25 % del importe original del
+   * caso; '' si la desviación no supera el umbral. Porcentaje redondeado a entero y
+   * mismos importes formateados que el desglose (fmtMoney con la moneda del caso). */
+  function causaCambioGrande(label, original, nuevo, code) {
+    const desvio = desvioRelativo(nuevo, original);
+    if (desvio <= UMBRAL_CAMBIO_GRANDE) return '';
+    const pct = Math.round(desvio * 100);
+    return 'El monto de «' + label + '» cambió de ' + fmtMoney(original, code) + ' a ' +
+      fmtMoney(nuevo, code) + ' (' + pct + ' % ' + (nuevo < original ? 'menos' : 'más') + ').';
+  }
+
+  /* Causa legible de un cambio grande (> 25 %) respecto de los importes con los que
+   * el caso abrió el modal (_confirmOriginal). '' cuando el cambio es chico o no hay
+   * original con qué comparar. Si los dos campos se apartaron, van las dos frases. */
+  function causaCambioGrandeMensaje(finalDeposit, finalDelivered, c) {
+    if (!_confirmOriginal || !c) return '';
+    return [
+      causaCambioGrande('Cliente deposita', _confirmOriginal.deposit, finalDeposit, c.currencyIn),
+      causaCambioGrande('Tú entregas', _confirmOriginal.delivered, finalDelivered, c.currencyOut)
+    ].filter(Boolean).join(' ');
   }
 
   /**
@@ -2605,6 +2686,9 @@
     // registro en curso no hay nada que confirmar, y tampoco es un error del usuario.
     const opDialog = el('dialog-confirm-op');
     if (!opDialog || opDialog.hidden || _registrandoConfirm) return;
+    // Confirmación de la app pendiente (p. ej. «Cambio grande de monto» ya abierta:
+    // #dialog-confirm tapa el modal): un segundo clic no la reabre ni registra.
+    if (_confirmActionCb) return;
     const q = _lastQuote;
     if (!q || !q.ok) { toast('No hay cotización válida para registrar.'); return; }
     const c = currenciesInPlay();
@@ -2635,33 +2719,49 @@
       return;
     }
 
-    // Determinar qué campo es el primario (el que el usuario modificó)
-    // Si ambos son iguales al original, usar la dirección del modo actual
+    /* Cambio > 25 % respecto de los importes con los que abrió el modal: todavía NO se
+     * registra. Se pide una segunda confirmación con la causa exacta; «Sí, registrar»
+     * ejecuta el mismo registro de siempre y «Cancelar» solo cierra #dialog-confirm
+     * (closeConfirmAction preserva overlay y body.modal-open porque #dialog-confirm-op
+     * sigue visible), así el usuario corrige el monto sin perder el diálogo. */
+    const causa = causaCambioGrandeMensaje(finalDeposit, finalDelivered, c);
+    if (causa) {
+      showConfirmAction({
+        title: 'Cambio grande de monto',
+        message: causa + ' ¿Confirmás registrar la operación con ese cambio?',
+        okLabel: 'Sí, registrar',
+        danger: true
+      }, function () { registrarOperacionConfirmada(finalDeposit, finalDelivered); });
+      return;
+    }
+
+    registrarOperacionConfirmada(finalDeposit, finalDelivered);
+  }
+
+  /* Registro efectivo de la operación confirmada en el modal: arma el request con los
+   * importes finales y ejecuta CTEngine.executeCase + save + toast + repintados. Lo
+   * comparten el camino directo (cambio ≤ 25 %) y el que pasa por la confirmación
+   * extra de «Cambio grande de monto», para que el movimiento sea exactamente el mismo. */
+  function registrarOperacionConfirmada(finalDeposit, finalDelivered) {
+    if (_registrandoConfirm) return;
+    const q = _lastQuote;
+    const c = currenciesInPlay();
+    if (!q || !q.ok || !c) return;
+
+    // Campo que el usuario editó en el modal (manda sobre el modo del caso):
+    // `deposit` fija el depósito y deriva la entrega (forward); `delivered` fija
+    // el target y deriva el depósito (reverso). Si los dos importes volvieron al
+    // original no hay edición y se registra la cotización original del caso.
     const origDeposit = _lastQuote.deposit;
     const origDelivered = _lastQuote.delivered;
     const depositChanged = Math.abs(finalDeposit - origDeposit) > 0.01;
     const deliveredChanged = Math.abs(finalDelivered - origDelivered) > 0.01;
-
-    let recalcResult = null;
-    let bothChanged = false;
-    if (depositChanged && !deliveredChanged) {
-      recalcResult = recalcQuote('deposit', finalDeposit);
-    } else if (deliveredChanged && !depositChanged) {
-      recalcResult = recalcQuote('delivered', finalDelivered);
-    } else if (depositChanged && deliveredChanged) {
-      // Ambos cambieron: usar los valores del usuario directamente
-      bothChanged = true;
-    }
-    // Si ninguno cambió, usamos el quote original (ya válido)
-
-    if (recalcResult && recalcResult.ok) {
-      // Actualizar _lastQuote con el resultado recalculado
-      _lastQuote = recalcResult;
-    } else if (bothChanged) {
-      // El usuario modificó ambos campos: usar sus valores directamente
-      _lastQuote.deposit = finalDeposit;
-      _lastQuote.delivered = finalDelivered;
-    }
+    const cambio = depositChanged || deliveredChanged;
+    // Fallback si los importes llegan sin evento `input` (asignación directa):
+    // el único campo que se apartó del original es el editado.
+    const editado = !cambio ? null : (_confirmEditado ||
+      (depositChanged && !deliveredChanged ? 'deposit'
+        : (deliveredChanged && !depositChanged ? 'delivered' : null)));
 
     // Construir request final con los valores confirmados
     const obs = (el('casos-obs') && el('casos-obs').value) || '';
@@ -2704,8 +2804,6 @@
     } else {
       // Escenario: usar los valores confirmados (pueden ser recalc o user-entered)
       const reverse = !!(S.modo && !S.modo._fwd);
-      const depositChangedNow = Math.abs(finalDeposit - origDeposit) > 0.01;
-      const deliveredChangedNow = Math.abs(finalDelivered - origDelivered) > 0.01;
 
       req = scenarioReq(); // modos, manual rates, comisión, tercero
       req.terceroOn = terceroOn(); // casilla «Tercero (25 %)» del desglose vigente
@@ -2717,19 +2815,27 @@
         // importe fijado, sin target (el motor no re-deriva el ancla) y con
         // `reversed` para que meta.case.ancla declare el modo (§9).
         delete req.target; // sin target el motor no re-deriva el ancla
-        req.deposit = _lastQuote.deposit;
-        req.deliveredFixed = _lastQuote.delivered;
-      } else if (depositChangedNow && deliveredChangedNow) {
-        // Ambos cambió el usuario: usar sus valores directos
+        req.deposit = cambio ? finalDeposit : _lastQuote.deposit;
+        req.deliveredFixed = cambio ? finalDelivered : _lastQuote.delivered;
+      } else if (editado === 'deposit') {
+        // «Cliente deposita» editado → forward (deposit → delivered): sin target
+        // ni reversed el motor no re-deriva el depósito desde la entrega previa,
+        // aunque el caso haya abierto en modo inverso.
+        delete req.target;
+        delete req.reversed;
         req.deposit = finalDeposit;
-        req.target = finalDelivered;
-        if (reverse) { req.reversed = true; }
-      } else if (depositChangedNow) {
-        req.deposit = finalDeposit;
-        if (reverse) { req.reversed = true; }
-      } else if (deliveredChangedNow) {
+      } else if (editado === 'delivered') {
+        // «Tú entregas» editado → target fijo (reverso): el motor deriva el
+        // depósito y conserva exactamente la entrega tecleada.
+        delete req.deposit;
         req.target = finalDelivered;
         req.reversed = true;
+      } else if (cambio) {
+        // Ambos importes cambiaron sin campo editado identificable (asignación
+        // directa): conservar el comportamiento previo según el modo del caso.
+        req.deposit = finalDeposit;
+        req.target = finalDelivered;
+        if (reverse) { req.reversed = true; }
       }
       // Si ninguno cambió, req ya tiene el monto original de scenarioReq
 

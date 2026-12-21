@@ -19,7 +19,33 @@
  *   8. teclear un monto inválido sustituye el desglose viejo por el aviso y al
  *      volver a un monto válido reaparecen las 9 filas;
  *   9. un doble clic en «Confirmar y registrar» produce UN movimiento y UN toast
- *      de éxito (sin «No hay cotización válida…»).
+ *      de éxito (sin «No hay cotización válida…»);
+ *  10. un campo inválido (vacío / 0 / -5) ANULA la contraparte (queda vacía, sin la
+ *      cifra vieja a la vista) y deshabilita #confirm-ok; al teclear un monto válido
+ *      se recalcula, se rellena la contraparte y #confirm-ok se rehabilita;
+ *  11. tras anular la contraparte, teclear el mismo valor que estaba antes no queda
+ *      bloqueado por los guards lastDeposit/lastDelivered;
+ *  12. un cambio > 25 % de cualquiera de los dos importes respecto del original del
+ *      caso no registra directo: abre #dialog-confirm con la causa exacta; Cancelar
+ *      no registra y deja #dialog-confirm-op visible con overlay; «Sí, registrar»
+ *      registra UN movimiento;
+ *  13. un cambio ≤ 25 % registra directo, sin confirmación extra.
+ *  14. modo inverso + editar «Cliente deposita»: recalcula la entrega en sentido
+ *      forward (deposit → delivered), desglose e inputs sincronizados, y el
+ *      movimiento registra el depósito tecleado y la entrega recalculada;
+ *  15. mismo caso con cambio grande 100→1: el aviso menciona los importes nuevos
+ *      (no los viejos) y al confirmar el movimiento coincide con lo mostrado;
+ *  16. modo inverso editando «Tú entregas» (sin tocar depósito) sigue igual que
+ *      antes (target → deposit) y registra la entrega tecleada;
+ *  17. modo forward editando «Tú entregas»: recálculo target → deposit y registro
+ *      con la entrega tecleada; hacia arriba en cambio grande, texto «% más» y
+ *      moneda de la entrega (Bs);
+ *  18. frontera exacta 25 %: 100→75 registra directo sin confirmación extra;
+ *      100→74 sí exige la confirmación extra;
+ *  19. error del registro (executeCase lanza): modal abierto, toast de error,
+ *      botón rehabilitado y reintento que registra los importes mostrados;
+ *  20. recálculo fallido (importe que el motor rechaza): anula la contraparte,
+ *      muestra el motivo y deshabilita #confirm-ok hasta volver a un monto válido.
  */
 
 'use strict';
@@ -444,6 +470,175 @@ function input(id, value) {
   check('tras registrar: #confirm-ok vuelve a estar habilitado', el('confirm-ok').disabled === false,
     String(el('confirm-ok').disabled));
 
+  /* ===== A) campo inválido anula la contraparte y deshabilita Confirmar ===== */
+  console.log('\n[Test] Campo inválido anula la contraparte y deshabilita #confirm-ok');
+  CT.S.rates = ratesAds;
+  CT.S.fx = engine.buildFx(ratesAds);
+  el('casos-monto').value = '100';
+  CT.renderTab('casos');
+  CT.registrarCaso();
+  check('al abrir con importes válidos #confirm-ok está habilitado',
+    el('confirm-ok').disabled === false, String(el('confirm-ok').disabled));
+  check('al abrir los dos campos traen el importe del quote (100 / 26784)',
+    txt('confirm-deposit') === '100.00' && txt('confirm-delivered') === '26784.00',
+    JSON.stringify([txt('confirm-deposit'), txt('confirm-delivered')]));
+
+  const casosAnula = [
+    { label: 'depósito vacío', campo: 'confirm-deposit', valor: '', otro: 'confirm-delivered' },
+    { label: 'depósito 0', campo: 'confirm-deposit', valor: '0', otro: 'confirm-delivered' },
+    { label: 'depósito -5', campo: 'confirm-deposit', valor: '-5', otro: 'confirm-delivered' },
+    { label: 'entrega vacía', campo: 'confirm-delivered', valor: '', otro: 'confirm-deposit' },
+    { label: 'entrega 0', campo: 'confirm-delivered', valor: '0', otro: 'confirm-deposit' },
+    { label: 'entrega -5', campo: 'confirm-delivered', valor: '-5', otro: 'confirm-deposit' }
+  ];
+  casosAnula.forEach(function (caso) {
+    CT.registrarCaso();
+    input(caso.campo, caso.valor);
+    check(caso.label + ': la contraparte (' + caso.otro + ') queda vacía',
+      txt(caso.otro) === '', JSON.stringify(txt(caso.otro)));
+    check(caso.label + ': #confirm-ok queda deshabilitado',
+      el('confirm-ok').disabled === true, String(el('confirm-ok').disabled));
+    const bdMalo = el('confirm-breakdown').innerHTML;
+    check(caso.label + ': el desglose queda en el aviso de monto inválido (sin filas kv)',
+      /class="warnline"/.test(bdMalo) && /Monto inválido/.test(bdMalo) && !/class="kv"/.test(bdMalo),
+      bdMalo.slice(0, 300));
+  });
+
+  /* Al teclear un monto válido: se recalcula, se rellena la contraparte y se rehabilita. */
+  CT.registrarCaso();
+  input('confirm-deposit', '0');
+  check('depósito 0 → #confirm-delivered vacío y #confirm-ok deshabilitado',
+    txt('confirm-delivered') === '' && el('confirm-ok').disabled === true,
+    JSON.stringify(txt('confirm-delivered')) + ' / ' + el('confirm-ok').disabled);
+  input('confirm-deposit', '250');
+  const deliv250 = parseNumInput(txt('confirm-delivered'));
+  check('depósito 250: se recalcula y se rellena #confirm-delivered (~66.960)',
+    Math.abs(deliv250 - 66960) < 5, String(deliv250));
+  check('depósito 250: el desglose vuelve a tener 9 filas',
+    (el('confirm-breakdown').innerHTML.match(/class="kv"/g) || []).length === 9,
+    el('confirm-breakdown').innerHTML.slice(0, 200));
+  check('depósito 250: #confirm-ok se rehabilita',
+    el('confirm-ok').disabled === false, String(el('confirm-ok').disabled));
+
+  /* Simétrico: entrega inválida vacía el depósito y al volver a un valor válido se rellena. */
+  CT.registrarCaso();
+  input('confirm-delivered', '-5');
+  check('entrega -5 → #confirm-deposit vacío y #confirm-ok deshabilitado',
+    txt('confirm-deposit') === '' && el('confirm-ok').disabled === true,
+    JSON.stringify(txt('confirm-deposit')) + ' / ' + el('confirm-ok').disabled);
+  input('confirm-delivered', '13392');
+  check('entrega 13392: se recalcula y se rellena #confirm-deposit (~50)',
+    Math.abs(parseNumInput(txt('confirm-deposit')) - 50) < 0.5, txt('confirm-deposit'));
+  check('entrega 13392: el desglose vuelve a 9 filas y #confirm-ok se rehabilita',
+    (el('confirm-breakdown').innerHTML.match(/class="kv"/g) || []).length === 9 &&
+    el('confirm-ok').disabled === false,
+    el('confirm-ok').disabled + ' / ' + el('confirm-breakdown').innerHTML.slice(0, 160));
+
+  /* Regresión _lastConfirmDeposit/_lastConfirmDelivered: vaciar la contraparte al
+   * invalidar el otro campo no debe dejar su latch con el valor anterior (si no,
+   * teclear ese mismo valor se ignoraría por el guard `inp.value !== lastX`). */
+  console.log('\n[Test] latches lastDeposit/lastDelivered tras vaciar la contraparte');
+  CT.registrarCaso();
+  input('confirm-deposit', '100');
+  const entregaMostrada = txt('confirm-delivered');
+  input('confirm-deposit', '0'); // inválido: vacía la contraparte
+  check('tras invalidar el depósito, la entrega queda vacía', txt('confirm-delivered') === '', JSON.stringify(txt('confirm-delivered')));
+  input('confirm-delivered', entregaMostrada); // el MISMO string que estaba mostrado
+  check('teclear la misma entrega que estaba mostrada (' + entregaMostrada + ') recalcula el depósito (~100)',
+    Math.abs(parseNumInput(txt('confirm-deposit')) - 100) < 0.5, JSON.stringify(txt('confirm-deposit')));
+  check('el depósito y la entrega quedan enlazados otra vez y #confirm-ok habilitado',
+    Math.abs(parseNumInput(txt('confirm-delivered')) - 26784) < 1 && el('confirm-ok').disabled === false,
+    JSON.stringify([entregaMostrada, txt('confirm-delivered'), el('confirm-ok').disabled]));
+
+  /* ===== B) cambio grande (> 25 %) → confirmación extra con causa ===== */
+  console.log('\n[Test] Cambio grande de monto: confirmación extra con la causa exacta');
+  CT.S.rates = ratesAds;
+  CT.S.fx = engine.buildFx(ratesAds);
+  el('casos-monto').value = '100';
+  CT.renderTab('casos');
+  CT.registrarCaso();
+  input('confirm-deposit', '1'); // 100 → 1 = 99 % menos (y la entrega cae otro tanto)
+  const movsAntesGrande = CT.S.ledger.movements.length;
+  clearToast();
+  click('confirm-ok');
+  check('cambio grande: NO registra todavía', CT.S.ledger.movements.length === movsAntesGrande,
+    movsAntesGrande + ' → ' + CT.S.ledger.movements.length);
+  check('cambio grande: se abre #dialog-confirm', el('dialog-confirm').hidden === false);
+  check('cambio grande: título «Cambio grande de monto»',
+    el('dialog-confirm-title').textContent === 'Cambio grande de monto',
+    JSON.stringify(el('dialog-confirm-title').textContent));
+  const msgGrande = el('dialog-confirm-message').textContent;
+  check('cambio grande: el mensaje da el importe original, el nuevo y el % del depósito',
+    msgGrande.indexOf('El monto de «Cliente deposita» cambió de S/ 100,00 a S/ 1,00 (99 % menos).') === 0,
+    JSON.stringify(msgGrande));
+  check('cambio grande: el mensaje incluye también la entrega (original → nuevo y %)',
+    /El monto de «Tú entregas» cambió de Bs 26\.784,00 a Bs 267,84 \(99 % menos\)\./.test(msgGrande),
+    JSON.stringify(msgGrande));
+  check('cambio grande: el mensaje termina con la pregunta',
+    / ¿Confirmás registrar la operación con ese cambio\?$/.test(msgGrande), JSON.stringify(msgGrande));
+  check('cambio grande: botón «Sí, registrar» en danger y Cancelar visible',
+    el('dialog-confirm-ok').textContent === 'Sí, registrar' &&
+    el('dialog-confirm-ok').classList.contains('btn-danger') &&
+    !el('dialog-confirm-ok').classList.contains('btn-primary') &&
+    el('dialog-confirm-cancel').hidden === false,
+    el('dialog-confirm-ok').className + ' / cancel.hidden=' + el('dialog-confirm-cancel').hidden);
+
+  /* Cancelar: no registra y deja #dialog-confirm-op abierto con su overlay. */
+  click('dialog-confirm-cancel');
+  check('Cancelar: no appende movimiento', CT.S.ledger.movements.length === movsAntesGrande,
+    movsAntesGrande + ' → ' + CT.S.ledger.movements.length);
+  check('Cancelar: cierra solo #dialog-confirm', el('dialog-confirm').hidden === true,
+    String(el('dialog-confirm').hidden));
+  check('Cancelar: #dialog-confirm-op sigue visible con overlay activo y body.modal-open',
+    el('dialog-confirm-op').hidden === false &&
+    el('modal-overlay').classList.contains('active') &&
+    documentStub.body.classList.contains('modal-open'),
+    'op.hidden=' + el('dialog-confirm-op').hidden +
+    ' overlay=' + el('modal-overlay').classList.contains('active') +
+    ' modal-open=' + documentStub.body.classList.contains('modal-open'));
+
+  /* Doble clic en «Confirmar y registrar» con la confirmación extra abierta: no
+   * reabre dos veces ni duplica el movimiento; «Sí, registrar» registra UNA vez. */
+  click('confirm-ok');
+  const msgAntesDoble = el('dialog-confirm-message').textContent;
+  click('confirm-ok');
+  check('doble clic con confirmación extra: el mensaje no cambia ni se pierde el modal',
+    el('dialog-confirm').hidden === false && el('dialog-confirm-message').textContent === msgAntesDoble,
+    JSON.stringify(el('dialog-confirm-message').textContent));
+  clearToast();
+  click('dialog-confirm-ok');
+  click('dialog-confirm-ok');
+  const movsTrasGrande = CT.S.ledger.movements.length;
+  const mvGrande = CT.S.ledger.movements[movsTrasGrande - 1];
+  check('Sí, registrar: registra UN solo movimiento', movsTrasGrande === movsAntesGrande + 1,
+    movsAntesGrande + ' → ' + movsTrasGrande);
+  check('Sí, registrar: el movimiento lleva el importe confirmado (in.amount = 1 PEN)',
+    mvGrande != null && mvGrande.in.amount === 1 && mvGrande.in.currency === 'PEN',
+    JSON.stringify(mvGrande && mvGrande.in));
+  check('Sí, registrar: cierra los dos modales y limpia el overlay',
+    el('dialog-confirm').hidden === true && el('dialog-confirm-op').hidden === true &&
+    !el('modal-overlay').classList.contains('active') &&
+    !documentStub.body.classList.contains('modal-open'),
+    'confirm.hidden=' + el('dialog-confirm').hidden + ' op.hidden=' + el('dialog-confirm-op').hidden +
+    ' overlay=' + el('modal-overlay').classList.contains('active'));
+  check('Sí, registrar: toast «Operación registrada (movimiento #N).»',
+    toastText() === 'Operación registrada (movimiento #' + mvGrande.seq + ').', JSON.stringify(toastText()));
+
+  /* ===== B) cambio ≤ 25 %: registra directo, sin confirmación extra ===== */
+  console.log('\n[Test] Cambio chico (≤ 25 %): registra directo');
+  CT.registrarCaso();
+  input('confirm-deposit', '90'); // 100 → 90 = 10 % menos
+  const movsAntesChico = CT.S.ledger.movements.length;
+  clearToast();
+  click('confirm-ok');
+  check('cambio ≤ 25 %: NO se abre la confirmación extra', el('dialog-confirm').hidden === true,
+    String(el('dialog-confirm').hidden));
+  check('cambio ≤ 25 %: registra directo (UN movimiento) y cierra el modal',
+    CT.S.ledger.movements.length === movsAntesChico + 1 && el('dialog-confirm-op').hidden === true,
+    movsAntesChico + ' → ' + CT.S.ledger.movements.length + ' / op.hidden=' + el('dialog-confirm-op').hidden);
+  check('cambio ≤ 25 %: toast de éxito',
+    /^Operación registrada \(movimiento #\d+\)\.$/.test(toastText()), JSON.stringify(toastText()));
+
   /* ===== doble clic en «Confirmar y registrar» ===== */
   console.log('\n[Test] Doble clic en #confirm-ok: un movimiento y un solo toast');
   CT.registrarCaso();
@@ -458,6 +653,250 @@ function input(id, value) {
     toastText() === 'Operación registrada (movimiento #' + movDoble.seq + ').' &&
     !/No hay cotización válida/.test(toastText()), JSON.stringify(toastText()));
   check('doble clic: #dialog-confirm-op queda cerrado y sin overlay',
+    el('dialog-confirm-op').hidden === true &&
+    !el('modal-overlay').classList.contains('active') &&
+    !documentStub.body.classList.contains('modal-open'));
+
+  /* ===== C) modo inverso: editar «Cliente deposita» recotiza en forward ===== */
+  console.log('\n[Test] Modo inverso + editar «Cliente deposita»: recálculo forward y registro');
+  function abrirCasoModal(modo, monto) {
+    if (CT.S.pairKey !== 'VES/PEN') CT.selectPair('VES/PEN');
+    CT.S.rates = ratesAds;
+    CT.S.fx = engine.buildFx(ratesAds);
+    CT.S.scOriginMode = 'best';
+    CT.S.scDestMode = 'best';
+    CT.setModo(modo);
+    el('casos-monto').value = String(monto);
+    el('casos-cuenta-in').value = 'peru';
+    el('casos-cuenta-out').value = 'efectivo-ves';
+    CT.renderTab('casos');
+    CT.registrarCaso();
+  }
+
+  // ba-rev con target 26.784 VES: el quote inverso da depósito 100 PEN y entrega 26.784 VES.
+  abrirCasoModal('ba-rev', 26784);
+  check('inverso (ba-rev): el modal abre con depósito 100 y entrega 26.784',
+    el('dialog-confirm-op').hidden === false && txt('confirm-deposit') === '100.00' &&
+    txt('confirm-delivered') === '26784.00',
+    JSON.stringify([txt('confirm-deposit'), txt('confirm-delivered')]));
+  input('confirm-deposit', '110');
+  check('inverso + depósito 110: #confirm-delivered recalcula hacia ARRIBA (~29.462,40, no queda en 26.784)',
+    txt('confirm-delivered') === '29462.40', JSON.stringify(txt('confirm-delivered')));
+  check('inverso + depósito 110: el desglose muestra el depósito tecleado y la entrega nueva (110,00 / 29.462,40)',
+    /110,00/.test(el('confirm-breakdown').innerHTML) && /29\.462,40/.test(el('confirm-breakdown').innerHTML),
+    el('confirm-breakdown').innerHTML.slice(0, 400));
+  check('inverso + depósito 110: sin aviso de error y #confirm-ok habilitado',
+    el('confirm-msg').textContent === '' && el('confirm-ok').disabled === false,
+    JSON.stringify(el('confirm-msg').textContent) + ' / disabled=' + el('confirm-ok').disabled);
+  const movsInvDep = CT.S.ledger.movements.length;
+  clearToast();
+  click('confirm-ok');
+  check('inverso + depósito 110 (10 %): registra directo sin confirmación extra (UN movimiento, modal cerrado)',
+    CT.S.ledger.movements.length === movsInvDep + 1 && el('dialog-confirm').hidden === true &&
+    el('dialog-confirm-op').hidden === true,
+    movsInvDep + ' → ' + CT.S.ledger.movements.length + ' / confirm.hidden=' + el('dialog-confirm').hidden +
+    ' op.hidden=' + el('dialog-confirm-op').hidden);
+  const mvInvDep = CT.S.ledger.movements[CT.S.ledger.movements.length - 1];
+  check('inverso + depósito 110: el movimiento registra in.amount = 110 (tecleado) y out.amount = 29.462,40 (mostrado)',
+    mvInvDep != null && mvInvDep.in.amount === 110 && mvInvDep.in.currency === 'PEN' &&
+    mvInvDep.out.amount === 29462.4 && mvInvDep.out.currency === 'VES',
+    JSON.stringify(mvInvDep && { in: mvInvDep.in, out: mvInvDep.out }));
+
+  /* Mismo caso con cambio grande 100→1: el aviso debe mencionar los importes recalculados. */
+  abrirCasoModal('ba-rev', 26784);
+  input('confirm-deposit', '1');
+  check('inverso + depósito 1: entrega recalculada 267,84 y desglose sincronizado (1,00 / 267,84)',
+    txt('confirm-delivered') === '267.84' && /1,00/.test(el('confirm-breakdown').innerHTML) &&
+    /267,84/.test(el('confirm-breakdown').innerHTML),
+    JSON.stringify(txt('confirm-delivered')) + ' | ' + el('confirm-breakdown').innerHTML.slice(0, 300));
+  const movsInvBig = CT.S.ledger.movements.length;
+  click('confirm-ok');
+  check('inverso + depósito 1 (99 %): NO registra directo; abre «Cambio grande de monto»',
+    CT.S.ledger.movements.length === movsInvBig && el('dialog-confirm').hidden === false &&
+    el('dialog-confirm-title').textContent === 'Cambio grande de monto',
+    movsInvBig + ' → ' + CT.S.ledger.movements.length + ' / título=' + el('dialog-confirm-title').textContent);
+  const msgInvBig = el('dialog-confirm-message').textContent;
+  check('inverso + depósito 1: el aviso menciona el depósito original→nuevo y el % en S/',
+    msgInvBig.indexOf('El monto de «Cliente deposita» cambió de S/ 100,00 a S/ 1,00 (99 % menos).') === 0,
+    JSON.stringify(msgInvBig));
+  check('inverso + depósito 1: el aviso menciona la ENTREGA recalculada (Bs 267,84, no la vieja 26.784,00)',
+    /El monto de «Tú entregas» cambió de Bs 26\.784,00 a Bs 267,84 \(99 % menos\)\./.test(msgInvBig),
+    JSON.stringify(msgInvBig));
+  click('dialog-confirm-ok');
+  const mvInvBig = CT.S.ledger.movements[CT.S.ledger.movements.length - 1];
+  check('inverso + depósito 1: «Sí, registrar» registra UN movimiento con in.amount = 1 y out.amount = 267,84',
+    CT.S.ledger.movements.length === movsInvBig + 1 && mvInvBig != null &&
+    mvInvBig.in.amount === 1 && mvInvBig.out.amount === 267.84 &&
+    el('dialog-confirm-op').hidden === true && el('dialog-confirm').hidden === true,
+    JSON.stringify(mvInvBig && { in: mvInvBig.in, out: mvInvBig.out }));
+
+  /* ===== D) modo inverso editando «Tú entregas» (caso base, sin tocar depósito) ===== */
+  console.log('\n[Test] Modo inverso + editar «Tú entregas» (base): target → deposit');
+  abrirCasoModal('ba-rev', 26784);
+  input('confirm-delivered', '24000');
+  const depRevDel = parseNumInput(txt('confirm-deposit'));
+  check('inverso + entrega 24.000: el depósito derivado baja a ~89,61',
+    Math.abs(depRevDel - 89.61) < 0.01, String(depRevDel));
+  check('inverso + entrega 24.000: el desglose muestra 89,61 y 24.000,00',
+    /89,61/.test(el('confirm-breakdown').innerHTML) && /24\.000,00/.test(el('confirm-breakdown').innerHTML),
+    el('confirm-breakdown').innerHTML.slice(0, 300));
+  const movsRevDel = CT.S.ledger.movements.length;
+  clearToast();
+  click('confirm-ok');
+  const mvRevDel = CT.S.ledger.movements[CT.S.ledger.movements.length - 1];
+  check('inverso + entrega 24.000: registra directo UN movimiento con out.amount = 24.000 y in.amount = depósito derivado',
+    CT.S.ledger.movements.length === movsRevDel + 1 && el('dialog-confirm').hidden === true &&
+    mvRevDel != null && mvRevDel.out.amount === 24000 && mvRevDel.in.amount === depRevDel,
+    JSON.stringify(mvRevDel && { in: mvRevDel.in, out: mvRevDel.out, esperadoDep: depRevDel }));
+
+  /* ===== E) modo forward editando «Tú entregas»: chico directo y grande «% más» ===== */
+  console.log('\n[Test] Modo forward + editar «Tú entregas»: target → deposit');
+  abrirCasoModal('ba-fwd', 100);
+  input('confirm-delivered', '24000');
+  check('forward + entrega 24.000: depósito derivado ~89,61',
+    txt('confirm-deposit') === '89.61', JSON.stringify(txt('confirm-deposit')));
+  const movsFwdDelChico = CT.S.ledger.movements.length;
+  clearToast();
+  click('confirm-ok');
+  const mvFwdDelChico = CT.S.ledger.movements[CT.S.ledger.movements.length - 1];
+  check('forward + entrega 24.000 (10,4 %): registra directo con out.amount = 24.000 y in.amount = 89,61',
+    CT.S.ledger.movements.length === movsFwdDelChico + 1 && el('dialog-confirm').hidden === true &&
+    mvFwdDelChico != null && mvFwdDelChico.out.amount === 24000 && mvFwdDelChico.in.amount === 89.61,
+    JSON.stringify(mvFwdDelChico && { in: mvFwdDelChico.in, out: mvFwdDelChico.out }));
+
+  abrirCasoModal('ba-fwd', 100);
+  input('confirm-delivered', '40000');
+  check('forward + entrega 40.000: depósito derivado 149,34 y desglose 149,34 / 40.000,00',
+    txt('confirm-deposit') === '149.34' && /149,34/.test(el('confirm-breakdown').innerHTML) &&
+    /40\.000,00/.test(el('confirm-breakdown').innerHTML),
+    JSON.stringify(txt('confirm-deposit')) + ' | ' + el('confirm-breakdown').innerHTML.slice(0, 300));
+  const movsFwdDelGrande = CT.S.ledger.movements.length;
+  click('confirm-ok');
+  check('forward + entrega 40.000 (49 %): NO registra directo; abre «Cambio grande de monto»',
+    CT.S.ledger.movements.length === movsFwdDelGrande && el('dialog-confirm').hidden === false &&
+    el('dialog-confirm-title').textContent === 'Cambio grande de monto',
+    movsFwdDelGrande + ' → ' + CT.S.ledger.movements.length);
+  const msgFwdDelGrande = el('dialog-confirm-message').textContent;
+  check('forward + entrega 40.000: el aviso usa «% más» y la moneda de la entrega (Bs)',
+    msgFwdDelGrande.indexOf('El monto de «Tú entregas» cambió de Bs 26.784,00 a Bs 40.000,00 (49 % más).') >= 0 &&
+    msgFwdDelGrande.indexOf('(49 % más)') >= 0 && msgFwdDelGrande.indexOf('menos') < 0,
+    JSON.stringify(msgFwdDelGrande));
+  check('forward + entrega 40.000: el aviso también lleva el depósito derivado en S/ (100,00 → 149,34)',
+    msgFwdDelGrande.indexOf('El monto de «Cliente deposita» cambió de S/ 100,00 a S/ 149,34 (49 % más).') === 0,
+    JSON.stringify(msgFwdDelGrande));
+  click('dialog-confirm-ok');
+  const mvFwdDelGrande = CT.S.ledger.movements[CT.S.ledger.movements.length - 1];
+  check('forward + entrega 40.000: al confirmar, el movimiento registra out.amount = 40.000 e in.amount = 149,34',
+    CT.S.ledger.movements.length === movsFwdDelGrande + 1 && mvFwdDelGrande != null &&
+    mvFwdDelGrande.out.amount === 40000 && mvFwdDelGrande.in.amount === 149.34,
+    JSON.stringify(mvFwdDelGrande && { in: mvFwdDelGrande.in, out: mvFwdDelGrande.out }));
+
+  /* ===== F) frontera exacta 25 % ===== */
+  console.log('\n[Test] Frontera exacta 25 %: 100→75 directo, 100→74 con confirmación extra');
+  abrirCasoModal('ba-fwd', 100);
+  input('confirm-deposit', '75');
+  check('100→75: entrega recalculada 20.088,00 y desglose 75,00 / 20.088,00',
+    txt('confirm-delivered') === '20088.00' && /75,00/.test(el('confirm-breakdown').innerHTML) &&
+    /20\.088,00/.test(el('confirm-breakdown').innerHTML),
+    JSON.stringify(txt('confirm-delivered')));
+  const movs75 = CT.S.ledger.movements.length;
+  clearToast();
+  click('confirm-ok');
+  const mv75 = CT.S.ledger.movements[CT.S.ledger.movements.length - 1];
+  check('100→75 (25 % exacto): registra directo sin confirmación extra y cierra el modal',
+    CT.S.ledger.movements.length === movs75 + 1 && el('dialog-confirm').hidden === true &&
+    el('dialog-confirm-op').hidden === true,
+    movs75 + ' → ' + CT.S.ledger.movements.length + ' / confirm.hidden=' + el('dialog-confirm').hidden);
+  check('100→75: el movimiento registra 75 / 20.088,00',
+    mv75 != null && mv75.in.amount === 75 && mv75.out.amount === 20088,
+    JSON.stringify(mv75 && { in: mv75.in, out: mv75.out }));
+
+  abrirCasoModal('ba-fwd', 100);
+  input('confirm-deposit', '74');
+  const movs74 = CT.S.ledger.movements.length;
+  click('confirm-ok');
+  check('100→74 (26 %): NO registra directo; abre «Cambio grande de monto»',
+    CT.S.ledger.movements.length === movs74 && el('dialog-confirm').hidden === false &&
+    el('dialog-confirm-title').textContent === 'Cambio grande de monto',
+    movs74 + ' → ' + CT.S.ledger.movements.length);
+  const msg74 = el('dialog-confirm-message').textContent;
+  check('100→74: el aviso da 26 % menos con los importes originales y nuevos (S/ y Bs)',
+    msg74.indexOf('El monto de «Cliente deposita» cambió de S/ 100,00 a S/ 74,00 (26 % menos).') === 0 &&
+    /El monto de «Tú entregas» cambió de Bs 26\.784,00 a Bs 19\.820,16 \(26 % menos\)\./.test(msg74),
+    JSON.stringify(msg74));
+  click('dialog-confirm-cancel');
+  check('100→74: Cancelar no registra y deja el modal abierto con overlay',
+    CT.S.ledger.movements.length === movs74 && el('dialog-confirm').hidden === true &&
+    el('dialog-confirm-op').hidden === false && el('modal-overlay').classList.contains('active'),
+    movs74 + ' → ' + CT.S.ledger.movements.length);
+  clearToast();
+  click('confirm-ok');
+  click('dialog-confirm-ok');
+  const mv74 = CT.S.ledger.movements[CT.S.ledger.movements.length - 1];
+  check('100→74: al confirmar, registra UN movimiento 74 / 19.820,16 y cierra ambos modales',
+    CT.S.ledger.movements.length === movs74 + 1 && mv74 != null &&
+    mv74.in.amount === 74 && mv74.out.amount === 19820.16 &&
+    el('dialog-confirm-op').hidden === true && el('dialog-confirm').hidden === true,
+    JSON.stringify({ in: mv74 && mv74.in, out: mv74 && mv74.out }));
+
+  /* ===== G) error del registro: modal abierto, toast de error y botón rehabilitado ===== */
+  console.log('\n[Test] Error en executeCase: modal abierto, toast de error y reintento');
+  abrirCasoModal('ba-fwd', 100);
+  input('confirm-deposit', '110');
+  const movsErr = CT.S.ledger.movements.length;
+  const origExecuteCase = engine.executeCase;
+  engine.executeCase = function () { throw new Error('fallo simulado'); };
+  clearToast();
+  try {
+    click('confirm-ok');
+  } finally {
+    engine.executeCase = origExecuteCase;
+  }
+  check('error de registro: NO appende movimiento', CT.S.ledger.movements.length === movsErr,
+    movsErr + ' → ' + CT.S.ledger.movements.length);
+  check('error de registro: toast «No se pudo registrar: fallo simulado»',
+    toastText() === 'No se pudo registrar: fallo simulado', JSON.stringify(toastText()));
+  check('error de registro: #dialog-confirm-op sigue abierto con overlay y body.modal-open',
+    el('dialog-confirm-op').hidden === false &&
+    el('modal-overlay').classList.contains('active') &&
+    documentStub.body.classList.contains('modal-open'),
+    'op.hidden=' + el('dialog-confirm-op').hidden +
+    ' overlay=' + el('modal-overlay').classList.contains('active'));
+  check('error de registro: #confirm-ok queda rehabilitado para reintentar',
+    el('confirm-ok').disabled === false, String(el('confirm-ok').disabled));
+  clearToast();
+  click('confirm-ok');
+  const mvErrRetry = CT.S.ledger.movements[CT.S.ledger.movements.length - 1];
+  check('reintento tras error: registra UN movimiento con lo mostrado (110 → 29.462,40) y cierra el modal',
+    CT.S.ledger.movements.length === movsErr + 1 && el('dialog-confirm-op').hidden === true &&
+    mvErrRetry != null && mvErrRetry.in.amount === 110 && mvErrRetry.out.amount === 29462.4,
+    JSON.stringify(mvErrRetry && { in: mvErrRetry.in, out: mvErrRetry.out }));
+
+  /* ===== H) recálculo fallido: contraparte anulada, motivo visible y botón deshabilitado ===== */
+  console.log('\n[Test] Recálculo fallido: la contraparte se anula y el motivo del motor queda visible');
+  abrirCasoModal('ba-fwd', 100);
+  check('recálculo fallido: el modal abre con 100 / 26.784',
+    el('dialog-confirm-op').hidden === false && txt('confirm-delivered') === '26784.00');
+  input('confirm-deposit', '0.000001');
+  check('recálculo fallido: #confirm-delivered queda vacío y #confirm-ok deshabilitado',
+    txt('confirm-delivered') === '' && el('confirm-ok').disabled === true,
+    JSON.stringify(txt('confirm-delivered')) + ' / disabled=' + el('confirm-ok').disabled);
+  check('recálculo fallido: el desglose sustituye las cifras viejas por el aviso con el motivo real',
+    /class="warnline"/.test(el('confirm-breakdown').innerHTML) &&
+    /Monto demasiado bajo\./.test(el('confirm-breakdown').innerHTML) &&
+    !/class="kv"/.test(el('confirm-breakdown').innerHTML),
+    el('confirm-breakdown').innerHTML.slice(0, 300));
+  check('recálculo fallido: #confirm-msg lleva el motivo y clase warnline',
+    el('confirm-msg').textContent === 'Monto demasiado bajo.' && /warnline/.test(el('confirm-msg').className),
+    JSON.stringify(el('confirm-msg').textContent) + ' / ' + el('confirm-msg').className);
+  input('confirm-deposit', '100');
+  check('recálculo recuperado: vuelve 26.784,00, 9 filas en el desglose y #confirm-ok habilitado',
+    txt('confirm-delivered') === '26784.00' &&
+    (el('confirm-breakdown').innerHTML.match(/class="kv"/g) || []).length === 9 &&
+    el('confirm-ok').disabled === false,
+    JSON.stringify(txt('confirm-delivered')) + ' / disabled=' + el('confirm-ok').disabled);
+  click('confirm-cancel');
+  check('recálculo fallido: cerrar el modal deja overlay limpio',
     el('dialog-confirm-op').hidden === true &&
     !el('modal-overlay').classList.contains('active') &&
     !documentStub.body.classList.contains('modal-open'));
