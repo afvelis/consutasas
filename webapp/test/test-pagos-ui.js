@@ -56,6 +56,10 @@
  *      del overlay 9998 y debajo de #dialog-confirm 10050), así el aviso se ve sobre el
  *      modal de pago; #dialog-confirm-op (9999) y #dialog-capital-wrap (10000) también
  *      quedan debajo del aviso.
+ *  16. Editar «Monto de la cuota» tras un error de validación («abc» o cuota > deuda)
+ *      limpia el texto viejo de #pago-msg al teclear (evento input), conserva lo
+ *      tecleado y no abre avisos; «+ Añadir cuota» con 0.20 carga la cuota y deja el
+ *      estado informativo vigente (que teclear después no borra).
  */
 
 'use strict';
@@ -1125,6 +1129,80 @@ function detalleAvisoYCierre() {
     el('dialog-pago-persona').hidden === true &&
     !el('modal-overlay').classList.contains('active') &&
     !documentStub.body.classList.contains('modal-open'), detalleAvisoYCierre());
+
+  /* ============ [15] Editar «Monto de la cuota» limpia el error de validación ============ */
+  console.log('\n[15] Editar «Monto de la cuota» tras un rechazo limpia el error de #pago-msg sin tocar lo tecleado');
+  deuda('Corrige', 8);
+  abrirDesdeLista('Corrige');
+  el('pago-cuenta').value = 'zelle';
+  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  setChecked('pago-cuotas-toggle', true);
+
+  /* «abc» → aviso modal + #pago-msg con el motivo; al cerrar el aviso el texto viejo
+   * sigue en #pago-msg hasta que el usuario corrige el campo. */
+  el('pago-monto').value = 'abc';
+  click('pago-anadir');
+  check('«abc»: aviso «Cuota inválida» y #pago-msg con el motivo',
+    esAviso('Cuota inválida', 'El monto de la cuota debe ser mayor que 0.') &&
+    el('pago-msg').textContent === 'El monto de la cuota debe ser mayor que 0.',
+    JSON.stringify(el('pago-msg').textContent));
+  click('dialog-confirm-ok');
+  check('«abc»: tras cerrar el aviso el error viejo sigue en #pago-msg',
+    el('pago-msg').textContent === 'El monto de la cuota debe ser mayor que 0.',
+    JSON.stringify(el('pago-msg').textContent));
+
+  /* Escribir 0.20 (evento input) limpia el error, conserva lo tecleado y no abre avisos. */
+  el('pago-monto').value = '0.20';
+  fire('pago-monto', 'input', { target: el('pago-monto') });
+  check('al teclear 0.20: #pago-msg ya no contiene el error viejo',
+    !/El monto de la cuota debe ser mayor que 0\./.test(el('pago-msg').textContent),
+    JSON.stringify(el('pago-msg').textContent));
+  check('al teclear 0.20: se conserva el valor tecleado y no se abre ningún aviso',
+    el('pago-monto').value === '0.20' && el('dialog-confirm').hidden === true &&
+    el('pago-cuotas-seccion').hidden === false,
+    JSON.stringify([el('pago-monto').value, el('dialog-confirm').hidden]));
+  check('al teclear 0.20: «Confirmar pago» sigue deshabilitado (sin cuotas) y la lista vacía',
+    el('pago-ok').disabled === true && /Sin cuotas todavía\./.test(el('pago-cuotas').innerHTML),
+    JSON.stringify([el('pago-ok').disabled, el('pago-cuotas').innerHTML.slice(0, 80)]));
+
+  /* Cuota > deuda: mismo ciclo; tras corregir a 0.20, «+ Añadir cuota» la carga. */
+  el('pago-monto').value = '9';
+  click('pago-anadir');
+  check('cuota 9 > deuda 8: aviso y #pago-msg con «La cuota (US$ 9,0000) supera la deuda pendiente (US$ 8,0000).»',
+    esAviso('Cuota inválida',
+      'La cuota (' + fmtUsd(9) + ') supera la deuda pendiente (' + fmtUsd(8) + ').') &&
+    el('pago-msg').textContent ===
+      'La cuota (' + fmtUsd(9) + ') supera la deuda pendiente (' + fmtUsd(8) + ').',
+    JSON.stringify(el('pago-msg').textContent));
+  click('dialog-confirm-ok');
+  el('pago-monto').value = '0.20';
+  fire('pago-monto', 'input', { target: el('pago-monto') });
+  check('tras corregir a 0.20: #pago-msg ya no contiene el error de tope',
+    !/supera la deuda pendiente/.test(el('pago-msg').textContent),
+    JSON.stringify(el('pago-msg').textContent));
+  click('pago-anadir');
+  check('tras corregir a 0.20: «+ Añadir cuota» carga la cuota «1. Zelle» de 0,20',
+    /1\. Zelle/.test(el('pago-cuotas').innerHTML) && /0,20/.test(el('pago-cuotas').innerHTML) &&
+    el('dialog-confirm').hidden === true,
+    el('pago-cuotas').innerHTML.slice(0, 200));
+  check('tras corregir a 0.20: resumen «Deuda 8 · Pagas 0,20 · Queda 7,80»',
+    el('pago-resumen-deuda').textContent ===
+      'Deuda: ' + fmtUsd(8) + ' · Pagas ahora: ' + fmtUsd(0.2) + ' · Queda: ' + fmtUsd(7.8),
+    el('pago-resumen-deuda').textContent);
+  check('tras añadir 0.20: #pago-msg muestra el estado informativo vigente',
+    el('pago-msg').textContent ===
+      'Se pagará ' + fmtUsd(0.2) + '; quedarán ' + fmtUsd(7.8) + ' pendientes.',
+    JSON.stringify(el('pago-msg').textContent));
+
+  /* Teclear con un estado informativo vigente no lo borra (se recalcula igual). */
+  el('pago-monto').value = '1';
+  fire('pago-monto', 'input', { target: el('pago-monto') });
+  check('teclear con estado informativo vigente conserva el mensaje y el valor tecleado',
+    el('pago-msg').textContent ===
+      'Se pagará ' + fmtUsd(0.2) + '; quedarán ' + fmtUsd(7.8) + ' pendientes.' &&
+    el('pago-monto').value === '1',
+    JSON.stringify([el('pago-monto').value, el('pago-msg').textContent]));
+  click('pago-cancel');
 
   console.log('\n===== PAGOS-UI: ' + (checks - failures) + '/' + checks + ' OK, ' + failures + ' fallidas =====');
   clearTimeout(guard);

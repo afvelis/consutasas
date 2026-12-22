@@ -6232,6 +6232,20 @@
       anadirPago.dataset.bound = '1';
       anadirPago.addEventListener('click', anadirCuotaPago);
     }
+    // Corregir «Monto de la cuota» borra el error de validación que dejó el último
+    // rechazo en #pago-msg (el aviso modal ya se cerró): se recalcula el estado del
+    // modal, que es quien decide el texto de #pago-msg, y así los avisos informativos
+    // («Se pagará …», «Deuda completa…») siguen vigentes. refrescarPagoPersona no
+    // escribe #pago-monto, así que lo tecleado y el foco se conservan y teclear no
+    // abre ningún aviso modal.
+    const montoPago = el('pago-monto');
+    if (montoPago && !montoPago.dataset.bound) {
+      montoPago.dataset.bound = '1';
+      montoPago.addEventListener('input', function () {
+        if (!pagoSesion) return;
+        refrescarPagoPersona();
+      });
+    }
     // Delegación en la lista: los botones «Quitar» se rehacen en cada repintado.
     const listaCuotas = el('pago-cuotas');
     if (listaCuotas && !listaCuotas.dataset.bound) {
