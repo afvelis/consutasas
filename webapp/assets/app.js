@@ -6682,16 +6682,28 @@
     toast('Descarga: ' + name);
   }
 
+  /* Rechazo de un respaldo o de una migración: el toast dura 3,2 s y el usuario puede
+   * perderlo, así que además del toast se abre el modal de alerta de la app
+   * (#dialog-confirm vía showMessageAction) con el motivo exacto. */
+  function avisoRechazoRespaldo(titulo, motivo) {
+    showMessageAction({ title: titulo, message: motivo, okLabel: 'Entendido', danger: true });
+  }
+
   function importLedger(ev) {
     const input = ev.target;
     const file = input.files && input.files[0];
     input.value = ''; // permite reintentar el mismo archivo
     if (!file) return;
     const reader = new FileReader();
+    /* Archivo ilegible (JSON roto o error de lectura): el libro no se toca. */
+    function archivoIlegible() {
+      toast('JSON inválido: no se pudo leer el archivo.');
+      avisoRechazoRespaldo('JSON inválido', 'No se pudo leer el archivo.');
+    }
     reader.onload = function () {
       let payload;
       try { payload = JSON.parse(String(reader.result)); }
-      catch (e) { toast('JSON inválido: no se pudo leer el archivo.'); return; }
+      catch (e) { archivoIlegible(); return; }
       try {
         const state = globalThis.CTEngine.importState(payload);
         S.ledger = state;
@@ -6707,8 +6719,14 @@
         if (migracion.avisos.length) msg += ' Aviso: ' + migracion.avisos.join(' ');
         toast(msg);
         afterLedgerMutation();
-      } catch (e) { toast('Respaldo rechazado: ' + e.message); }
+      } catch (e) {
+        // `S.ledger` solo se reasigna con el estado que devuelve importState: si el
+        // respaldo se rechaza (hash roto, formato ajeno…) el libro queda intacto.
+        toast('Respaldo rechazado: ' + e.message);
+        avisoRechazoRespaldo('Respaldo rechazado', e.message);
+      }
     };
+    reader.onerror = archivoIlegible;
     reader.readAsText(file);
   }
 
@@ -6757,7 +6775,10 @@
       toast('Migradas ' + migrated.length + ' operación(es) v1.');
       afterLedgerMutation();
       renderMigrateButton();
-    } catch (e) { toast('No se pudo migrar: ' + e.message); }
+    } catch (e) {
+      toast('No se pudo migrar: ' + e.message);
+      avisoRechazoRespaldo('No se pudo migrar', e.message);
+    }
   }
 
   CT.migrateLegacy = migrateLegacy;
