@@ -60,6 +60,16 @@
  *      limpia el texto viejo de #pago-msg al teclear (evento input), conserva lo
  *      tecleado y no abre avisos; «+ Añadir cuota» con 0.20 carga la cuota y deja el
  *      estado informativo vigente (que teclear después no borra).
+ *  17. Aviso de saldo al elegir Zinli (saldo 0): modal «Cuenta sin saldo» con el mensaje
+ *      exacto; «Entendido» lo cierra y el pago sigue abierto con overlay. Al añadir una
+ *      cuota que supera el saldo avisa «Saldo insuficiente» y la cuota SÍ queda añadida;
+ *      confirmar registra un solo withdrawal y la cuenta queda en negativo.
+ *  18. Cuota que supera el saldo (0,50 con cuota 1,00) avisa «Saldo insuficiente» con
+ *      importes exactos y se añade; cuota que no lo supera (0,40; 0,50 = saldo exacto)
+ *      no abre aviso. Los avisos no tocan #pago-msg ni duplican movimientos.
+ *  19. Modo simple con cuenta sin saldo: confirmación «Sí, pagar» (danger) / «Cancelar»;
+ *      Cancelar no registra y deja el modal utilizable; Sí registra una sola vez (doble
+ *      clic no duplica). Saldo exactamente igual al pago no pide confirmación.
  */
 
 'use strict';
@@ -222,6 +232,7 @@ try {
 const el = id => sandbox.document.getElementById(id);
 const CT = sandbox.CT;
 const fmtUsd = v => (typeof CT.fmtUsd === 'function' ? CT.fmtUsd(v) : '«fmtUsd ausente»');
+const fmtMoney = (v, code) => (typeof CT.fmtMoney === 'function' ? CT.fmtMoney(v, code) : '«fmtMoney ausente»');
 const numInput = (n, dec) => (typeof CT.numInput === 'function' ? CT.numInput(n, dec) : '«numInput ausente»');
 const getToast = () => dynEls.filter(e => e.id === 'toast')[0] || null;
 const toastText = () => (getToast() ? getToast().textContent : '');
@@ -387,6 +398,8 @@ function detalleAvisoYCierre() {
    * mano la cuenta que el navegador tendría seleccionada por defecto. */
   el('pago-cuenta').value = 'zelle';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('elegir Zelle (con saldo) NO abre el aviso de saldo',
+    el('dialog-confirm').hidden === true, detalleAviso());
 
   /* ============ [3] «Monto a pagar» congelado y sin campo Fecha ============ */
   console.log('\n[3] «Monto a pagar» congelado: no editable y sin campo Fecha');
@@ -502,6 +515,12 @@ function detalleAvisoYCierre() {
   CT.S.fx = engine.buildFx(ratesSinMxn);
   el('pago-cuenta').value = 'mexico';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('elegir México (saldo 0) avisa «Cuenta sin saldo» con el mensaje exacto',
+    esAviso('Cuenta sin saldo', 'México (MXN) no tiene saldo (' + fmtMoney(0, 'MXN') +
+      '). Si pagas desde ella, la cuenta quedará en negativo.'), detalleAviso());
+  click('dialog-confirm-ok');
+  check('cerrado el aviso de saldo, el modal de pago sigue abierto con overlay',
+    pagoConOverlay(), detalleAvisoYCierre());
   check('cuenta sin tasa publicada: «Monto de la cuota» no se prellena con USD crudo',
     el('pago-monto').value === '', JSON.stringify(el('pago-monto').value));
   el('pago-monto').value = '100';
@@ -542,10 +561,21 @@ function detalleAvisoYCierre() {
   /* Cuota 2: cambiar a Panamá (USD) y añadir 1,50. */
   el('pago-cuenta').value = 'panama';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('elegir Panamá (saldo 0) avisa «Cuenta sin saldo» con el mensaje exacto',
+    esAviso('Cuenta sin saldo', 'Panamá (USD) no tiene saldo (' + fmtMoney(0, 'USD') +
+      '). Si pagas desde ella, la cuenta quedará en negativo.'), detalleAviso());
+  click('dialog-confirm-ok');
   check('cambiar a Panamá reprellena «Monto de la cuota» con el resto en la moneda nueva (4,52)',
     el('pago-monto').value === numInput(4.52, 2), JSON.stringify(el('pago-monto').value));
   el('pago-monto').value = '1.5';
   click('pago-anadir');
+  check('cuota de 1,50 en Panamá (saldo 0) avisa «Saldo insuficiente» con el mensaje exacto',
+    esAviso('Saldo insuficiente', 'Panamá (USD) tiene ' + fmtMoney(0, 'USD') +
+      ' y esta cuota es ' + fmtMoney(1.5, 'USD') +
+      ': tras el pago la cuenta quedará en negativo.'), detalleAviso());
+  check('la cuota de Panamá SÍ queda añadida pese al aviso',
+    /2\. Panamá/.test(el('pago-cuotas').innerHTML), el('pago-cuotas').innerHTML.slice(0, 300));
+  click('dialog-confirm-ok');
   check('la lista tiene las dos cuotas: «1. Zelle» y «2. Panamá»',
     /1\. Zelle/.test(el('pago-cuotas').innerHTML) && /2\. Panamá/.test(el('pago-cuotas').innerHTML),
     el('pago-cuotas').innerHTML.slice(0, 300));
@@ -573,12 +603,20 @@ function detalleAvisoYCierre() {
   fire('pago-fecha', 'change', { target: el('pago-fecha') });
   check('«Monto de la cuota» conserva lo tecleado (0,75)', el('pago-monto').value === '0.75', el('pago-monto').value);
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('re-elegir Panamá (saldo 0) vuelve a avisar «Cuenta sin saldo»',
+    esAviso('Cuenta sin saldo', 'Panamá (USD) no tiene saldo (' + fmtMoney(0, 'USD') +
+      '). Si pagas desde ella, la cuenta quedará en negativo.'), detalleAviso());
+  click('dialog-confirm-ok');
   check('cambiar la cuenta sí reprellena «Monto de la cuota» (3,02)',
     el('pago-monto').value === numInput(3.02, 2), JSON.stringify(el('pago-monto').value));
 
   /* Cuota que supera la deuda pendiente (3,02): se rechaza con el mensaje exacto. */
   el('pago-cuenta').value = 'panama';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('elegir Panamá (saldo 0) avisa «Cuenta sin saldo» (y se cierra con Entendido)',
+    esAviso('Cuenta sin saldo', 'Panamá (USD) no tiene saldo (' + fmtMoney(0, 'USD') +
+      '). Si pagas desde ella, la cuenta quedará en negativo.'), detalleAviso());
+  click('dialog-confirm-ok');
   el('pago-monto').value = '4';
   click('pago-anadir');
   check('cuota que supera la deuda pendiente: mensaje exacto',
@@ -615,8 +653,17 @@ function detalleAvisoYCierre() {
   /* Reponer la cuota de Panamá (1,50 USD). */
   el('pago-cuenta').value = 'panama';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('elegir Panamá (saldo 0) avisa «Cuenta sin saldo»',
+    esAviso('Cuenta sin saldo', 'Panamá (USD) no tiene saldo (' + fmtMoney(0, 'USD') +
+      '). Si pagas desde ella, la cuenta quedará en negativo.'), detalleAviso());
+  click('dialog-confirm-ok');
   el('pago-monto').value = '1.5';
   click('pago-anadir');
+  check('reponer la cuota de Panamá (saldo 0) avisa «Saldo insuficiente» y la añade igual',
+    esAviso('Saldo insuficiente', 'Panamá (USD) tiene ' + fmtMoney(0, 'USD') +
+      ' y esta cuota es ' + fmtMoney(1.5, 'USD') +
+      ': tras el pago la cuenta quedará en negativo.'), detalleAviso());
+  click('dialog-confirm-ok');
   check('vuelven a estar las dos cuotas: «1. Zelle» y «2. Panamá»',
     /1\. Zelle/.test(el('pago-cuotas').innerHTML) && /2\. Panamá/.test(el('pago-cuotas').innerHTML),
     el('pago-cuotas').innerHTML.slice(0, 300));
@@ -624,6 +671,8 @@ function detalleAvisoYCierre() {
   /* Cubrir la deuda completa (3,02 restantes con una cuota de Zelle): restante 0. */
   el('pago-cuenta').value = 'zelle';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('elegir Zelle (con saldo) NO abre aviso de saldo',
+    el('dialog-confirm').hidden === true, detalleAviso());
   check('al cambiar a Zelle el monto se reprellena con los 3,02 pendientes',
     el('pago-monto').value === numInput(3.02, 2), JSON.stringify(el('pago-monto').value));
   el('pago-monto').value = '3.02';
@@ -688,11 +737,20 @@ function detalleAvisoYCierre() {
   abrirDesdeLista('CuotasVes');
   el('pago-cuenta').value = 'provincial';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('elegir Provincial (saldo 0) avisa «Cuenta sin saldo»',
+    esAviso('Cuenta sin saldo', 'Provincial (VES) no tiene saldo (' + fmtMoney(0, 'VES') +
+      '). Si pagas desde ella, la cuenta quedará en negativo.'), detalleAviso());
+  click('dialog-confirm-ok');
   setChecked('pago-cuotas-toggle', true);
   check('cuenta VES en cuotas: «Monto de la cuota» se prellena en bolívares (5.522,00)',
     el('pago-monto').value === numInput(5.02 * tasaVes, 2), JSON.stringify(el('pago-monto').value));
   el('pago-monto').value = '5522';
   click('pago-anadir');
+  check('cuota VES de 5.522 Bs sobre Provincial (saldo 0) avisa «Saldo insuficiente» y la añade igual',
+    esAviso('Saldo insuficiente', 'Provincial (VES) tiene ' + fmtMoney(0, 'VES') +
+      ' y esta cuota es ' + fmtMoney(5522, 'VES') +
+      ': tras el pago la cuenta quedará en negativo.'), detalleAviso());
+  click('dialog-confirm-ok');
   check('cuota VES de 5.522 Bs: ≈ US$ 5,02 y deuda restante 0,00',
     /≈/.test(el('pago-cuotas').innerHTML) && /5,02/.test(el('pago-cuotas').innerHTML) &&
     el('pago-restante').textContent === 'Deuda restante después del pago: ' + fmtUsd(0),
@@ -834,6 +892,10 @@ function detalleAvisoYCierre() {
   CT.S.fx = engine.buildFx(ratesSinMxn2);
   el('pago-cuenta').value = 'mexico';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('elegir México (saldo 0) avisa «Cuenta sin saldo»',
+    esAviso('Cuenta sin saldo', 'México (MXN) no tiene saldo (' + fmtMoney(0, 'MXN') +
+      '). Si pagas desde ella, la cuenta quedará en negativo.'), detalleAviso());
+  click('dialog-confirm-ok');
   check('cuenta MXN sin tasa en modo simple: mensaje exacto',
     el('pago-msg').textContent === 'Sin tasa publicada para MXN: el pago no se puede registrar desde esa cuenta.',
     JSON.stringify(el('pago-msg').textContent));
@@ -867,11 +929,31 @@ function detalleAvisoYCierre() {
   abrirDesdeLista('Redondeo');
   el('pago-cuenta').value = 'provincial';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  const saldoProvincial = engine.accountBalance(st, 'provincial').native;
+  check('Provincial ya está en negativo (' + saldoProvincial + ' VES): elegirla avisa «Cuenta sin saldo»',
+    saldoProvincial < 0 && esAviso('Cuenta sin saldo', 'Provincial (VES) no tiene saldo (' +
+      fmtMoney(saldoProvincial, 'VES') +
+      '). Si pagas desde ella, la cuenta quedará en negativo.'), detalleAviso());
+  click('dialog-confirm-ok');
   check('cuenta VES con tasa: «Monto a pagar» congelado en la deuda (5,02) y confirmar habilitado',
     el('pago-objetivo-valor').textContent === fmtUsd(5.02) && el('pago-ok').disabled === false,
     JSON.stringify([el('pago-objetivo-valor').textContent, el('pago-ok').disabled]));
   const antesRedondeo = st.movements.length;
   click('pago-ok');
+  const msgSimpleProvincial = 'Provincial (VES) tiene ' + fmtMoney(saldoProvincial, 'VES') +
+    ' y el pago es ' + fmtMoney(5522, 'VES') +
+    ': la cuenta quedará en negativo. ¿Registrar el pago igualmente?';
+  check('modo simple con Provincial sin saldo: confirmación «Saldo insuficiente» con «Sí, pagar» en danger y «Cancelar» visible',
+    el('dialog-confirm').hidden === false &&
+    el('dialog-confirm-title').textContent === 'Saldo insuficiente' &&
+    el('dialog-confirm-message').textContent === msgSimpleProvincial &&
+    el('dialog-confirm-ok').textContent === 'Sí, pagar' &&
+    el('dialog-confirm-ok').classList.contains('btn-danger') &&
+    !el('dialog-confirm-ok').classList.contains('btn-primary') &&
+    el('dialog-confirm-cancel').hidden === false, detalleAviso());
+  check('con la confirmación abierta aún no se registró nada',
+    st.movements.length === antesRedondeo, antesRedondeo + ' → ' + st.movements.length);
+  click('dialog-confirm-ok');
   const mvRedondeo = st.movements[st.movements.length - 1];
   check('registra UN withdrawal desde Provincial en VES con rateAt',
     st.movements.length === antesRedondeo + 1 && mvRedondeo &&
@@ -1063,6 +1145,10 @@ function detalleAvisoYCierre() {
   CT.S.fx = engine.buildFx(ratesSinMxnAvisos);
   el('pago-cuenta').value = 'mexico';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('elegir México (saldo 0) avisa «Cuenta sin saldo»',
+    esAviso('Cuenta sin saldo', 'México (MXN) no tiene saldo (' + fmtMoney(0, 'MXN') +
+      '). Si pagas desde ella, la cuenta quedará en negativo.'), detalleAviso());
+  click('dialog-confirm-ok');
   el('pago-monto').value = '100';
   click('pago-anadir');
   check('moneda sin tasa: aviso con «Sin tasa publicada para MXN: la cuota no se puede sumar al pago.»',
@@ -1203,6 +1289,242 @@ function detalleAvisoYCierre() {
     el('pago-monto').value === '1',
     JSON.stringify([el('pago-monto').value, el('pago-msg').textContent]));
   click('pago-cancel');
+
+  /* ============ [16] Avisos de saldo en cuotas: elegir Zinli (0) y añadir cuota ============ */
+  console.log('\n[16] Avisos de saldo en cuotas: «Cuenta sin saldo» al elegir Zinli y «Saldo insuficiente» al añadir cuota');
+  deuda('ZinliPago', 3);
+  abrirDesdeLista('ZinliPago');
+  check('Zinli arranca con saldo nativo 0', engine.accountBalance(st, 'zinli').native === 0,
+    String(engine.accountBalance(st, 'zinli').native));
+  el('pago-cuenta').value = 'zinli';
+  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  const msgCuentaSinSaldoZinli = 'Zinli (USD) no tiene saldo (' + fmtMoney(0, 'USD') +
+    '). Si pagas desde ella, la cuenta quedará en negativo.';
+  check('elegir Zinli (saldo 0) abre el modal «Cuenta sin saldo» con el mensaje exacto y Entendido en danger',
+    esAviso('Cuenta sin saldo', msgCuentaSinSaldoZinli), detalleAviso());
+  check('el aviso de saldo no pisa el estado informativo de #pago-msg',
+    el('pago-msg').textContent === 'Deuda completa: pulse Confirmar pago.',
+    JSON.stringify(el('pago-msg').textContent));
+  click('dialog-confirm-ok');
+  check('«Entendido» cierra el aviso y el modal de pago sigue abierto con overlay y body.modal-open',
+    el('dialog-confirm').hidden === true && pagoConOverlay(), detalleAvisoYCierre());
+  check('tras el aviso, el modal sigue utilizable (Confirmar pago habilitado)',
+    el('pago-ok').disabled === false);
+
+  setChecked('pago-cuotas-toggle', true);
+  el('pago-monto').value = '1';
+  click('pago-anadir');
+  const msgSaldoInsuficienteZinli = 'Zinli (USD) tiene ' + fmtMoney(0, 'USD') +
+    ' y esta cuota es ' + fmtMoney(1, 'USD') + ': tras el pago la cuenta quedará en negativo.';
+  check('añadir cuota de 1 USD en Zinli (saldo 0) abre «Saldo insuficiente» con el mensaje exacto',
+    esAviso('Saldo insuficiente', msgSaldoInsuficienteZinli), detalleAviso());
+  check('la cuota de 1 USD SÍ queda añadida pese al aviso (1. Zinli, restante 2,00)',
+    /1\. Zinli/.test(el('pago-cuotas').innerHTML) &&
+    el('pago-restante').textContent === 'Deuda restante después del pago: ' + fmtUsd(2) &&
+    el('pago-ok').disabled === false,
+    JSON.stringify([el('pago-cuotas').innerHTML.slice(0, 160), el('pago-restante').textContent]));
+  click('dialog-confirm-ok');
+  check('cerrado el aviso de cuota, el pago sigue abierto con overlay',
+    pagoConOverlay(), detalleAvisoYCierre());
+
+  clearToast();
+  const antesZinli = st.movements.length;
+  click('pago-ok');
+  const mvZinli = st.movements[st.movements.length - 1];
+  check('confirmar registra UN solo withdrawal desde Zinli por 1 USD',
+    st.movements.length === antesZinli + 1 && mvZinli &&
+    mvZinli.type === 'withdrawal' && mvZinli.out.account === 'zinli' &&
+    mvZinli.out.amount === 1 && mvZinli.out.currency === 'USD',
+    JSON.stringify(mvZinli && mvZinli.out));
+  check('con nota «Pago a ZinliPago (cuota 1/1)», meta.person y fecha de hoy',
+    mvZinli && mvZinli.note === 'Pago a ZinliPago (cuota 1/1)' &&
+    mvZinli.meta && mvZinli.meta.person === 'ZinliPago' && mvZinli.date === CT.todayISO(),
+    JSON.stringify([mvZinli && mvZinli.note, mvZinli && mvZinli.meta]));
+  check('tras el pago, Zinli queda en negativo (−1 USD)',
+    Math.round(engine.accountBalance(st, 'zinli').native * 100) / 100 === -1,
+    String(engine.accountBalance(st, 'zinli').native));
+  check('el pago baja la deuda de ZinliPago a 2 y cierra el modal',
+    balanceDe('ZinliPago') === 2 && el('dialog-pago-persona').hidden === true &&
+    el('dialog-confirm').hidden === true,
+    JSON.stringify([balanceDe('ZinliPago'), el('dialog-pago-persona').hidden, el('dialog-confirm').hidden]));
+  check('toast: «Pago de US$ 1,0000 a ZinliPago registrado en 1 cuota.»',
+    toastText() === 'Pago de ' + fmtUsd(1) + ' a ZinliPago registrado en 1 cuota.', JSON.stringify(toastText()));
+
+  /* ============ [17] Cuota que supera el saldo vs. cuota que no lo supera ============ */
+  console.log('\n[17] Cuota que supera el saldo (0,50 / 1,00) avisa y se añade; cuota que no lo supera no avisa');
+  st.accounts.push({ id: 'medio', name: 'Medio', currency: 'USD', country: null, kind: 'wallet', primary: false, opening: 0 });
+  engine.appendMovement(st, {
+    date: '2026-01-11', type: 'opening',
+    in: { account: 'medio', currency: 'USD', amount: 0.5 },
+    note: 'Apertura Medio'
+  });
+  check('cuenta Medio arranca con saldo 0,50 USD', engine.accountBalance(st, 'medio').native === 0.5,
+    String(engine.accountBalance(st, 'medio').native));
+  deuda('MedioPago', 5);
+  abrirDesdeLista('MedioPago');
+  el('pago-cuenta').value = 'medio';
+  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('elegir Medio (saldo 0,50 > 0) NO abre aviso de saldo',
+    el('dialog-confirm').hidden === true, detalleAviso());
+  setChecked('pago-cuotas-toggle', true);
+
+  /* Cuota 0,40 < saldo 0,50: no avisa. */
+  el('pago-monto').value = '0.4';
+  click('pago-anadir');
+  check('cuota de 0,40 con saldo 0,50 NO abre aviso y queda añadida',
+    el('dialog-confirm').hidden === true && /1\. Medio/.test(el('pago-cuotas').innerHTML) &&
+    el('pago-restante').textContent === 'Deuda restante después del pago: ' + fmtUsd(4.6),
+    JSON.stringify([el('dialog-confirm').hidden, el('pago-cuotas').innerHTML.slice(0, 160)]));
+
+  /* Cuota 0,50 = saldo exactamente igual: tampoco avisa. */
+  el('pago-monto').value = '0.5';
+  click('pago-anadir');
+  check('cuota de 0,50 con saldo 0,50 (igual al saldo) NO abre aviso y queda añadida',
+    el('dialog-confirm').hidden === true &&
+    (el('pago-cuotas').innerHTML.match(/data-quitar-cuota="/g) || []).length === 2,
+    JSON.stringify([el('dialog-confirm').hidden, el('pago-cuotas').innerHTML.slice(0, 200)]));
+
+  /* Cuota 1,00 > saldo 0,50: avisa y la cuota queda añadida. */
+  el('pago-monto').value = '1';
+  click('pago-anadir');
+  const msgSaldoMedio = 'Medio (USD) tiene ' + fmtMoney(0.5, 'USD') +
+    ' y esta cuota es ' + fmtMoney(1, 'USD') + ': tras el pago la cuenta quedará en negativo.';
+  check('cuota de 1,00 con saldo 0,50 abre «Saldo insuficiente» con importes exactos',
+    esAviso('Saldo insuficiente', msgSaldoMedio), detalleAviso());
+  check('la cuota de 1,00 SÍ queda añadida (3 cuotas) y «Confirmar pago» sigue habilitado',
+    (el('pago-cuotas').innerHTML.match(/data-quitar-cuota="/g) || []).length === 3 &&
+    el('pago-restante').textContent === 'Deuda restante después del pago: ' + fmtUsd(3.1) &&
+    el('pago-ok').disabled === false,
+    JSON.stringify([el('pago-cuotas').innerHTML.slice(0, 240), el('pago-restante').textContent]));
+  check('tras el aviso, #pago-msg conserva el estado informativo vigente',
+    el('pago-msg').textContent === 'Se pagará ' + fmtUsd(1.9) + '; quedarán ' + fmtUsd(3.1) + ' pendientes.',
+    JSON.stringify(el('pago-msg').textContent));
+  click('dialog-confirm-ok');
+  check('cerrado el aviso, el pago sigue abierto con overlay',
+    pagoConOverlay(), detalleAvisoYCierre());
+
+  clearToast();
+  const antesMedio = st.movements.length;
+  click('pago-ok');
+  const movsMedio = st.movements.slice(antesMedio);
+  check('confirmar registra exactamente 3 withdrawals (sin duplicar por los avisos)',
+    st.movements.length === antesMedio + 3, antesMedio + ' → ' + st.movements.length);
+  check('los 3 withdrawals salen de Medio con importes 0,40 · 0,50 · 1,00 y notas cuota i/3',
+    movsMedio.length === 3 &&
+    movsMedio[0].out.account === 'medio' && movsMedio[0].out.amount === 0.4 &&
+    movsMedio[0].note === 'Pago a MedioPago (cuota 1/3)' &&
+    movsMedio[1].out.account === 'medio' && movsMedio[1].out.amount === 0.5 &&
+    movsMedio[1].note === 'Pago a MedioPago (cuota 2/3)' &&
+    movsMedio[2].out.account === 'medio' && movsMedio[2].out.amount === 1 &&
+    movsMedio[2].note === 'Pago a MedioPago (cuota 3/3)',
+    JSON.stringify(movsMedio.map(m => ({ out: m.out, note: m.note }))));
+  check('tras el pago, Medio queda en negativo (0,50 − 1,90 = −1,40)',
+    Math.round(engine.accountBalance(st, 'medio').native * 100) / 100 === -1.4,
+    String(engine.accountBalance(st, 'medio').native));
+  check('el modal se cierra y la deuda de MedioPago baja a 3,10',
+    el('dialog-pago-persona').hidden === true && el('dialog-confirm').hidden === true &&
+    Math.round(balanceDe('MedioPago') * 100) / 100 === 3.1,
+    JSON.stringify([el('dialog-pago-persona').hidden, balanceDe('MedioPago')]));
+  check('toast: «Pago de US$ 1,9000 a MedioPago registrado en 3 cuotas.»',
+    toastText() === 'Pago de ' + fmtUsd(1.9) + ' a MedioPago registrado en 3 cuotas.', JSON.stringify(toastText()));
+
+  /* ============ [18] Modo simple con cuenta sin saldo: «Sí, pagar» / «Cancelar» ============ */
+  console.log('\n[18] Modo simple con cuenta sin saldo: confirmación «Sí, pagar» / «Cancelar»');
+  st.accounts.push({ id: 'cero', name: 'Cero', currency: 'USD', country: null, kind: 'wallet', primary: false, opening: 0 });
+  st.accounts.push({ id: 'exacto', name: 'Exacto', currency: 'USD', country: null, kind: 'wallet', primary: false, opening: 0 });
+  engine.appendMovement(st, {
+    date: '2026-01-11', type: 'opening',
+    in: { account: 'exacto', currency: 'USD', amount: 4 },
+    note: 'Apertura Exacto'
+  });
+  check('la confirmación usa el botón «Cancelar» de #dialog-confirm-cancel',
+    /id="dialog-confirm-cancel"[^>]*>Cancelar</.test(indexSrc));
+  deuda('SimpleCero', 4);
+  abrirDesdeLista('SimpleCero');
+  el('pago-cuenta').value = 'cero';
+  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('elegir Cero (saldo 0) avisa «Cuenta sin saldo»',
+    esAviso('Cuenta sin saldo', 'Cero (USD) no tiene saldo (' + fmtMoney(0, 'USD') +
+      '). Si pagas desde ella, la cuenta quedará en negativo.'), detalleAviso());
+  click('dialog-confirm-ok');
+  check('cerrado el aviso, el pago sigue abierto con overlay',
+    pagoConOverlay(), detalleAvisoYCierre());
+
+  const antesCero = st.movements.length;
+  const msgSimpleCero = 'Cero (USD) tiene ' + fmtMoney(0, 'USD') +
+    ' y el pago es ' + fmtMoney(4, 'USD') +
+    ': la cuenta quedará en negativo. ¿Registrar el pago igualmente?';
+  click('pago-ok');
+  check('Confirmar pago con saldo insuficiente abre confirmación «Saldo insuficiente» con «Sí, pagar» en danger y «Cancelar» visible',
+    el('dialog-confirm').hidden === false &&
+    el('dialog-confirm-title').textContent === 'Saldo insuficiente' &&
+    el('dialog-confirm-message').textContent === msgSimpleCero &&
+    el('dialog-confirm-ok').textContent === 'Sí, pagar' &&
+    el('dialog-confirm-ok').classList.contains('btn-danger') &&
+    !el('dialog-confirm-ok').classList.contains('btn-primary') &&
+    el('dialog-confirm-cancel').hidden === false, detalleAviso());
+  check('con la confirmación abierta todavía no se registró ningún movimiento',
+    st.movements.length === antesCero, antesCero + ' → ' + st.movements.length);
+  click('pago-ok');
+  check('pulsar Confirmar pago otra vez con la confirmación abierta no registra ni duplica',
+    st.movements.length === antesCero && el('dialog-confirm').hidden === false &&
+    el('dialog-confirm-message').textContent === msgSimpleCero,
+    JSON.stringify([st.movements.length, detalleAviso()]));
+
+  click('dialog-confirm-cancel');
+  check('«Cancelar» cierra la confirmación sin registrar y deja el pago abierto con overlay',
+    st.movements.length === antesCero && el('dialog-confirm').hidden === true &&
+    pagoConOverlay(), detalleAvisoYCierre());
+  check('tras «Cancelar» el modal sigue utilizable (Confirmar pago habilitado y deuda intacta)',
+    el('pago-ok').disabled === false && balanceDe('SimpleCero') === 4 &&
+    el('pago-msg').textContent === 'Deuda completa: pulse Confirmar pago.',
+    JSON.stringify([el('pago-ok').disabled, balanceDe('SimpleCero'), el('pago-msg').textContent]));
+
+  clearToast();
+  click('pago-ok');
+  check('reintentar abre de nuevo la confirmación «Saldo insuficiente»',
+    el('dialog-confirm').hidden === false &&
+    el('dialog-confirm-message').textContent === msgSimpleCero, detalleAviso());
+  click('dialog-confirm-ok');
+  click('dialog-confirm-ok'); // doble clic en «Sí, pagar»: no debe duplicar
+  const mvCero = st.movements[st.movements.length - 1];
+  check('«Sí, pagar» registra UN solo withdrawal desde Cero por 4 USD',
+    st.movements.length === antesCero + 1 && mvCero &&
+    mvCero.type === 'withdrawal' && mvCero.out.account === 'cero' &&
+    mvCero.out.amount === 4 && mvCero.out.currency === 'USD',
+    JSON.stringify(mvCero && mvCero.out));
+  check('nota «Pago a SimpleCero», meta.person y fecha de hoy',
+    mvCero && mvCero.note === 'Pago a SimpleCero' &&
+    mvCero.meta && mvCero.meta.person === 'SimpleCero' && mvCero.date === CT.todayISO(),
+    JSON.stringify([mvCero && mvCero.note, mvCero && mvCero.meta]));
+  check('tras el pago, Cero queda en negativo (−4 USD) y la deuda de SimpleCero en 0',
+    engine.accountBalance(st, 'cero').native === -4 && balanceDe('SimpleCero') === 0,
+    JSON.stringify([engine.accountBalance(st, 'cero').native, balanceDe('SimpleCero')]));
+  check('el modal se cierra, el aviso queda oculto y se limpian overlay y body.modal-open',
+    el('dialog-pago-persona').hidden === true && el('dialog-confirm').hidden === true &&
+    !el('modal-overlay').classList.contains('active') &&
+    !documentStub.body.classList.contains('modal-open'), detalleAvisoYCierre());
+  check('toast: «Pago de US$ 4,0000 a SimpleCero registrado.»',
+    toastText() === 'Pago de ' + fmtUsd(4) + ' a SimpleCero registrado.', JSON.stringify(toastText()));
+
+  /* Saldo exactamente igual al importe del pago: no pide confirmación. */
+  deuda('ExactoSimple', 4);
+  abrirDesdeLista('ExactoSimple');
+  el('pago-cuenta').value = 'exacto';
+  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  check('elegir Exacto (saldo 4 > 0) NO abre aviso de saldo',
+    el('dialog-confirm').hidden === true, detalleAviso());
+  const antesExacto = st.movements.length;
+  click('pago-ok');
+  const mvExacto = st.movements[st.movements.length - 1];
+  check('simple con saldo exactamente igual al pago (4 = 4): NO pide confirmación y registra directo',
+    el('dialog-confirm').hidden === true && el('dialog-pago-persona').hidden === true &&
+    st.movements.length === antesExacto + 1 && mvExacto &&
+    mvExacto.type === 'withdrawal' && mvExacto.out.account === 'exacto' && mvExacto.out.amount === 4,
+    JSON.stringify([el('dialog-confirm').hidden, st.movements.length, mvExacto && mvExacto.out]));
+  check('tras el pago exacto, Exacto queda en 0 y la deuda de ExactoSimple en 0',
+    engine.accountBalance(st, 'exacto').native === 0 && balanceDe('ExactoSimple') === 0,
+    JSON.stringify([engine.accountBalance(st, 'exacto').native, balanceDe('ExactoSimple')]));
 
   console.log('\n===== PAGOS-UI: ' + (checks - failures) + '/' + checks + ' OK, ' + failures + ' fallidas =====');
   clearTimeout(guard);

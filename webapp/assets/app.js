@@ -5743,10 +5743,44 @@
     showMessageAction({ title: titulo, message: motivo, okLabel: 'Entendido', danger: true });
   }
 
+  /* Saldo nativo actual de una cuenta del libro (0 si no existe o no hay libro). */
+  function saldoCuentaPago(cuentaId) {
+    const eng = globalThis.CTEngine;
+    const b = (cuentaId && S.ledger && eng) ? eng.accountBalance(S.ledger, cuentaId) : null;
+    return b ? b.native : 0;
+  }
+
+  /* Aviso informativo de saldo del modal «Pagar a <persona>»: abre el modal de la app
+   * (#dialog-confirm vía showMessageAction) sin tocar #pago-msg, que sigue siendo el
+   * estado derivado de refrescarPagoPersona (un saldo justo no es un error de validación
+   * y no bloquea el pago). */
+  function avisoSaldoPago(titulo, motivo) {
+    showMessageAction({ title: titulo, message: motivo, okLabel: 'Entendido', danger: true });
+  }
+
+  /* Al elegir en #pago-cuenta una cuenta sin saldo (≤ 0), avisa en el momento de que
+   * pagar desde ella la dejará en negativo. No bloquea: el modal sigue utilizable.
+   * Elegir una cuenta con saldo 0 y después añadir una cuota que lo supera puede mostrar
+   * ambos avisos en su momento (primero «Cuenta sin saldo» y luego «Saldo insuficiente»):
+   * son eventos distintos (elegir la cuenta / añadir la cuota). */
+  function avisarCuentaSinSaldoPago() {
+    const cuentaId = el('pago-cuenta') ? el('pago-cuenta').value : '';
+    const eng = globalThis.CTEngine;
+    const acc = (cuentaId && S.ledger && eng) ? eng.accountById(S.ledger, cuentaId) : null;
+    if (!acc) return;
+    const saldo = saldoCuentaPago(acc.id);
+    if (saldo > 1e-9) return;
+    avisoSaldoPago('Cuenta sin saldo', acc.name + ' (' + acc.currency + ') no tiene saldo (' +
+      fmtMoney(saldo, acc.currency) + '). Si pagas desde ella, la cuenta quedará en negativo.');
+  }
+
   /* «+ Añadir cuota»: valida y ACUMULA en memoria. La cuota se valora en USD
    * (nativo / unitsPerUsd) y no puede superar la deuda que queda pendiente (+0,01 de
    * tolerancia por el redondeo de los inputs). Aquí no se escribe nada en el libro.
-   * Cada rechazo abre el aviso de la app (título «Cuota inválida») con el motivo exacto. */
+   * Cada rechazo abre el aviso de la app (título «Cuota inválida») con el motivo exacto.
+   * Si el importe nativo de la cuota supera el saldo actual de la cuenta, la cuota SÍ se
+   * añade y se avisa (título «Saldo insuficiente») de que tras el pago quedará en
+   * negativo; el usuario puede seguir y confirmar. */
   function anadirCuotaPago() {
     const eng = globalThis.CTEngine;
     if (!pagoSesion || !pagoEnCuotas()) return;
@@ -5780,6 +5814,12 @@
     pagoSesion.cuotas.push({ accountId: acc.id, currency: acc.currency, amountNative: monto, usd: usd });
     prefillMontoCuota();
     refrescarPagoPersona();
+    const saldo = saldoCuentaPago(acc.id);
+    if (monto > saldo + 1e-9) {
+      avisoSaldoPago('Saldo insuficiente', acc.name + ' (' + acc.currency + ') tiene ' +
+        fmtMoney(saldo, acc.currency) + ' y esta cuota es ' + fmtMoney(monto, acc.currency) +
+        ': tras el pago la cuenta quedará en negativo.');
+    }
   }
 
   /* «Quitar» de una cuota: la saca de la sesión y recalcula (lo que queda se renumera
@@ -5805,7 +5845,9 @@
    * Todo motivo que impide confirmar (sesión inválida, sin cuotas, sin cuenta o sin tasa
    * en modo simple, fallo del motor) abre el aviso de la app con el texto exacto; «No hay
    * deuda pendiente para esta persona.» es informativo (el botón nace deshabilitado) y
-   * sigue solo en #pago-msg. */
+   * sigue solo en #pago-msg. En modo simple, si el importe nativo del pago supera el saldo
+   * nativo de la cuenta, antes de registrar se pide confirmación («Saldo insuficiente»,
+   * «Sí, pagar» / «Cancelar»): Cancelar no registra y deja el modal abierto. */
   function confirmarPagoPersona() {
     const eng = globalThis.CTEngine;
     const msg = el('pago-msg');
@@ -5842,31 +5884,53 @@
           acc.currency + ': el pago no se puede registrar desde esa cuenta.');
         return;
       }
+      const montoNativo = Math.round(montoPagoEnCuenta(deuda, acc.id) * 100) / 100;
       const out = {
         account: acc.id,
         currency: acc.currency,
         // 2 decimales: evita artefactos binarios (5,02 × 1.100 = 5521,999…).
-        amount: Math.round(montoPagoEnCuenta(deuda, acc.id) * 100) / 100,
+        amount: montoNativo,
         rateAt: tasa.rate
       };
-      pagoSesion.confirmando = true;
-      if (botonOk) botonOk.disabled = true;
-      try {
-        eng.appendMovement(S.ledger, {
-          date: fecha, type: 'withdrawal', out: out,
-          note: 'Pago a ' + persona,
-          meta: { person: persona }
-        });
-        eng.save(S.ledger);
-      } catch (e) {
-        pagoSesion.confirmando = false;
-        refrescarPagoPersona();
-        avisoPagoPersona('No se pudo registrar', 'No se pudo registrar el pago: ' + e.message);
+      // Registro efectivo del pago simple (lo llama este mismo flujo o el callback de
+      // la confirmación de saldo insuficiente). `confirmando` + botón deshabilitado
+      // impiden duplicar el asiento.
+      const registrarSimple = function () {
+        if (!pagoSesion || pagoSesion.confirmando) return;
+        pagoSesion.confirmando = true;
+        if (botonOk) botonOk.disabled = true;
+        try {
+          eng.appendMovement(S.ledger, {
+            date: fecha, type: 'withdrawal', out: out,
+            note: 'Pago a ' + persona,
+            meta: { person: persona }
+          });
+          eng.save(S.ledger);
+        } catch (e) {
+          pagoSesion.confirmando = false;
+          refrescarPagoPersona();
+          avisoPagoPersona('No se pudo registrar', 'No se pudo registrar el pago: ' + e.message);
+          return;
+        }
+        cerrarPagoPersona();
+        afterLedgerMutation();
+        toast('Pago de ' + fmtUsd(deuda) + ' a ' + persona + ' registrado.');
+      };
+      const saldo = saldoCuentaPago(acc.id);
+      if (montoNativo > saldo + 1e-9) {
+        // Saldo insuficiente en modo simple: confirmación explícita («Sí, pagar» /
+        // «Cancelar»); Cancelar no registra y el modal de pago sigue abierto.
+        showConfirmAction({
+          title: 'Saldo insuficiente',
+          message: acc.name + ' (' + acc.currency + ') tiene ' + fmtMoney(saldo, acc.currency) +
+            ' y el pago es ' + fmtMoney(montoNativo, acc.currency) +
+            ': la cuenta quedará en negativo. ¿Registrar el pago igualmente?',
+          okLabel: 'Sí, pagar',
+          danger: true
+        }, registrarSimple);
         return;
       }
-      cerrarPagoPersona();
-      afterLedgerMutation();
-      toast('Pago de ' + fmtUsd(deuda) + ' a ' + persona + ' registrado.');
+      registrarSimple();
       return;
     }
 
@@ -6209,6 +6273,7 @@
         // cuenta; en modo simple el «Monto a pagar» está en USD y no se toca.
         if (pagoEnCuotas()) prefillMontoCuota();
         refrescarPagoPersona();
+        avisarCuentaSinSaldoPago();
       });
     }
     const toggleCuotas = el('pago-cuotas-toggle');
