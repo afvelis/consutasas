@@ -706,6 +706,14 @@ body.modal-open #dialog-confirm-op {
   z-index: 9999;
   position: relative;
 }
+/* El aviso de la app (#dialog-confirm, z-index 10050) se abre encima de los modales que
+ * lo lanzan. #dialog-pago-persona es hermano suyo y va DESPUÉS en el DOM, así que con
+ * el mismo z-index (10050) lo tapaba: con body.modal-open baja a 9999, por encima del
+ * overlay (#modal-overlay = 9998) y por debajo de #dialog-confirm (10050). Gana por
+ * especificidad (id + clase) a `.dialog-pago-persona { z-index: 10050; }`. */
+body.modal-open #dialog-pago-persona {
+  z-index: 9999;
+}
 
 /* Tabla de movimientos de capital */
 .mov-table {
@@ -954,7 +962,9 @@ body.modal-open #dialog-confirm-op {
 
 /* El pago puede abrirse desde el informe: esta regla va DESPUÉS del bloque
  * `.capital-modal, .dialog-persona, .dialog-pago-persona, .dialog-informe-persona
- * { z-index: 10000 }` para ganar por orden y que el pago quede por encima. */
+ * { z-index: 10000 }` para ganar por orden y que el pago quede por encima. Con
+ * body.modal-open la sobrescribe `body.modal-open #dialog-pago-persona { z-index: 9999 }`
+ * (arriba, junto al overlay) para que el aviso #dialog-confirm (10050) se vea encima. */
 .dialog-pago-persona { z-index: 10050; }
 
 /* ============ PAGO EN CUOTAS (sección desplegable del modal «Pagar a …») ============ */

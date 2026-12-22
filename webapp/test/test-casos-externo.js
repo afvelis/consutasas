@@ -134,9 +134,10 @@ documentStub.body.appendChild = () => {};
   documentStub.getElementById('tab-' + t).hidden = t !== 'casos';
   documentStub.getElementById('nav-' + t).dataset = { tab: t };
 });
-/* En index.html el modal de alertas nace oculto; el stub no parsea atributos. */
+/* En index.html los modales nacen ocultos; el stub no parsea atributos. */
 documentStub.getElementById('dialog-alertas').hidden = true;
 documentStub.getElementById('dialog-confirm-op').hidden = true;
+documentStub.getElementById('dialog-pago-persona').hidden = true;
 
 const mkStore = () => {
   const m = new Map();

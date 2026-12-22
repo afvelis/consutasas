@@ -152,9 +152,10 @@ documentStub.body.appendChild = () => {};
 documentStub.getElementById('dialog-alertas').hidden = true;
 documentStub.getElementById('dialog-confirm').hidden = true;
 documentStub.getElementById('dialog-capital-wrap').hidden = true;
-/* closeConfirmAction() preserva overlay si #dialog-confirm-op (que abre el aviso
- * encima) sigue visible: el stub debe reflejar que nace oculto. */
+/* closeConfirmAction() preserva overlay si #dialog-confirm-op o #dialog-pago-persona
+ * (que abren el aviso encima) siguen visibles: el stub debe reflejar que nacen ocultos. */
 documentStub.getElementById('dialog-confirm-op').hidden = true;
+documentStub.getElementById('dialog-pago-persona').hidden = true;
 
 const mkStore = () => {
   const m = new Map();

@@ -45,6 +45,17 @@
  *  13. Huecos: deuda 0 bloquea confirmar (simple y en cuotas) con «No hay deuda
  *      pendiente para esta persona.», nombre con caracteres HTML se escapa y en cuotas
  *      se rechaza cualquier cuota sobre deuda 0.
+ *  14. Errores de validación en el AVISO de la app: al pulsar «+ Añadir cuota» los
+ *      rechazos (monto vacío/«abc»/0, cuota > deuda pendiente, sin cuenta, moneda sin
+ *      tasa) abren #dialog-confirm (showMessageAction: título, motivo exacto, botón único
+ *      «Entendido» en danger y Cancelar oculto) y dejan el texto también en #pago-msg; al
+ *      cerrar el aviso, #dialog-pago-persona sigue abierto con overlay activo y
+ *      body.modal-open, la lista no cambia y una cuota válida posterior funciona igual.
+ *      El fallo del motor al confirmar también abre el aviso con su motivo.
+ *  15. Apilado (z-index): con body.modal-open, #dialog-pago-persona baja a 9999 (encima
+ *      del overlay 9998 y debajo de #dialog-confirm 10050), así el aviso se ve sobre el
+ *      modal de pago; #dialog-confirm-op (9999) y #dialog-capital-wrap (10000) también
+ *      quedan debajo del aviso.
  */
 
 'use strict';
@@ -157,6 +168,11 @@ documentStub.body.appendChild = () => {};
   documentStub.getElementById('tab-' + t).hidden = t !== 'casos';
   documentStub.getElementById('nav-' + t).dataset = { tab: t };
 });
+/* En index.html los modales nacen ocultos; el stub no parsea atributos. Importa que
+ * #dialog-capital-wrap y #dialog-confirm-op arranquen ocultos: closeConfirmAction() no
+ * limpia overlay mientras siga visible cualquiera de los modales que el aviso tapa. */
+['dialog-alertas', 'dialog-confirm', 'dialog-capital-wrap', 'dialog-confirm-op', 'dialog-pago-persona']
+  .forEach(id => { documentStub.getElementById(id).hidden = true; });
 
 const mkStore = () => {
   const m = new Map();
@@ -218,6 +234,42 @@ function setChecked(id, on) { el(id).checked = !!on; fire(id, 'change', { target
 /* Abre el modal como el usuario: delegación de #personas-lista (data-pago-persona). */
 function abrirDesdeLista(persona) {
   fire('personas-lista', 'click', { target: { dataset: { pagoPersona: persona } } });
+}
+
+/* Aviso de la app (#dialog-confirm vía showMessageAction): visible, con título y motivo
+ * exactos, botón único «Entendido» en danger y «Cancelar» oculto. */
+function esAviso(titulo, motivo) {
+  return el('dialog-confirm').hidden === false &&
+    el('dialog-confirm-title').textContent === titulo &&
+    el('dialog-confirm-message').textContent === motivo &&
+    el('dialog-confirm-ok').textContent === 'Entendido' &&
+    el('dialog-confirm-ok').classList.contains('btn-danger') &&
+    !el('dialog-confirm-ok').classList.contains('btn-primary') &&
+    el('dialog-confirm-cancel').hidden === true;
+}
+function detalleAviso() {
+  return JSON.stringify({
+    hidden: el('dialog-confirm').hidden,
+    titulo: el('dialog-confirm-title').textContent,
+    mensaje: el('dialog-confirm-message').textContent,
+    ok: el('dialog-confirm-ok').textContent,
+    clase: el('dialog-confirm-ok').className,
+    cancelHidden: el('dialog-confirm-cancel').hidden
+  });
+}
+/* Cerrado el aviso, el modal de pago sigue abierto con overlay activo y body.modal-open. */
+function pagoConOverlay() {
+  return el('dialog-pago-persona').hidden === false &&
+    el('modal-overlay').classList.contains('active') &&
+    documentStub.body.classList.contains('modal-open');
+}
+function detalleAvisoYCierre() {
+  return JSON.stringify({
+    avisoHidden: el('dialog-confirm').hidden,
+    pagoPersonaHidden: el('dialog-pago-persona').hidden,
+    overlay: el('modal-overlay').classList.contains('active'),
+    modalOpen: documentStub.body.classList.contains('modal-open')
+  });
 }
 
 (async () => {
@@ -285,6 +337,23 @@ function abrirDesdeLista(persona) {
     !/Falta por repartir/i.test(stylesSrc));
   check('app.js no referencia prefillPagoPersona/restantePagoPersona/recalcularPagoPersona',
     !/prefillPagoPersona|restantePagoPersona|recalcularPagoPersona/.test(appSrc));
+
+  /* Apilado del aviso: en index.html #dialog-confirm va ANTES que #dialog-pago-persona,
+   * así que si ambos quedan a 10050 el pago tapa el aviso. La regla de body.modal-open
+   * baja el pago a 9999 (sobre #modal-overlay = 9998 y bajo #dialog-confirm = 10050). */
+  const zConfirm = Number((stylesSrc.match(/\.dialog-confirm\s*\{[\s\S]*?z-index:\s*(\d+);/) || [])[1]);
+  const zPagoModalOpen = Number((stylesSrc.match(/body\.modal-open #dialog-pago-persona\s*\{\s*z-index:\s*(\d+);\s*\}/) || [])[1]);
+  const zOpModalOpen = Number((stylesSrc.match(/body\.modal-open #dialog-confirm-op\s*\{[\s\S]*?z-index:\s*(\d+);/) || [])[1]);
+  const zCapital = Number((stylesSrc.match(/\.capital-modal,\s*\.dialog-persona,\s*\.dialog-pago-persona,\s*\.dialog-informe-persona\s*\{\s*z-index:\s*(\d+);\s*\}/) || [])[1]);
+  check('styles.css: body.modal-open baja #dialog-pago-persona a 9999 (sobre overlay 9998 y bajo #dialog-confirm 10050)',
+    zPagoModalOpen === 9999 && zPagoModalOpen > 9998 && zConfirm === 10050 && zPagoModalOpen < zConfirm &&
+    indexSrc.indexOf('id="dialog-confirm"') < indexSrc.indexOf('id="dialog-pago-persona"'),
+    JSON.stringify({ zConfirm, zPagoModalOpen }));
+  check('styles.css: #dialog-confirm-op (9999) y #dialog-capital-wrap (10000) quedan también bajo #dialog-confirm (10050)',
+    zOpModalOpen === 9999 && zCapital === 10000 &&
+    zOpModalOpen > 9998 && zCapital > 9998 &&
+    zOpModalOpen < zConfirm && zCapital < zConfirm,
+    JSON.stringify({ zConfirm, zOpModalOpen, zCapital }));
 
   /* ============ [2] Abrir desde la lista de personas ============ */
   console.log('\n[2] Abrir «Pagar a Chiqui»: estado inicial');
@@ -381,26 +450,48 @@ function abrirDesdeLista(persona) {
     el('pago-ok').disabled === true && el('pago-msg').textContent === '',
     JSON.stringify([el('pago-ok').disabled, el('pago-msg').textContent]));
 
-  /* Validaciones al añadir cuota (sin objetivo: el tope es la deuda pendiente). */
+  /* Validaciones al añadir cuota (sin objetivo: el tope es la deuda pendiente). Cada
+   * rechazo abre el AVISO de la app (#dialog-confirm) con el motivo exacto y deja el
+   * mismo texto en #pago-msg; al cerrarlo, el pago sigue abierto con overlay y
+   * body.modal-open y la lista no cambia. */
   el('pago-cuenta').value = '';
   el('pago-monto').value = '10';
   click('pago-anadir');
   check('añadir sin cuenta: «Elegí la cuenta de la que sale el pago.»',
     el('pago-msg').textContent === 'Elegí la cuenta de la que sale el pago.', JSON.stringify(el('pago-msg').textContent));
+  check('añadir sin cuenta: aviso de la app «Cuota inválida» con el motivo',
+    esAviso('Cuota inválida', 'Elegí la cuenta de la que sale el pago.'), detalleAviso());
+  click('dialog-confirm-ok');
+  check('cerrar el aviso deja el modal de pago abierto con overlay activo y body.modal-open',
+    el('dialog-confirm').hidden === true && pagoConOverlay(), detalleAvisoYCierre());
+  check('el rechazo no toca la lista: sigue «Sin cuotas todavía.»',
+    /Sin cuotas todavía\./.test(el('pago-cuotas').innerHTML), el('pago-cuotas').innerHTML.slice(0, 120));
   el('pago-cuenta').value = 'zelle';
   el('pago-monto').value = '0';
   click('pago-anadir');
   check('añadir con monto 0: «El monto de la cuota debe ser mayor que 0.»',
     el('pago-msg').textContent === 'El monto de la cuota debe ser mayor que 0.', JSON.stringify(el('pago-msg').textContent));
+  check('añadir con monto 0: aviso de la app con el motivo exacto',
+    esAviso('Cuota inválida', 'El monto de la cuota debe ser mayor que 0.'), detalleAviso());
+  click('dialog-confirm-ok');
+  check('monto 0: tras cerrar el aviso, el pago sigue abierto con overlay',
+    pagoConOverlay(), detalleAvisoYCierre());
   el('pago-monto').value = 'x';
   click('pago-anadir');
   check('añadir con monto no numérico: «El monto de la cuota debe ser mayor que 0.»',
     el('pago-msg').textContent === 'El monto de la cuota debe ser mayor que 0.', JSON.stringify(el('pago-msg').textContent));
+  check('añadir con monto no numérico: aviso de la app con el motivo exacto',
+    esAviso('Cuota inválida', 'El monto de la cuota debe ser mayor que 0.'), detalleAviso());
+  click('dialog-confirm-ok');
   el('pago-monto').value = '6';
   click('pago-anadir');
   check('añadir con monto > deuda: mensaje exacto',
     el('pago-msg').textContent === 'La cuota (' + fmtUsd(6) + ') supera la deuda pendiente (' + fmtUsd(5.02) + ').',
     JSON.stringify(el('pago-msg').textContent));
+  check('añadir con monto > deuda: aviso de la app con el motivo exacto',
+    esAviso('Cuota inválida', 'La cuota (' + fmtUsd(6) + ') supera la deuda pendiente (' + fmtUsd(5.02) + ').'),
+    detalleAviso());
+  click('dialog-confirm-ok');
   const fxConTasas = CT.S.fx;
   const ratesSinMxn = JSON.parse(JSON.stringify(CT.S.rates));
   delete ratesSinMxn.pairs.MXN;
@@ -414,6 +505,10 @@ function abrirDesdeLista(persona) {
   check('añadir en moneda sin tasa: mensaje exacto',
     el('pago-msg').textContent === 'Sin tasa publicada para MXN: la cuota no se puede sumar al pago.',
     JSON.stringify(el('pago-msg').textContent));
+  check('añadir en moneda sin tasa: aviso de la app con el motivo exacto',
+    esAviso('Cuota inválida', 'Sin tasa publicada para MXN: la cuota no se puede sumar al pago.'),
+    detalleAviso());
+  click('dialog-confirm-ok');
   CT.S.fx = fxConTasas;
   el('pago-cuenta').value = 'zelle';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
@@ -485,6 +580,12 @@ function abrirDesdeLista(persona) {
   check('cuota que supera la deuda pendiente: mensaje exacto',
     el('pago-msg').textContent === 'La cuota (' + fmtUsd(4) + ') supera la deuda pendiente (' + fmtUsd(3.02) + ').',
     JSON.stringify(el('pago-msg').textContent));
+  check('cuota que supera la deuda pendiente: aviso de la app con el motivo exacto',
+    esAviso('Cuota inválida', 'La cuota (' + fmtUsd(4) + ') supera la deuda pendiente (' + fmtUsd(3.02) + ').'),
+    detalleAviso());
+  click('dialog-confirm-ok');
+  check('cuota rechazada: tras cerrar el aviso el pago sigue abierto con overlay',
+    pagoConOverlay(), detalleAvisoYCierre());
   check('la cuota rechazada no entra en la lista',
     (el('pago-cuotas').innerHTML.match(/data-quitar-cuota="/g) || []).length === 2 &&
     el('pago-restante').textContent === 'Deuda restante después del pago: ' + fmtUsd(3.02),
@@ -740,6 +841,13 @@ function abrirDesdeLista(persona) {
   check('ni invocando el handler se graba el pago ni se cierra el modal',
     st.movements.length === antesSinTasa && el('dialog-pago-persona').hidden === false,
     antesSinTasa + ' → ' + st.movements.length);
+  check('confirmar con cuenta sin tasa: aviso de la app con el motivo exacto',
+    esAviso('No se pudo confirmar el pago',
+      'Sin tasa publicada para MXN: el pago no se puede registrar desde esa cuenta.'),
+    detalleAviso());
+  click('dialog-confirm-ok');
+  check('confirmar con cuenta sin tasa: tras cerrar el aviso, el pago sigue abierto con overlay',
+    st.movements.length === antesSinTasa && pagoConOverlay(), detalleAvisoYCierre());
   CT.S.fx = fxConTasas2;
   el('pago-cuenta').value = 'zelle';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
@@ -837,6 +945,8 @@ function abrirDesdeLista(persona) {
     st.movements.length === antesDeudaCeroSimple && el('dialog-pago-persona').hidden === false &&
     el('pago-msg').textContent === 'No hay deuda pendiente para esta persona.',
     JSON.stringify([antesDeudaCeroSimple, st.movements.length, el('dialog-pago-persona').hidden]));
+  check('deuda 0 en modo simple: el mensaje es informativo y NO abre el aviso de la app',
+    el('dialog-confirm').hidden === true, detalleAviso());
   /* Deuda 0 en cuotas: no hay deuda que descontar, ninguna cuota entra y no se confirma. */
   el('pago-cuenta').value = 'zelle';
   fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
@@ -853,11 +963,20 @@ function abrirDesdeLista(persona) {
   check('deuda 0 en cuotas: añadir 1 USD se rechaza con el mensaje exacto',
     el('pago-msg').textContent === 'La cuota (' + fmtUsd(1) + ') supera la deuda pendiente (' + fmtUsd(0) + ').',
     JSON.stringify(el('pago-msg').textContent));
+  check('deuda 0 en cuotas: añadir 1 USD abre el aviso de la app con el motivo exacto',
+    esAviso('Cuota inválida', 'La cuota (' + fmtUsd(1) + ') supera la deuda pendiente (' + fmtUsd(0) + ').'),
+    detalleAviso());
+  click('dialog-confirm-ok');
   const antesDeudaCero = st.movements.length;
   click('pago-ok');
   check('deuda 0 en cuotas: ni confirmando se registra nada',
     st.movements.length === antesDeudaCero && el('dialog-pago-persona').hidden === false,
     antesDeudaCero + ' → ' + st.movements.length);
+  check('deuda 0 en cuotas: confirmar sin cuotas abre el aviso con el motivo',
+    esAviso('No se pudo confirmar el pago', 'Añadí al menos una cuota antes de confirmar.'), detalleAviso());
+  click('dialog-confirm-ok');
+  check('deuda 0 en cuotas: tras cerrar el aviso, el pago sigue abierto con overlay',
+    pagoConOverlay(), detalleAvisoYCierre());
   click('pago-cancel');
 
   const NOMBRE_HTML = '<b>Eve</b> & "Co"';
@@ -875,6 +994,137 @@ function abrirDesdeLista(persona) {
     el('pago-objetivo-valor').textContent === fmtUsd(15) && el('pago-ok').disabled === false,
     JSON.stringify([el('pago-persona-nombre').textContent, el('pago-deuda').textContent]));
   click('pago-cancel');
+
+  /* ============ [14] Errores de validación en el aviso de la app ============ */
+  console.log('\n[14] Errores de validación en el aviso de la app (#dialog-confirm) y reintento válido');
+  deuda('Avisos', 8);
+  abrirDesdeLista('Avisos');
+  el('pago-cuenta').value = 'zelle';
+  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  setChecked('pago-cuotas-toggle', true);
+  check('Avisos: sin cuotas la lista arranca en «Sin cuotas todavía.» y sin aviso abierto',
+    /Sin cuotas todavía\./.test(el('pago-cuotas').innerHTML) && el('dialog-confirm').hidden === true,
+    detalleAviso());
+
+  /* Monto vacío: aviso con el motivo exacto y «Entendido» en danger. */
+  el('pago-monto').value = '';
+  click('pago-anadir');
+  check('monto vacío: #dialog-confirm visible con título «Cuota inválida» y el motivo exacto',
+    esAviso('Cuota inválida', 'El monto de la cuota debe ser mayor que 0.'), detalleAviso());
+  check('monto vacío: botón único «Entendido» en danger y «Cancelar» oculto',
+    el('dialog-confirm-ok').textContent === 'Entendido' &&
+    el('dialog-confirm-ok').classList.contains('btn-danger') &&
+    el('dialog-confirm-cancel').hidden === true, detalleAviso());
+  click('dialog-confirm-ok');
+  check('al pulsar «Entendido» se cierra el aviso y el pago sigue visible con overlay activo y body.modal-open',
+    el('dialog-confirm').hidden === true && pagoConOverlay(), detalleAvisoYCierre());
+  check('monto vacío: la lista sigue «Sin cuotas todavía.» y el resumen no cambió',
+    /Sin cuotas todavía\./.test(el('pago-cuotas').innerHTML) &&
+    el('pago-resumen-deuda').textContent === 'Deuda: ' + fmtUsd(8) + ' · Pagas ahora: ' + fmtUsd(0) + ' · Queda: ' + fmtUsd(8),
+    el('pago-resumen-deuda').textContent);
+  check('monto vacío: «Confirmar pago» sigue deshabilitado (sin cuotas cargadas)',
+    el('pago-ok').disabled === true, String(el('pago-ok').disabled));
+
+  /* Monto no numérico («abc»). */
+  el('pago-monto').value = 'abc';
+  click('pago-anadir');
+  check('monto «abc»: aviso con «El monto de la cuota debe ser mayor que 0.»',
+    esAviso('Cuota inválida', 'El monto de la cuota debe ser mayor que 0.'), detalleAviso());
+  click('dialog-confirm-ok');
+  check('monto «abc»: al cerrar el aviso la lista sigue «Sin cuotas todavía.»',
+    pagoConOverlay() && /Sin cuotas todavía\./.test(el('pago-cuotas').innerHTML), detalleAvisoYCierre());
+
+  /* Cuota que supera la deuda pendiente (8). */
+  el('pago-monto').value = '9';
+  click('pago-anadir');
+  check('cuota 9 > deuda 8: aviso con «La cuota (US$ 9,0000) supera la deuda pendiente (US$ 8,0000).»',
+    esAviso('Cuota inválida',
+      'La cuota (' + fmtUsd(9) + ') supera la deuda pendiente (' + fmtUsd(8) + ').'), detalleAviso());
+  click('dialog-confirm-ok');
+  check('cuota rechazada: tras cerrar el aviso el pago sigue abierto con overlay y lista vacía',
+    pagoConOverlay() && /Sin cuotas todavía\./.test(el('pago-cuotas').innerHTML), detalleAvisoYCierre());
+
+  /* Sin cuenta elegida. */
+  el('pago-cuenta').value = '';
+  el('pago-monto').value = '1';
+  click('pago-anadir');
+  check('sin cuenta: aviso con «Elegí la cuenta de la que sale el pago.»',
+    esAviso('Cuota inválida', 'Elegí la cuenta de la que sale el pago.'), detalleAviso());
+  click('dialog-confirm-ok');
+
+  /* Cuenta cuya moneda no tiene tasa publicada. */
+  const fxAvisos = CT.S.fx;
+  const ratesSinMxnAvisos = JSON.parse(JSON.stringify(CT.S.rates));
+  delete ratesSinMxnAvisos.pairs.MXN;
+  CT.S.fx = engine.buildFx(ratesSinMxnAvisos);
+  el('pago-cuenta').value = 'mexico';
+  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  el('pago-monto').value = '100';
+  click('pago-anadir');
+  check('moneda sin tasa: aviso con «Sin tasa publicada para MXN: la cuota no se puede sumar al pago.»',
+    esAviso('Cuota inválida', 'Sin tasa publicada para MXN: la cuota no se puede sumar al pago.'),
+    detalleAviso());
+  click('dialog-confirm-ok');
+  CT.S.fx = fxAvisos;
+  el('pago-cuenta').value = 'zelle';
+  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+
+  /* Tras cerrar los avisos, una cuota válida funciona igual: fila, resumen y confirmar. */
+  el('pago-monto').value = '3';
+  click('pago-anadir');
+  check('tras los avisos: la cuota válida de 3 USD entra en la lista como «1. Zelle»',
+    /1\. Zelle/.test(el('pago-cuotas').innerHTML) && /3,00/.test(el('pago-cuotas').innerHTML) &&
+    el('dialog-confirm').hidden === true,
+    el('pago-cuotas').innerHTML.slice(0, 160));
+  check('tras los avisos: el resumen queda «Deuda 8 · Pagas 3 · Queda 5»',
+    el('pago-resumen-deuda').textContent === 'Deuda: ' + fmtUsd(8) + ' · Pagas ahora: ' + fmtUsd(3) + ' · Queda: ' + fmtUsd(5),
+    el('pago-resumen-deuda').textContent);
+  check('tras los avisos: aviso informativo «Se pagará US$ 3,00; quedarán US$ 5,00 pendientes.»',
+    el('pago-msg').textContent === 'Se pagará ' + fmtUsd(3) + '; quedarán ' + fmtUsd(5) + ' pendientes.',
+    JSON.stringify(el('pago-msg').textContent));
+  clearToast();
+  const antesAvisos = st.movements.length;
+  click('pago-ok');
+  const mvAvisos = st.movements[st.movements.length - 1];
+  check('tras los avisos: confirmar registra la cuota de 3 USD y cierra el modal',
+    st.movements.length === antesAvisos + 1 && mvAvisos &&
+    mvAvisos.out.account === 'zelle' && mvAvisos.out.amount === 3 &&
+    mvAvisos.note === 'Pago a Avisos (cuota 1/1)' &&
+    el('dialog-pago-persona').hidden === true && el('dialog-confirm').hidden === true,
+    JSON.stringify(mvAvisos && mvAvisos.out));
+  check('tras los avisos: la deuda de Avisos queda en 5', balanceDe('Avisos') === 5, String(balanceDe('Avisos')));
+
+  /* Fallo del motor al registrar: el motivo también va al aviso y el modal no se cierra. */
+  deuda('FalloMotor', 4);
+  abrirDesdeLista('FalloMotor');
+  el('pago-cuenta').value = 'zelle';
+  fire('pago-cuenta', 'change', { target: el('pago-cuenta') });
+  const movsFallo = st.movements.length;
+  const saveOriginal = engine.save;
+  engine.save = function () { throw new Error('disco lleno'); };
+  try {
+    click('pago-ok');
+  } finally {
+    engine.save = saveOriginal;
+  }
+  check('fallo al registrar: aviso «No se pudo registrar» con «No se pudo registrar el pago: disco lleno»',
+    esAviso('No se pudo registrar', 'No se pudo registrar el pago: disco lleno'), detalleAviso());
+  check('fallo al registrar: #pago-msg conserva el motivo',
+    el('pago-msg').textContent === 'No se pudo registrar el pago: disco lleno',
+    JSON.stringify(el('pago-msg').textContent));
+  click('dialog-confirm-ok');
+  check('fallo al registrar: tras cerrar el aviso, el pago sigue abierto con overlay y body.modal-open',
+    pagoConOverlay(), detalleAvisoYCierre());
+  /* El asiento quedó anexado en memoria antes de fallar el guardado: se descarta para
+   * devolver el libro al estado previo (la persona vuelve a deber 4). */
+  st.movements.length = movsFallo;
+  check('fallo al registrar: descartado el asiento no persistido, la deuda sigue en 4',
+    balanceDe('FalloMotor') === 4, String(balanceDe('FalloMotor')));
+  click('pago-cancel');
+  check('cancelar tras el aviso cierra el modal y limpia overlay y body.modal-open',
+    el('dialog-pago-persona').hidden === true &&
+    !el('modal-overlay').classList.contains('active') &&
+    !documentStub.body.classList.contains('modal-open'), detalleAvisoYCierre());
 
   console.log('\n===== PAGOS-UI: ' + (checks - failures) + '/' + checks + ' OK, ' + failures + ' fallidas =====');
   clearTimeout(guard);

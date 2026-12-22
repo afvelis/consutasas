@@ -3150,15 +3150,18 @@
   CT.showMessageAction = showMessageAction;
 
   /** Cierra el modal sin ejecutar la acción pendiente. Si el modal amplio de capital
-   * (#dialog-capital-wrap) o el diálogo de confirmación de operación
-   * (#dialog-confirm-op, sobre el que este aviso se abre encima) siguen abiertos
-   * debajo, no quita overlay ni body.modal-open: deben seguir atenuados y bloqueados. */
+   * (#dialog-capital-wrap), el diálogo de confirmación de operación
+   * (#dialog-confirm-op) o el modal «Pagar a <persona>» (#dialog-pago-persona, sobre
+   * los que este aviso se abre encima) siguen abiertos debajo, no quita overlay ni
+   * body.modal-open: deben seguir atenuados y bloqueados. */
   function closeConfirmAction() {
     var dialog = el('dialog-confirm');
     if (dialog) dialog.hidden = true;
     var capitalWrap = el('dialog-capital-wrap');
     var opDialog = el('dialog-confirm-op');
-    var quedaModalAbierto = (capitalWrap && !capitalWrap.hidden) || (opDialog && !opDialog.hidden);
+    var pagoDialog = el('dialog-pago-persona');
+    var quedaModalAbierto = (capitalWrap && !capitalWrap.hidden) || (opDialog && !opDialog.hidden) ||
+      (pagoDialog && !pagoDialog.hidden);
     if (!quedaModalAbierto) {
       var overlay = el('modal-overlay');
       if (overlay) overlay.classList.remove('active');
@@ -5729,30 +5732,49 @@
     document.body.classList.remove('modal-open');
   }
 
+  /* Aviso de error del modal «Pagar a <persona>»: el motivo va al hint #pago-msg (se
+   * conserva por compatibilidad) y, sobre todo, al modal de alerta de la app
+   * (#dialog-confirm vía showMessageAction), porque el overlay del pago tapa el hint.
+   * Al cerrar el aviso, `closeConfirmAction` preserva overlay y body.modal-open porque
+   * #dialog-pago-persona sigue visible debajo y el usuario puede corregir y reintentar. */
+  function avisoPagoPersona(titulo, motivo) {
+    const msg = el('pago-msg');
+    if (msg) msg.textContent = motivo;
+    showMessageAction({ title: titulo, message: motivo, okLabel: 'Entendido', danger: true });
+  }
+
   /* «+ Añadir cuota»: valida y ACUMULA en memoria. La cuota se valora en USD
    * (nativo / unitsPerUsd) y no puede superar la deuda que queda pendiente (+0,01 de
-   * tolerancia por el redondeo de los inputs). Aquí no se escribe nada en el libro. */
+   * tolerancia por el redondeo de los inputs). Aquí no se escribe nada en el libro.
+   * Cada rechazo abre el aviso de la app (título «Cuota inválida») con el motivo exacto. */
   function anadirCuotaPago() {
     const eng = globalThis.CTEngine;
-    const msg = el('pago-msg');
     if (!pagoSesion || !pagoEnCuotas()) return;
     const cuentaId = el('pago-cuenta') ? el('pago-cuenta').value : '';
     const monto = parseNumInput(el('pago-monto') ? el('pago-monto').value : '');
-    if (!cuentaId) { if (msg) msg.textContent = 'Elegí la cuenta de la que sale el pago.'; return; }
+    if (!cuentaId) {
+      avisoPagoPersona('Cuota inválida', 'Elegí la cuenta de la que sale el pago.');
+      return;
+    }
     const acc = eng.accountById(S.ledger, cuentaId);
-    if (!acc) { if (msg) msg.textContent = 'Cuenta no encontrada.'; return; }
+    if (!acc) {
+      avisoPagoPersona('Cuota inválida', 'Cuenta no encontrada.');
+      return;
+    }
     if (!Number.isFinite(monto) || monto <= 0) {
-      if (msg) msg.textContent = 'El monto de la cuota debe ser mayor que 0.';
+      avisoPagoPersona('Cuota inválida', 'El monto de la cuota debe ser mayor que 0.');
       return;
     }
     const usd = usdDeCuota(monto, acc.currency);
     if (usd == null) {
-      if (msg) msg.textContent = 'Sin tasa publicada para ' + acc.currency + ': la cuota no se puede sumar al pago.';
+      avisoPagoPersona('Cuota inválida', 'Sin tasa publicada para ' + acc.currency +
+        ': la cuota no se puede sumar al pago.');
       return;
     }
     const restante = estadoPagoPersona().restante;
     if (usd > restante + 0.01) {
-      if (msg) msg.textContent = 'La cuota (' + fmtUsd(usd) + ') supera la deuda pendiente (' + fmtUsd(restante) + ').';
+      avisoPagoPersona('Cuota inválida', 'La cuota (' + fmtUsd(usd) +
+        ') supera la deuda pendiente (' + fmtUsd(restante) + ').');
       return;
     }
     pagoSesion.cuotas.push({ accountId: acc.id, currency: acc.currency, amountNative: monto, usd: usd });
@@ -5779,12 +5801,16 @@
    * personLedger resta el pago del saldo sin borrar histórico. Si el motor rechaza una
    * cuota a mitad, el modal NO se cierra: se informa cuántas entraron y las que faltan
    * quedan en la sesión para reintentar sin duplicar. El flag `confirmando` + el botón
-   * deshabilitado evitan el doble clic. */
+   * deshabilitado evitan el doble clic.
+   * Todo motivo que impide confirmar (sesión inválida, sin cuotas, sin cuenta o sin tasa
+   * en modo simple, fallo del motor) abre el aviso de la app con el texto exacto; «No hay
+   * deuda pendiente para esta persona.» es informativo (el botón nace deshabilitado) y
+   * sigue solo en #pago-msg. */
   function confirmarPagoPersona() {
     const eng = globalThis.CTEngine;
     const msg = el('pago-msg');
     if (!pagoSesion) {
-      if (msg) msg.textContent = 'No hay un pago en curso: cerrá y volvé a abrirlo.';
+      avisoPagoPersona('No se pudo confirmar el pago', 'No hay un pago en curso: cerrá y volvé a abrirlo.');
       return;
     }
     if (pagoSesion.confirmando) return;
@@ -5799,15 +5825,21 @@
         return;
       }
       const cuentaId = el('pago-cuenta') ? el('pago-cuenta').value : '';
-      if (!cuentaId) { if (msg) msg.textContent = 'Elegí la cuenta de la que sale el pago.'; return; }
+      if (!cuentaId) {
+        avisoPagoPersona('No se pudo confirmar el pago', 'Elegí la cuenta de la que sale el pago.');
+        return;
+      }
       const acc = eng.accountById(S.ledger, cuentaId);
-      if (!acc) { if (msg) msg.textContent = 'Cuenta no encontrada.'; return; }
+      if (!acc) {
+        avisoPagoPersona('No se pudo confirmar el pago', 'Cuenta no encontrada.');
+        return;
+      }
       // Misma validación que en cuotas: una cuenta no-USD sin tasa publicada no puede
       // grabar un débito nativo (se omitiría `rateAt` y la magnitud sería el USD crudo).
       const tasa = tasaCuentaPago(acc.id);
       if (tasa.rate == null) {
-        if (msg) msg.textContent = 'Sin tasa publicada para ' + acc.currency +
-          ': el pago no se puede registrar desde esa cuenta.';
+        avisoPagoPersona('No se pudo confirmar el pago', 'Sin tasa publicada para ' +
+          acc.currency + ': el pago no se puede registrar desde esa cuenta.');
         return;
       }
       const out = {
@@ -5829,7 +5861,7 @@
       } catch (e) {
         pagoSesion.confirmando = false;
         refrescarPagoPersona();
-        if (msg) msg.textContent = 'No se pudo registrar el pago: ' + e.message;
+        avisoPagoPersona('No se pudo registrar', 'No se pudo registrar el pago: ' + e.message);
         return;
       }
       cerrarPagoPersona();
@@ -5841,7 +5873,7 @@
     const cuotas = pagoSesion.cuotas;
     const total = cuotas.length;
     if (!total) {
-      if (msg) msg.textContent = 'Añadí al menos una cuota antes de confirmar.';
+      avisoPagoPersona('No se pudo confirmar el pago', 'Añadí al menos una cuota antes de confirmar.');
       return;
     }
     pagoSesion.confirmando = true;
@@ -5870,7 +5902,7 @@
         pagoSesion.cuotas = cuotas.slice(registradas);
       }
       refrescarPagoPersona();
-      if (msg) msg.textContent = aviso;
+      avisoPagoPersona('No se pudo registrar', aviso);
       return;
     }
     const pagadoUsd = cuotas.reduce(function (suma, c) { return suma + c.usd; }, 0);
