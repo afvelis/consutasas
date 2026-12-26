@@ -3,13 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://raw.githubusercontent.com https://api.github.com https://consutasas-rates-test.secrfinanzas.workers.dev; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://raw.githubusercontent.com https://api.github.com https://consutasas-rates-test.secrfinanzas.workers.dev https://consutasas-sync.secrfinanzas.workers.dev; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="robots" content="noindex, nofollow">
   <meta name="description" content="ConsuTasas v2: casos P2P (VES/PEN/COP/CLP/MXN/EUR) con libro mayor local (cuentas, balance, histórico con cadena de hashes) sobre el snapshot rates.json del bot.">
   <title>ConsuTasas</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2212%22%20fill%3D%22%230f1420%22%2F%3E%3Cpath%20d%3D%22M14%2024H46M38%2016l8%208-8%208M50%2040H18M26%2032l-8%208%208%208%22%20fill%3D%22none%22%20stroke%3D%22%234da3ff%22%20stroke-width%3D%226%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E">
   <link rel="stylesheet" href="assets/styles.css">
   <script defer src="assets/engine.js"></script>
+  <script defer src="assets/sync.js"></script>
   <script defer src="assets/app.js"></script>
   <script defer src="assets/tasas.js"></script>
 </head>
@@ -17,6 +18,7 @@
   <header class="topbar">
     <h1>ConsuTasas</h1>
     <span id="badge-frescura" class="badge badge-wait" role="status">Cargando…</span>
+    <button type="button" id="badge-sync" class="badge badge-wait badge-sync" role="status" title="Estado de la sincronización con la nube">Nube: sin configurar</button>
     <span id="hora-caracas" class="muted"></span>
     <button type="button" id="btn-ui-mode" class="btn btn-small" aria-pressed="false" aria-label="Cambiar a modo Phone">Modo Phone</button>
     <div id="bot-status-container" class="muted" hidden></div>
@@ -792,10 +794,65 @@
   <div class="card dialog-reiniciar" id="dialog-reiniciar" hidden>
     <h2>Reiniciar el libro</h2>
     <p class="muted hint">El libro actual se descargara como respaldo y quedara archivado en este navegador. Despues empezaras un libro nuevo y vacio. Tu historico anterior no se pierde: queda en el respaldo y en el archivo.</p>
+    <p class="muted hint">Al reiniciar: Libro reiniciado. Este dispositivo quedó desvinculado de la nube; la nube conserva su copia. El libro actual se descarga como respaldo JSON y el libro remoto no se toca: si querés empezar de cero también en la nube, hacelo desde Cloudflare.</p>
     <label for="reiniciar-texto">Escribe BORRAR para confirmar</label>
     <input id="reiniciar-texto" type="text" autocomplete="off" placeholder="BORRAR">
     <button type="button" id="reiniciar-ok" class="btn btn-danger" disabled>Descargar respaldo y reiniciar</button>
     <button type="button" id="reiniciar-cancelar" class="btn">Cancelar</button>
+  </div>
+
+  <!-- Dialog: Nube (sincronización) — FUERA de <main>, mismo patrón que #dialog-reiniciar.
+       z-index 9999: encima del overlay (9998) y debajo de los avisos (#dialog-confirm 10050). -->
+  <div class="card dialog-sync" id="dialog-sync" hidden role="dialog" aria-modal="true" aria-labelledby="dialog-sync-title">
+    <h2 id="dialog-sync-title">Nube</h2>
+    <p id="sync-estado" class="muted"></p>
+    <p id="sync-detalle" class="muted"></p>
+    <p id="sync-error" class="warnline" hidden></p>
+    <div id="sync-rechazos" hidden></div>
+    <label for="sync-token">Token de sincronización</label>
+    <input id="sync-token" type="password" autocomplete="off" placeholder="Pegá el token de sincronización">
+    <div class="dialog-confirm-acciones">
+      <button type="button" id="sync-guardar-token" class="btn btn-small">Guardar token</button>
+      <button type="button" id="sync-ahora" class="btn btn-small btn-primary">Sincronizar ahora</button>
+      <button type="button" id="sync-subir" class="btn btn-small" hidden>Subir libro de este dispositivo</button>
+      <button type="button" id="sync-bajar" class="btn btn-small" hidden>Traer libro</button>
+      <button type="button" id="sync-respaldo" class="btn btn-small">Crear respaldo JSON</button>
+      <button type="button" id="sync-desvincular" class="btn btn-small btn-danger" hidden>Desvincular este dispositivo</button>
+    </div>
+    <div id="sync-divergencia" hidden>
+      <p id="sync-divergencia-texto" class="warnline"></p>
+      <div class="dialog-confirm-acciones">
+        <button type="button" id="sync-divergencia-reemplazar" class="btn btn-small btn-danger">Reemplazar mi libro por el de la nube</button>
+        <button type="button" id="sync-divergencia-desvincular" class="btn btn-small">Desvincular este dispositivo</button>
+      </div>
+    </div>
+    <div id="sync-conflicto" hidden>
+      <p id="sync-conflicto-texto" class="warnline"></p>
+      <div class="dialog-confirm-acciones">
+        <button type="button" id="sync-conflicto-adoptar" class="btn btn-small">Usar la configuración de la nube</button>
+        <button type="button" id="sync-conflicto-sobrescribir" class="btn btn-small btn-danger">Subir mi configuración y pisar la nube</button>
+      </div>
+    </div>
+    <p class="muted hint" id="sync-ayuda">Para vincular el teléfono: en la PC abrí esta ventana y creá un respaldo JSON; después en el teléfono abrí la app con el enlace que incluye <code>#sync=&lt;token&gt;</code> (el token se guarda solo y se limpia de la dirección) o pegá el token acá y pulsá «Guardar token». Con el libro local vacío usá «Traer libro» para descargar el libro de la nube.</p>
+    <button type="button" id="sync-cerrar" class="btn">Cerrar</button>
+  </div>
+
+  <!-- Dialog: token de tasas (GH_TOKEN) vencido — modal guiado con paso a paso.
+       Se abre cuando el Worker de tasas responde error === 'token_expired'. -->
+  <div class="card dialog-token-tasas" id="dialog-token-tasas" hidden role="dialog" aria-modal="true" aria-labelledby="dialog-token-tasas-title">
+    <h2 id="dialog-token-tasas-title">El token de tasas necesita renovarse</h2>
+    <p class="muted hint">El bot de tasas no pudo ejecutarse porque el token de GitHub <code>GH_TOKEN</code> expiró o es inválido. Renovalo así:</p>
+    <ol class="token-pasos">
+      <li>Entrá a GitHub → <strong>Settings</strong> → <strong>Developer settings</strong> → <strong>Fine-grained tokens</strong> → <strong>New token</strong>, con acceso al repositorio <code>afvelis/consutasas</code> y permiso <strong>Actions: Read and write</strong>.</li>
+      <li>Copiá el token nuevo.</li>
+      <li>En Cloudflare → <strong>Workers &amp; Pages</strong> → <code>consutasas-rates-test</code> → <strong>Settings</strong> → <strong>Variables and Secrets</strong>, editá el secret <code>GH_TOKEN</code> y pegá el token.</li>
+      <li>Volvé acá y pulsá <strong>Ya lo actualicé, reintentar</strong>.</li>
+    </ol>
+    <div class="dialog-confirm-acciones">
+      <button type="button" id="btn-token-tasas-reintentar" class="btn btn-primary">Ya lo actualicé, reintentar</button>
+      <button type="button" id="btn-token-tasas-cerrar" class="btn">Cerrar</button>
+    </div>
+    <p class="muted hint" id="dialog-token-tasas-msg"></p>
   </div>
 
 </body>

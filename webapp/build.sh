@@ -20,9 +20,10 @@ JS_HASH=$(md5sum dist/assets/app.min.js | awk '{print $1}')
 cp dist/assets/app.min.js "dist/assets/app.min.${JS_HASH}.js"
 rm -f dist/assets/app.min.js
 
-# Motor y módulo Tasas: se copian tal cual (assets/engine.js define CTEngine;
-# assets/tasas.js se engancha por CT.renderTasas) para mantenerlos auditables.
-cp assets/engine.js assets/tasas.js dist/assets/
+# Motor, sincronización y módulo Tasas: se copian tal cual (assets/engine.js define
+# CTEngine; assets/sync.js define CTSync; assets/tasas.js se engancha por
+# CT.renderTasas) para mantenerlos auditables. dist/index.html conserva sus <script>.
+cp assets/engine.js assets/sync.js assets/tasas.js dist/assets/
 
 # ── Snapshot de tasas ────────────────────────────────────────────────────────
 # Preferir SIEMPRE el rates.json publicado por el bot en la rama `data`.

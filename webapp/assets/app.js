@@ -899,9 +899,19 @@
     } finally {
       if (timer) clearTimeout(timer);
     }
-    if (!res || !res.ok) throw new Error('Worker ' + (res ? res.status : '—'));
+    if (!res) throw new Error('Worker —');
     let body = null;
     try { body = await res.json(); } catch (e) { body = null; }
+    if (!res.ok) {
+      // El Worker responde 502 con `error:'token_expired'` cuando el PAT de
+      // GitHub venció: se propaga con código para abrir el modal guiado.
+      if (body && body.error === 'token_expired') {
+        const err = new Error(body.message || 'El token de tasas necesita renovarse.');
+        err.code = 'token_expired';
+        throw err;
+      }
+      throw new Error('Worker ' + res.status);
+    }
     if (!body || body.ok !== true) throw new Error('dispatch rechazado');
     return true;
   }
@@ -947,8 +957,13 @@
         try {
           await triggerBot();
         } catch (err) {
-          banner('warn', 'No se pudo disparar el bot (' + (err && err.message ? err.message : 'error') +
-            '). Reintentando solo la lectura…');
+          if (err && err.code === 'token_expired') {
+            _tokenTasasFallo = true;
+            abrirModalTokenTasas();
+          } else {
+            banner('warn', 'No se pudo disparar el bot (' + (err && err.message ? err.message : 'error') +
+              '). Reintentando solo la lectura…');
+          }
           await getRates({ force: true, source: source });
           renderTab(S.tab);
           return S.rates;
@@ -3130,6 +3145,9 @@
       var d = el(MODALES_BAJO_AVISO[i]);
       if (d && d.hidden === false) return true;
     }
+    // #dialog-sync y #dialog-token-tasas se rastrean por bandera (no por el DOM)
+    // para no depender de que el stub de los tests los inicialice ocultos.
+    if (_syncModalOpen || _tokenTasasAbierto) return true;
     return false;
   }
 
@@ -3732,6 +3750,10 @@
     const claves = [];
     Object.keys(storage).forEach(function (k) {
       if (k === LS_RESET_LOG || k.indexOf(LS_ARCHIVO_LIBRO) === 0) return;
+      // El barrido genérico NO borra ct_sync_token: lo decide quien llama
+      // (reiniciarLibro desvincula el dispositivo con clearToken y, si CTSync no
+      // está disponible, borra el token a mano después de este barrido).
+      if (k === 'ct_sync_token') return;
       if (k.indexOf('ct_') === 0 || CLAVES_EXTRA_A_BORRAR.indexOf(k) >= 0) claves.push(k);
     });
     return claves;
@@ -3759,6 +3781,12 @@
     if (!confirmacionReiniciarEscrita()) return; // el botón ya está deshabilitado: doble guarda
     const eng = globalThis.CTEngine;
     if (!S.ledger || !eng) return;
+    const sync = globalThis.CTSync;
+    let teniaToken = false;
+    try {
+      if (sync && typeof sync.hasToken === 'function') teniaToken = !!sync.hasToken();
+      else if (typeof localStorage !== 'undefined') teniaToken = !!localStorage.getItem('ct_sync_token');
+    } catch (e) { teniaToken = false; }
     const iso = new Date().toISOString();
     const archivo = 'consutasas-backup-antes-de-reiniciar-' + todayISO() + '.json';
     const json = JSON.stringify(eng.exportState(S.ledger), null, 2);
@@ -3776,9 +3804,34 @@
       toast('No se pudo respaldar el libro: ' + e.message + '. No se borró nada.');
       return;
     }
-    barrerClavesDeLaApp();
-    cerrarReiniciar();
-    if (typeof location !== 'undefined' && typeof location.reload === 'function') location.reload();
+    function finalizarReinicio() {
+      barrerClavesDeLaApp();
+      // El barrido genérico respeta ct_sync_token; el reinicio desvincula el
+      // dispositivo: se borra el token y todo estado/cola de sync, y se hace un
+      // segundo barrido por si algo en vuelo alcanzó a persistir ct_* antes.
+      if (sync) {
+        try {
+          if (teniaToken && typeof sync.clearToken === 'function') sync.clearToken();
+          else if (teniaToken && typeof localStorage !== 'undefined') localStorage.removeItem('ct_sync_token');
+          if (typeof sync.resetLocal === 'function') sync.resetLocal();
+        } catch (e) { /* sin sincronización */ }
+      } else if (teniaToken && typeof localStorage !== 'undefined') {
+        // Fallback sin CTSync disponible: el token también se elimina.
+        try { localStorage.removeItem('ct_sync_token'); } catch (e) { /* sin almacenamiento */ }
+      }
+      barrerClavesDeLaApp();
+      toast('Libro reiniciado. Este dispositivo quedó desvinculado de la nube; la nube conserva su copia.');
+      cerrarReiniciar();
+      if (typeof location !== 'undefined' && typeof location.reload === 'function') location.reload();
+    }
+    // P2-4: si hay un ciclo de sync en vuelo, se espera a que asiente antes de
+    // barrer para que un applyLedger/save en vuelo no re-persista el libro viejo
+    // después del reinicio. Sin ciclo activo el reinicio sigue siendo síncrono.
+    if (sync && typeof sync.isBusy === 'function' && sync.isBusy() && typeof sync.settle === 'function') {
+      Promise.resolve(sync.settle()).then(finalizarReinicio, finalizarReinicio);
+      return;
+    }
+    finalizarReinicio();
   }
 
   /* Traza del reinicio, arriba en Historico. Se pinta dentro de #hist-estadisticas (fila 1
@@ -6841,6 +6894,8 @@
       }
       /* 2) Migración y guardado sobre una COPIA: se trabaja en `nuevo` y solo se publica
        *    en S.ledger si TODO tuvo éxito (migrarCuentas + save). */
+      const sync = globalThis.CTSync;
+      const teniaToken = !!(sync && typeof sync.hasToken === 'function' && sync.hasToken());
       let nuevo, migracion;
       try {
         nuevo = deepClone(state);
@@ -6848,6 +6903,12 @@
          * (load() solo migra al recargar) para que Cuentas se repinte ya completo. */
         migracion = globalThis.CTEngine.migrarCuentas(nuevo);
         globalThis.CTEngine.save(nuevo);
+        /* Recién con el save exitoso se reinicia el estado de sync (sin cola,
+         * lastSeq=0, metaDirty=false, lastMetaJson=null): si el save falla, la
+         * cola/estado del libro viejo quedan intactos. El pull siguiente detecta
+         * local_divergent y pide decisión explícita en vez de mezclar o fallar
+         * con invalid_chain. */
+        if (teniaToken && sync && typeof sync.resetLocal === 'function') sync.resetLocal();
       } catch (e) {
         toast('No se pudo guardar el respaldo: ' + e.message);
         avisoRechazoRespaldo('No se pudo guardar el respaldo', e.message);
@@ -6860,6 +6921,13 @@
         msg += nuevas ? ' Se añadieron ' + nuevas + ' cuentas.' : ' Cuentas migradas (' + migracion.cambios.length + ' cambios).';
       }
       if (migracion.avisos.length) msg += ' Aviso: ' + migracion.avisos.join(' ');
+      if (teniaToken) {
+        msg += ' Sincronización reiniciada; si la nube tiene otro libro se pedirá decidir.';
+        _syncImportAviso = true;
+        if (sync && typeof sync.syncNow === 'function') {
+          Promise.resolve(sync.syncNow()).then(function () { _syncImportAviso = false; }, function () { _syncImportAviso = false; });
+        }
+      }
       toast(msg);
       afterLedgerMutation();
     };
@@ -6909,18 +6977,28 @@
     /* Atómico: TODOS los movimientos se aplican sobre un clon del libro y se guardan
      * ahí; si cualquiera falla (validación del motor, mes cerrado, save) S.ledger sigue
      * siendo el objeto original sin migración parcial. Recién con éxito se publica. */
+    const sync = globalThis.CTSync;
+    const capturarSync = !!(sync && typeof sync.suspendCapture === 'function' && sync.hasToken && sync.hasToken());
+    if (capturarSync) sync.suspendCapture();
     try {
       const clon = deepClone(S.ledger);
+      const movsAntes = S.ledger.movements.length;
       migrated.forEach(function (mv) { eng.appendMovement(clon, mv); });
       eng.save(clon);
       S.ledger = clon;
+      if (capturarSync && typeof sync.captureMovements === 'function') {
+        sync.captureMovements(clon, clon.movements.slice(movsAntes));
+      }
       if (res) res.textContent = 'Migradas ' + migrated.length + ' operación(es) v1 como movimientos legacy (sin cuentas: null = externo).';
       toast('Migradas ' + migrated.length + ' operación(es) v1.');
       afterLedgerMutation();
       renderMigrateButton();
     } catch (e) {
+      // Si la migración falla a mitad no se encoló nada (captura suspendida).
       toast('No se pudo migrar: ' + e.message);
       avisoRechazoRespaldo('No se pudo migrar', e.message);
+    } finally {
+      if (capturarSync && typeof sync.resumeCapture === 'function') sync.resumeCapture();
     }
   }
 
@@ -7289,6 +7367,578 @@
   }
   CT.bindCorteMensual = bindCorteMensual;
 
+  // ==================== Sincronización con la nube (CTSync) ====================
+
+  let _syncInfo = null;
+  var _syncModalOpen = false;
+  let _syncNoticeKey = null;
+  var _syncImportAviso = false;
+
+  const SYNC_STATUS_LABEL = {
+    unconfigured: 'sin configurar',
+    idle: 'al día',
+    syncing: 'sincronizando…',
+    pending: 'pendiente',
+    offline: 'sin conexión',
+    unauthorized: 'token inválido',
+    conflict: 'conflicto',
+    local_divergent: 'libro local distinto',
+    error: 'error'
+  };
+
+  function syncStatusTexto(info) {
+    if (!info) return SYNC_STATUS_LABEL.unconfigured;
+    if (info.status === 'pending') {
+      return info.pending + ' pendiente' + (info.pending === 1 ? '' : 's');
+    }
+    if (info.status === 'offline' && info.pending) {
+      return 'sin conexión (' + info.pending + ' pendiente' + (info.pending === 1 ? '' : 's') + ')';
+    }
+    return SYNC_STATUS_LABEL[info.status] || String(info.status || 'desconocido');
+  }
+
+  function renderSyncBadge(info) {
+    const badge = el('badge-sync');
+    if (!badge) return;
+    const txt = syncStatusTexto(info);
+    badge.textContent = 'Nube: ' + txt;
+    const cls = info && (info.status === 'idle')
+      ? 'badge-ok'
+      : (info && (info.status === 'pending' || info.status === 'offline'))
+        ? 'badge-warn'
+        : (info && (info.status === 'unauthorized' || info.status === 'conflict' || info.status === 'local_divergent' || info.status === 'error'))
+          ? 'badge-bad'
+          : 'badge-wait';
+    badge.className = 'badge badge-sync ' + cls;
+    let title = 'Clic para abrir la Nube';
+    if (info && info.lastSyncAt) title = 'Último sync: ' + info.lastSyncAt + ' · ' + title;
+    if (info && info.localDivergent && info.localDivergent.reason) title = info.localDivergent.reason;
+    else if (info && info.lastError) title = info.lastError;
+    badge.title = title;
+  }
+
+  function renderSyncModal(info) {
+    info = info || _syncInfo || { status: 'unconfigured', pending: 0, lastSeq: 0, lastRev: 0, queueErrors: [] };
+    const estado = el('sync-estado');
+    if (estado) estado.textContent = 'Estado: ' + syncStatusTexto(info);
+    const detalle = el('sync-detalle');
+    if (detalle) {
+      detalle.textContent = 'Último sync: ' + (info.lastSyncAt ? fmtDate(info.lastSyncAt, true) : '—') +
+        ' · seq ' + (info.lastSeq || 0) + ' · rev ' + (info.lastRev || 0) +
+        (info.pending ? ' · ' + info.pending + ' pendiente' + (info.pending === 1 ? '' : 's') : '');
+    }
+    const errorLine = el('sync-error');
+    if (errorLine) {
+      errorLine.textContent = info.lastError || '';
+      errorLine.hidden = !info.lastError;
+    }
+    const tokenInp = el('sync-token');
+    if (tokenInp) {
+      tokenInp.placeholder = info.tokenSet
+        ? 'Token configurado (pegá uno nuevo para cambiarlo)'
+        : 'Pegá el token de sincronización';
+    }
+    const ahora = el('sync-ahora');
+    if (ahora) ahora.disabled = info.status === 'syncing';
+    const subir = el('sync-subir');
+    if (subir) subir.hidden = !(info.tokenSet && info.remoteEmpty);
+    const bajar = el('sync-bajar');
+    const localVacio = !!(S.ledger && Array.isArray(S.ledger.movements) && S.ledger.movements.length === 0);
+    if (bajar) bajar.hidden = !(info.tokenSet && localVacio);
+    const desvincular = el('sync-desvincular');
+    if (desvincular) desvincular.hidden = !info.tokenSet;
+    const conflicto = el('sync-conflicto');
+    if (conflicto) {
+      const hay = !!(info.conflict || info.status === 'conflict');
+      conflicto.hidden = !hay;
+      const txt = el('sync-conflicto-texto');
+      if (txt && hay) {
+        const rev = info.conflict && info.conflict.rev != null ? info.conflict.rev : '—';
+        txt.textContent = 'La configuración de la nube cambió (rev ' + rev + ') y este dispositivo también tiene cambios locales. ' +
+          'Elegí si adoptar la de la nube o sobrescribirla con la de este dispositivo.';
+      }
+    }
+    const divergencia = el('sync-divergencia');
+    if (divergencia) {
+      const hayDiv = !!(info.localDivergent || info.status === 'local_divergent');
+      divergencia.hidden = !hayDiv;
+      const txtDiv = el('sync-divergencia-texto');
+      if (txtDiv && hayDiv) {
+        const d = info.localDivergent || {};
+        const motivo = d.reason || 'Este dispositivo tiene un libro local que no coincide con el de la nube.';
+        const cuenta = (d.localMovements != null || d.remoteSeq != null)
+          ? ' (local: ' + (d.localMovements || 0) + ' movimiento(s); nube: ' + (d.remoteSeq || 0) + ' movimiento(s)).'
+          : '';
+        txtDiv.textContent = motivo + cuenta +
+          ' No se reemplazó nada automáticamente: elegí reemplazar tu libro por el de la nube (se descarga antes un respaldo JSON local) o desvincular este dispositivo.';
+      }
+    }
+    const rechazos = el('sync-rechazos');
+    if (rechazos) {
+      const errs = Array.isArray(info.queueErrors) ? info.queueErrors : [];
+      rechazos.hidden = !errs.length;
+      rechazos.innerHTML = errs.map(function (e) {
+        return '<div class="alert-card alert-info">Pendiente rechazado por la nube: ' + esc(e.message || e.code || 'motivo desconocido') +
+          ' <button type="button" class="btn btn-small btn-danger" data-sync-discard="' + esc(e.clientId || '') + '">Descartar pendiente</button></div>';
+      }).join('');
+    }
+  }
+
+  function abrirSyncModal() {
+    const dlg = el('dialog-sync');
+    if (!dlg) return;
+    _syncModalOpen = true;
+    dlg.hidden = false;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.add('active');
+    document.body.classList.add('modal-open');
+    const sync = globalThis.CTSync;
+    renderSyncModal(sync && typeof sync.status === 'function' ? sync.status() : _syncInfo);
+  }
+
+  function cerrarSyncModal() {
+    _syncModalOpen = false;
+    const dlg = el('dialog-sync');
+    if (dlg) dlg.hidden = true;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+    document.body.classList.remove('modal-open');
+  }
+
+  /* Avisos de sincronización: solo errores accionables van al modal propio
+   * (#dialog-confirm vía showMessageAction); el éxito se anuncia con toast. */
+  function syncNotice(info) {
+    if (!info) return;
+    // Durante un nuevo intento no se resetea la clave del aviso: un reintento
+    // que vuelve a fallar con el mismo motivo no reabre el modal en bucle.
+    if (info.status === 'syncing') return;
+    let key = null;
+    let title = 'No se pudo sincronizar';
+    let msg = info.lastError || '';
+    if (info.status === 'unauthorized') {
+      key = 'unauthorized:' + msg;
+      title = 'Token de sincronización inválido';
+      msg = msg || 'La nube rechazó el token. Revisá que sea el mismo SYNC_TOKEN configurado en el Worker.';
+    } else if (info.localDivergent || info.status === 'local_divergent') {
+      const razon = (info.localDivergent && info.localDivergent.reason) || 'Este dispositivo tiene un libro local que no coincide con el de la nube.';
+      key = 'local_divergent:' + razon + ':' + (info.localDivergent && info.localDivergent.localMovements);
+      title = 'Libro local distinto al de la nube';
+      msg = (_syncImportAviso ? 'El respaldo importado no es el libro de la nube. ' : '') + razon +
+        ' Abrí la Nube para reemplazar tu libro por el de la nube o desvincular este dispositivo.';
+      _syncImportAviso = false;
+    } else if (info.conflict || info.status === 'conflict') {
+      key = 'conflict:' + (info.conflict && info.conflict.rev != null ? info.conflict.rev : '') + ':' + msg;
+      title = 'Conflicto de configuración con la nube';
+      msg = (msg || 'La configuración cambió en otro dispositivo.') +
+        ' Abrí la Nube para adoptar la de la nube o sobrescribirla con la de este dispositivo.';
+    } else if (info.status === 'error' && msg && info.lastErrorCode !== 'network') {
+      key = 'error:' + (info.lastErrorCode || '') + ':' + msg;
+      if (info.lastErrorCode === 'period_closed') title = 'Mes cerrado en la nube';
+      else if (info.lastErrorCode === 'reversal_exists') title = 'Reversa ya existente en la nube';
+      else if (info.lastErrorCode === 'meta_required') title = 'La nube todavía no tiene libro';
+      else if (info.lastErrorCode === 'already_initialized') title = 'La nube ya tiene libro';
+    }
+    if (!key) { _syncNoticeKey = null; return; }
+    if (_syncNoticeKey === key) return;
+    _syncNoticeKey = key;
+    showMessageAction({ title: title, message: msg, okLabel: 'Entendido', danger: true });
+  }
+
+  function guardarTokenSync() {
+    const sync = globalThis.CTSync;
+    if (!sync || typeof sync.setToken !== 'function') return;
+    const inp = el('sync-token');
+    const val = inp ? String(inp.value || '').trim() : '';
+    if (!val) {
+      showMessageAction({
+        title: 'Token requerido',
+        message: 'Pegá el token de sincronización que copiaste de la PC o del Worker.',
+        okLabel: 'Entendido',
+        danger: true
+      });
+      return;
+    }
+    sync.setToken(val);
+    if (inp) inp.value = '';
+    toast('Token guardado. Sincronizando…');
+    sync.syncNow();
+  }
+
+  function sincronizarAhora() {
+    const sync = globalThis.CTSync;
+    if (!sync || typeof sync.syncNow !== 'function') return;
+    if (!sync.hasToken()) {
+      showMessageAction({
+        title: 'Sin token de sincronización',
+        message: 'Pegá el token de la nube y pulsá Guardar token.',
+        okLabel: 'Entendido',
+        danger: true
+      });
+      return;
+    }
+    const p = sync.syncNow();
+    if (p && typeof p.then === 'function') {
+      p.then(function (info) {
+        if (info && info.status === 'idle') toast('Sincronización al día.');
+      });
+    }
+  }
+
+  function subirLibroSync() {
+    const sync = globalThis.CTSync;
+    if (!sync || typeof sync.bootstrap !== 'function') return;
+    if (!sync.hasToken()) {
+      showMessageAction({
+        title: 'Sin token de sincronización',
+        message: 'Pegá el token de la nube y pulsá Guardar token.',
+        okLabel: 'Entendido',
+        danger: true
+      });
+      return;
+    }
+    const n = S.ledger && Array.isArray(S.ledger.movements) ? S.ledger.movements.length : 0;
+    showConfirmAction({
+      title: 'Subir libro de este dispositivo',
+      message: 'Se subirán la configuración y ' + n + ' movimiento(s) de este dispositivo a la nube. ' +
+        'Solo funciona si la nube todavía está vacía.',
+      okLabel: 'Subir libro'
+    }, function () {
+      sync.bootstrap().then(function (res) {
+        if (res && res.ok) {
+          toast('Libro subido a la nube (' + res.seq + ' movimiento(s)).');
+          if (_syncModalOpen) renderSyncModal(sync.status());
+        } else if (res && res.error === 'already_initialized') {
+          showConfirmAction({
+            title: 'La nube ya tiene libro',
+            message: 'La nube ya está inicializada, así que no se subió nada. ' +
+              '¿Traer el libro de la nube y reemplazar el local?',
+            okLabel: 'Traer libro',
+            danger: true
+          }, function () { ejecutarTraerLibro(); });
+        }
+      });
+    });
+  }
+
+  function ejecutarTraerLibro() {
+    const sync = globalThis.CTSync;
+    if (!sync || typeof sync.downloadAll !== 'function') return;
+    sync.downloadAll().then(function (res) {
+      if (res && res.ok) {
+        toast('Libro traído de la nube (' + res.movements + ' movimiento(s)).');
+        if (_syncModalOpen) renderSyncModal(sync.status());
+      }
+    });
+  }
+
+  function traerLibroSync() {
+    const sync = globalThis.CTSync;
+    if (!sync || typeof sync.downloadAll !== 'function') return;
+    if (!sync.hasToken()) {
+      showMessageAction({
+        title: 'Sin token de sincronización',
+        message: 'Pegá el token de la nube y pulsá Guardar token.',
+        okLabel: 'Entendido',
+        danger: true
+      });
+      return;
+    }
+    const n = S.ledger && Array.isArray(S.ledger.movements) ? S.ledger.movements.length : 0;
+    if (n === 0) { ejecutarTraerLibro(); return; }
+    showConfirmAction({
+      title: 'Traer libro de la nube',
+      message: 'Se reemplazará el libro local (' + n + ' movimiento(s)) por el de la nube. ¿Continuar?',
+      okLabel: 'Traer libro',
+      danger: true
+    }, ejecutarTraerLibro);
+  }
+
+  function crearRespaldoSync() {
+    if (!S.ledger || !globalThis.CTEngine) return;
+    downloadFile('consutasas-backup-' + todayISO() + '.json',
+      JSON.stringify(globalThis.CTEngine.exportState(S.ledger), null, 2), 'application/json');
+  }
+
+  /* Desvincular el dispositivo: borra el token y limpia estado/cola de sync.
+     El libro local NO se toca y la nube conserva su copia. */
+  function desvincularDispositivoSync() {
+    const sync = globalThis.CTSync;
+    if (!sync || typeof sync.clearToken !== 'function') return;
+    showConfirmAction({
+      title: 'Desvincular este dispositivo',
+      message: 'Se borrará el token de sincronización de este dispositivo; el libro local queda como está y la nube conserva su copia. ¿Continuar?',
+      okLabel: 'Desvincular',
+      danger: true
+    }, function () {
+      sync.clearToken();
+      if (typeof sync.resetLocal === 'function') sync.resetLocal();
+      toast('Dispositivo desvinculado de la nube.');
+      if (_syncModalOpen) renderSyncModal(sync.status());
+    });
+  }
+
+  /* P0: reemplazo explícito del libro local por el de la nube. Primero descarga
+     un respaldo JSON local (exportState) y recién después llama a downloadAll(). */
+  function reemplazarLibroLocalSync() {
+    const sync = globalThis.CTSync;
+    if (!sync || typeof sync.downloadAll !== 'function') return;
+    showConfirmAction({
+      title: 'Reemplazar mi libro por el de la nube',
+      message: 'Se descargará un respaldo JSON del libro local y luego se reemplazará por el libro de la nube. ' +
+        'El libro local actual dejará de estar en este dispositivo. ¿Continuar?',
+      okLabel: 'Reemplazar',
+      danger: true
+    }, function () {
+      var respaldoError = null;
+      try { crearRespaldoSync(); } catch (e) { respaldoError = e; }
+      if (respaldoError) {
+        // P2-2: sin respaldo local no se reemplaza nada; se informa el motivo real.
+        showMessageAction({
+          title: 'No se pudo crear el respaldo',
+          message: 'No se reemplazó el libro: no se pudo descargar el respaldo JSON local (' +
+            (respaldoError && respaldoError.message ? respaldoError.message : 'error desconocido') + ').',
+          okLabel: 'Entendido',
+          danger: true
+        });
+        return;
+      }
+      sync.downloadAll().then(function (res) {
+        if (res && res.ok) {
+          toast('Libro reemplazado por el de la nube (' + res.movements + ' movimiento(s)).');
+          if (_syncModalOpen) renderSyncModal(sync.status());
+        }
+      });
+    });
+  }
+
+  /* P2.4: descarta un pendiente rechazado (con confirmación propia) para no
+     congelar la cola FIFO; luego retoma el push del resto. */
+  function descartarPendienteSync(clientId) {
+    const sync = globalThis.CTSync;
+    if (!sync || typeof sync.discardPending !== 'function' || !clientId) return;
+    const info = (_syncInfo && _syncInfo.queueErrors) ? _syncInfo.queueErrors : [];
+    let motivo = 'rechazado por la nube';
+    for (let i = 0; i < info.length; i++) {
+      if (info[i].clientId === clientId) { motivo = info[i].message || info[i].code || motivo; break; }
+    }
+    showConfirmAction({
+      title: 'Descartar pendiente',
+      message: 'Se descartará de la cola el movimiento pendiente rechazado por la nube (' + motivo + '). ' +
+        'No se enviará y se quitará del libro local. ¿Continuar?',
+      okLabel: 'Descartar',
+      danger: true
+    }, function () {
+      // P2-1: discardPending puede devolver el resultado síncrono o una promesa
+      // (si había un ciclo de sync en vuelo y tuvo que esperar a que asiente).
+      function aplicarResultadoDescarte(res) {
+        if (res && res.ok) {
+          toast('Pendiente descartado.');
+          if (_syncModalOpen) renderSyncModal(sync.status());
+          if (typeof sync.syncNow === 'function') sync.syncNow();
+        } else {
+          showMessageAction({
+            title: 'No se pudo descartar el pendiente',
+            message: (res && res.message) || 'No se pudo descartar el movimiento pendiente.',
+            okLabel: 'Entendido',
+            danger: true
+          });
+        }
+      }
+      const resultado = sync.discardPending(clientId);
+      if (resultado && typeof resultado.then === 'function') {
+        resultado.then(aplicarResultadoDescarte, function () {
+          showMessageAction({
+            title: 'No se pudo descartar el pendiente',
+            message: 'No se pudo descartar el movimiento pendiente.',
+            okLabel: 'Entendido',
+            danger: true
+          });
+        });
+      } else {
+        aplicarResultadoDescarte(resultado);
+      }
+    });
+  }
+
+  function adoptarMetaNube() {
+    const sync = globalThis.CTSync;
+    if (!sync || typeof sync.resolveConflictAdoptRemote !== 'function') return;
+    showConfirmAction({
+      title: 'Usar la configuración de la nube',
+      message: 'Se adoptarán settings, cuentas y periodos de la nube y se re-aplicarán los movimientos pendientes. ¿Continuar?',
+      okLabel: 'Adoptar'
+    }, function () {
+      sync.resolveConflictAdoptRemote().then(function (res) {
+        if (res && res.ok) toast('Configuración de la nube adoptada.');
+      });
+    });
+  }
+
+  function sobrescribirMetaNube() {
+    const sync = globalThis.CTSync;
+    if (!sync || typeof sync.resolveConflictOverwriteLocal !== 'function') return;
+    const info = _syncInfo || {};
+    const rev = info.conflict && info.conflict.rev != null ? info.conflict.rev : 'actual';
+    showConfirmAction({
+      title: 'Sobrescribir la configuración de la nube',
+      message: 'Se publicará la configuración de este dispositivo sobre la de la nube (rev ' + rev + '). ' +
+        'La copia de la nube se reemplaza. ¿Continuar?',
+      okLabel: 'Sobrescribir',
+      danger: true
+    }, function () {
+      sync.resolveConflictOverwriteLocal().then(function (res) {
+        if (res && res.ok) toast('Tu configuración quedó publicada en la nube.');
+      });
+    });
+  }
+
+  function bindSyncUi() {
+    const badge = el('badge-sync');
+    if (badge && !badge.dataset.bound) {
+      badge.dataset.bound = '1';
+      badge.addEventListener('click', abrirSyncModal);
+    }
+    const cerrar = el('sync-cerrar');
+    if (cerrar && !cerrar.dataset.bound) {
+      cerrar.dataset.bound = '1';
+      cerrar.addEventListener('click', cerrarSyncModal);
+    }
+    const guardar = el('sync-guardar-token');
+    if (guardar && !guardar.dataset.bound) {
+      guardar.dataset.bound = '1';
+      guardar.addEventListener('click', guardarTokenSync);
+    }
+    const ahora = el('sync-ahora');
+    if (ahora && !ahora.dataset.bound) {
+      ahora.dataset.bound = '1';
+      ahora.addEventListener('click', sincronizarAhora);
+    }
+    const subir = el('sync-subir');
+    if (subir && !subir.dataset.bound) {
+      subir.dataset.bound = '1';
+      subir.addEventListener('click', subirLibroSync);
+    }
+    const bajar = el('sync-bajar');
+    if (bajar && !bajar.dataset.bound) {
+      bajar.dataset.bound = '1';
+      bajar.addEventListener('click', traerLibroSync);
+    }
+    const respaldo = el('sync-respaldo');
+    if (respaldo && !respaldo.dataset.bound) {
+      respaldo.dataset.bound = '1';
+      respaldo.addEventListener('click', crearRespaldoSync);
+    }
+    const desvincular = el('sync-desvincular');
+    if (desvincular && !desvincular.dataset.bound) {
+      desvincular.dataset.bound = '1';
+      desvincular.addEventListener('click', desvincularDispositivoSync);
+    }
+    const divReemplazar = el('sync-divergencia-reemplazar');
+    if (divReemplazar && !divReemplazar.dataset.bound) {
+      divReemplazar.dataset.bound = '1';
+      divReemplazar.addEventListener('click', reemplazarLibroLocalSync);
+    }
+    const divDesvincular = el('sync-divergencia-desvincular');
+    if (divDesvincular && !divDesvincular.dataset.bound) {
+      divDesvincular.dataset.bound = '1';
+      divDesvincular.addEventListener('click', desvincularDispositivoSync);
+    }
+    const rechazos = el('sync-rechazos');
+    if (rechazos && !rechazos.dataset.bound) {
+      rechazos.dataset.bound = '1';
+      rechazos.addEventListener('click', function (ev) {
+        const target = ev && ev.target;
+        const cid = target && target.dataset ? target.dataset.syncDiscard : null;
+        if (cid) descartarPendienteSync(cid);
+      });
+    }
+    const adoptar = el('sync-conflicto-adoptar');
+    if (adoptar && !adoptar.dataset.bound) {
+      adoptar.dataset.bound = '1';
+      adoptar.addEventListener('click', adoptarMetaNube);
+    }
+    const sobrescribir = el('sync-conflicto-sobrescribir');
+    if (sobrescribir && !sobrescribir.dataset.bound) {
+      sobrescribir.dataset.bound = '1';
+      sobrescribir.addEventListener('click', sobrescribirMetaNube);
+    }
+  }
+
+  function initSync() {
+    const sync = globalThis.CTSync;
+    const eng = globalThis.CTEngine;
+    if (!sync || typeof sync.init !== 'function' || !eng) return false;
+    sync.init({
+      engine: eng,
+      getLedger: function () { return S.ledger; },
+      setLedger: function (state) {
+        S.ledger = state;
+        try { afterLedgerMutation(); } catch (e) { /* se repinta en el próximo render */ }
+        if (_syncModalOpen) renderSyncModal(sync.status());
+      },
+      onStatus: function (info) {
+        _syncInfo = info;
+        renderSyncBadge(info);
+        if (_syncModalOpen) renderSyncModal(info);
+        syncNotice(info);
+      }
+    });
+    return true;
+  }
+
+  // ==================== Token de tasas vencido (GH_TOKEN) ====================
+
+  let _tokenTasasFallo = false;
+  let _tokenTasasBound = false;
+  var _tokenTasasAbierto = false;
+
+  function abrirModalTokenTasas() {
+    bindTokenTasasModal();
+    const dlg = el('dialog-token-tasas');
+    if (!dlg) return;
+    const msg = el('dialog-token-tasas-msg');
+    if (msg) msg.textContent = '';
+    _tokenTasasAbierto = true;
+    dlg.hidden = false;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.add('active');
+    document.body.classList.add('modal-open');
+  }
+
+  function cerrarModalTokenTasas() {
+    _tokenTasasAbierto = false;
+    const dlg = el('dialog-token-tasas');
+    if (dlg) dlg.hidden = true;
+    const overlay = el('modal-overlay');
+    if (overlay) overlay.classList.remove('active');
+    document.body.classList.remove('modal-open');
+  }
+
+  function reintentarTokenTasas() {
+    const msg = el('dialog-token-tasas-msg');
+    if (msg) msg.textContent = 'Reintentando…';
+    _tokenTasasFallo = false;
+    refreshWithBot({ forceTrigger: true, source: 'manual' }).then(function () {
+      if (!_tokenTasasFallo) {
+        cerrarModalTokenTasas();
+        toast('Actualización de tasas reintentada.');
+      } else if (msg) {
+        msg.textContent = 'El token sigue sin funcionar. Verificá que el secret GH_TOKEN esté guardado en Cloudflare.';
+      }
+    }).catch(function (e) {
+      if (msg) msg.textContent = 'No se pudo reintentar: ' + (e && e.message ? e.message : 'error');
+    });
+  }
+
+  function bindTokenTasasModal() {
+    if (_tokenTasasBound) return;
+    _tokenTasasBound = true;
+    const reintentar = el('btn-token-tasas-reintentar');
+    if (reintentar) reintentar.addEventListener('click', reintentarTokenTasas);
+    const cerrar = el('btn-token-tasas-cerrar');
+    if (cerrar) cerrar.addEventListener('click', cerrarModalTokenTasas);
+  }
+
   // ==================== INIT ====================
 
   const TABS = ['casos', 'cuentas', 'balance', 'historico', 'tasas'];
@@ -7368,6 +8018,9 @@
     bindHistorico();
     bindEstadisticas();
     bindCorteMensual();
+    bindSyncUi();
+    bindTokenTasasModal();
+    initSync();
     fillCurrencySelects();
     // La barra de alertas es global y debe estar visible al abrir la app, sin
     // esperar a que el usuario entre a Cuentas ni a que refresquen las tasas.
