@@ -2,7 +2,7 @@
 
 Este documento describe **lo que está construido hoy** en el libro de ConsuTasas: cómo se registra el dinero, cómo nacen las deudas, cómo se pagan y qué cálculos hace el sistema solo. Está escrito para que lo entienda alguien que no es contador.
 
-Fecha de referencia: **2026-12-13** (HEAD `52b5b6c`). Todo lo que figura acá existe en el código. Lo que no existe está marcado como **PENDIENTE** en la sección 15.
+Fecha de referencia: **2026-12-22** (rama `feat/ledger-casos`, último commit `e94be68`). Todo lo que figura acá existe en el código. Lo que no existe está marcado como **PENDIENTE** en la sección 15.
 
 ## 1. Que problema resuelve
 
@@ -72,7 +72,7 @@ Una persona es una contraparte: alguien con quien tienes una deuda pendiente, en
 - **Sin asignar.** Es el cajón donde cae un trade que tiene tercero pero **no tiene nombre**. La deuda no desaparece: queda a la vista y se puede informar, pero no se sabe de quién es.
 - **Cualquier otro nombre.** Acumula su propio 25 %.
 
-**Por cobrar:** hoy un saldo negativo solo puede nacer de un **sobrepago** (pagaste más de lo que debías). Los préstamos, que son la otra forma de tener dinero a favor, todavía no existen (§15); por eso el panel separa «por pagar» y «por cobrar», pero la segunda sección se llena solo con sobrepagos.
+**Por cobrar:** un saldo negativo (te deben) nace de un **préstamo** hecho a esa persona (`prestamos()` A/B): el préstamo se registra como un `withdrawal` con `meta.concepto = 'prestamo'` y el cobro (parcial o total) como un `contribution` con `meta.concepto = 'cobro'`. `personLedger` calcula `prestamos` y `cobros` para cada persona, `balance()` expone `receivablesUsd` con lo pendiente de cobrar y el resumen del Balance añade «Por cobrar (préstamos)». Prestar no es un gasto: el tipo A queda fijo en dólares y el B se revalúa con la tasa de hoy de su moneda. Los selectores de cuenta de préstamo y cobro se filtran por la moneda del préstamo (no hay conversión de divisa). Un saldo negativo también puede quedar en libros viejos con sobrepago, pero el modal de pago actual no permite pagar más que la deuda pendiente (§5).
 
 El saldo de una persona se calcula en dólares. Cuando se paga en otra moneda, el pago se convierte con la tasa de ese movimiento (§5).
 
@@ -101,16 +101,16 @@ El motor guarda el valor exacto de cada deuda y redondea solo al mostrar. La com
 
 ## 5. Los pagos (parciales y en cuotas)
 
-Un pago a una persona es un movimiento de salida (`withdrawal`) con `meta.person`. **No es un gasto: baja la deuda.** El dinero sale de la cuenta elegida y la deuda de la persona disminuye en su equivalente en dólares.
+Un pago a una persona es un movimiento de salida (`withdrawal`) con `meta.person`. **No es un gasto: baja la deuda.** El dinero sale de la cuenta elegida y la deuda de la persona disminuye en su equivalente en dólares. **La fecha del asiento es siempre hoy**: el modal «Pagar a <persona>» no tiene campo Fecha y la fecha se fija con `todayISO()` al confirmar.
 
 **Se admite pago parcial.** Si debes 100, puedes pagar 50 y quedan 50 pendientes.
 
-**Se admiten cuotas desde varias cuentas.** El modal «Pagar a…» deja cargar varias cuotas, cada una desde la cuenta que elijas:
+**El modal «Pagar a <persona>»** muestra la **«Deuda pendiente»** (solo lectura) y la casilla **«Pagar en cuotas»** desmarcada por defecto:
 
-1. Cada cuota se acumula **en memoria** y se ve en pantalla con su cuenta y su equivalente en dólares.
-2. Al pulsar «Confirmar pago» se registran **todas** las cuotas como movimientos `withdrawal` con `meta.person`.
-3. «Recalcular» vacía las cuotas cargadas y no deja rastro en el libro.
-4. Cerrar o cancelar la ventana tampoco escribe nada.
+- **Modo simple (casilla desmarcada):** la fila **«Monto a pagar»** está congelada en la deuda completa (solo lectura, sin input editable). Se elige la **cuenta de la que sale** y «Confirmar pago» registra **un** `withdrawal` por la deuda completa, con `meta.person` y nota «Pago a <persona>». No se puede escribir otro importe. Si la cuenta no tiene saldo, primero se avisa en modal («Cuenta sin saldo») y antes de registrar se pide confirmación («Saldo insuficiente», con «Sí, pagar» / «Cancelar»); «Cancelar» no registra y deja el modal abierto.
+- **Modo cuotas (casilla marcada):** desaparece «Monto a pagar» y se despliega la lista **editable** de cuotas. Cada cuota se carga con **«Monto de la cuota»** (en la moneda de la cuenta elegida), la cuenta de la que sale y **«+ Añadir cuota»**; las filas cargadas tienen **«Quitar»** y se renumeran solas. El modal muestra **«Deuda restante después del pago»** y el resumen en vivo **«Deuda: … · Pagas ahora: … · Queda: …»**. Se confirma con **al menos 1 cuota**; los pagos parciales están permitidos. Cada cuota se valora en USD con la tasa de su cuenta (`unitsPerUsd`) y **no puede superar la deuda pendiente**: si la supera se rechaza con el modal de alerta de la app (título «Cuota inválida», motivo «La cuota (…) supera la deuda pendiente (…).»). No hay botón «Recalcular».
+- **Al confirmar en cuotas** se registran **todas** las cuotas en orden como `withdrawal` con `meta.person`, cada una con nota «Pago a <persona> (cuota i/N)». Cerrar o cancelar no escribe nada. Si el motor rechaza una cuota a mitad, el modal no se cierra, avisa cuántas entraron («Se registraron 0 de N cuotas: …») y las restantes quedan en la sesión para reintentar sin duplicar.
+- **Avisos de saldo y validación:** al elegir una cuenta sin saldo (≤ 0) se avisa («Cuenta sin saldo»); al añadir una cuota cuyo importe nativo supera el saldo de la cuenta se avisa («Saldo insuficiente») pero la cuota **sí** se añade y el pago no se bloquea. Todos los errores de validación (monto ≤ 0, cuenta sin elegir, moneda sin tasa publicada, cuota mayor que la deuda) salen en el modal de alerta de la app, con título «Cuota inválida», «No se pudo registrar» o «No se pudo confirmar el pago», no solo como hint.
 
 **Conversión a dólares.** La deuda está en USD; cada cuota sale en la moneda de su cuenta y se convierte con la tasa de ese movimiento (`out.rateAt`). Por eso un pago de 3.500 bolívares a 100 Bs/USD descuenta 35 USD, no 3.500 dólares. El saldo de la persona y el pasivo global del balance bajan por el valor en dólares del pago.
 
@@ -118,7 +118,7 @@ Un pago a una persona es un movimiento de salida (`withdrawal`) con `meta.person
 
 **Imputación por nombre.** Hoy 'Iglesia' descuenta diezmo y cualquier otro nombre descuenta el 25 %. Un pago **no dice a qué concepto va**: si quieres pagar el 25 % y el diezmo, tienes que hacer dos pagos con nombres distintos. Esa limitación está en §15.
 
-Si pagas de más, el saldo de la persona queda negativo y pasa a la sección «Por cobrar».
+**No hay sobrepago.** El modo simple paga la deuda completa y en cuotas cada cuota se topa contra la deuda pendiente; ya no se puede pagar más de lo debido. Un saldo negativo de una persona hoy nace de un préstamo a su favor, no de un pago de más.
 
 ## 6. Negocio y personal
 
@@ -144,7 +144,7 @@ Los cruces entre las dos mitades son movimientos fechados:
 | Dinero del negocio que pasa a tu parte | Retiro | Sale del negocio; no es gasto |
 | Dinero que se mueve entre dos cuentas personales | Nada del negocio | Queda fuera y no ensucia el margen |
 
-**Los trades son siempre del negocio.** Un movimiento sin marca (o con una marca desconocida) **no se reparte**: cae en «Sin clasificar» y se muestra en la cuenta. El sistema no le inventa un dueño.
+**Los trades son siempre del negocio.** Un movimiento sin marca (o con una marca desconocida) **no se reparte**: cae en «Sin clasificar» y se muestra en la tarjeta de la cuenta, con su signo (en rojo si es negativo) y siempre que el importe sea distinto de cero. El sistema no le inventa un dueño.
 
 **Si una parte queda negativa**, el signo solo no se entiende; por eso la pantalla lo explica con una línea aparte:
 
@@ -224,15 +224,16 @@ Solo entran las operaciones con su caso guardado (`meta.case`). Las operaciones 
 
 ## 12. Las alertas y su regla de oro
 
-Arriba de todo hay una **barra compacta de una línea** con el resumen y un botón **Ver** (por ejemplo, `⚠ 2 alertas de cuenta · Ver`). Si no hay nada que avisar, la barra no aparece. «Ver» abre un **modal** con las tarjetas.
+Arriba de todo hay una **barra compacta de una línea** con el resumen y un botón **Ver** (por ejemplo, `⚠ 2 alertas de cuenta · Ver`). Si no hay nada que avisar, la barra no aparece. «Ver» abre el **modal «Alertas de cuenta»** con las tarjetas. El resumen concatena con « · » los grupos que tengan algo, en este orden: alertas de cuenta, movimientos sin cuenta, movimientos sin contrapartida y avisos del mes anterior.
 
 | Alerta | Estado | Qué hace |
 |---|---|---|
 | Cuenta en negativo | Construida | Dice cuánto falta y ofrece **Registrar aporte** o **Flujo interno**; los dos abren el modal de capital |
 | Mes anterior sin tasa de cierre | Construida | Aviso informativo, sin botón: el corte de ese mes usará la tasa de hoy |
 | Mes anterior sin cerrar | Construida | Recuerda que cerrarlo bloquea registrar movimientos de ese mes |
+| Movimiento sin cuenta | Construida | Tarjeta informativa, sin botón: una pata existente con `account` nulo o vacío (`alertasMovimientos`) |
+| Movimiento sin contrapartida | Construida | Tarjeta informativa, sin botón: un movimiento de dos patas (`operation`, `transfer`, `exchange`) al que le falta `in` o `out`. El tipo `legacy` queda fuera a propósito |
 | Superávit sin origen | **PENDIENTE** | Dinero que entra al negocio sin salir de una cuenta tuya. No existe todavía (§15) |
-| Operación sin cuenta | **PENDIENTE** | Hoy se puede guardar con «externo (sin cuenta)» y no hay aviso (§15) |
 
 > **Regla de oro: un aviso debe desaparecer cuando su problema desaparece.** Las alertas se calculan cada vez desde el estado actual; no hay botón de «ya lo vi» ni un pendiente que se cierre a mano. Si el saldo vuelve a cero, el aviso desaparece. Cuando la causa deja de existir, el aviso desaparece. Un aviso que sobrevive a su causa enseña a ignorar los avisos.
 
@@ -242,10 +243,10 @@ Los avisos del mes anterior solo miran el **mes inmediatamente anterior**; un me
 
 El saldo inicial de cada cuenta es **un asiento más del libro**: tipo `opening`, con fecha y encadenado. Lo que se guarda no es un número suelto que se pueda reescribir: es un movimiento.
 
-Para ajustar el saldo, la pantalla pide el saldo que debería haber. Al guardar, la app calcula la diferencia y postea **un asiento por la diferencia**:
+Para ajustar el saldo, cada tarjeta de cuenta trae el botón **«Ajustar saldo»**, que abre el modal **«Ajustar saldo · <cuenta>»**: muestra **«Saldo actual»** (solo lectura), pide el **«Nuevo saldo»** que debería haber (delta = nuevo − actual) y el **«Ámbito»** («Del negocio» o «Mío personal»). Un hint vivo indica «Sin cambios.», «Se añadirán +…», «Se quitarán …» o «Escribe un número.»; «Guardar» queda deshabilitado cuando no hay delta. Al guardar, la app calcula la diferencia y postea **un asiento por la diferencia**, con toast `<Cuenta>: añadidos <importe>` o `<Cuenta>: quitados <importe>`:
 
-- Si el saldo sube: un asiento `opening` por la diferencia.
-- Si el saldo baja: un `withdrawal` por la diferencia (una apertura solo puede sumar).
+- Si el saldo sube: un asiento `opening` por la diferencia (nota «Saldo inicial / ajuste de apertura»).
+- Si el saldo baja: un `withdrawal` por la diferencia (nota «Ajuste de apertura (baja)»; una apertura solo puede sumar).
 
 El asiento queda en el histórico con su fecha y su huella. **La cadena de huellas** funciona así: cada movimiento lleva una huella calculada con su contenido y la huella del movimiento anterior. Si alguien cambia un monto, la huella deja de coincidir y la cadena se rompe a la vista. El saldo inicial ya no queda fuera de esa cadena (salvo la apertura heredada de cuentas viejas, que se trata en §14).
 
@@ -265,23 +266,7 @@ Las cuentas viejas todavía pueden traer `acc.opening` como número suelto; la t
 
 ## 15. Lo que NO esta construido
 
-Todo lo que sigue está **PENDIENTE**. No existe en el código de hoy; no lo busques en las pantallas.
-
-### PENDIENTE — Préstamos
-
-No hay pantalla ni movimiento de préstamo. El diseño decidido es:
-
-| Tipo | Cómo nace | Cómo se cierra |
-|---|---|---|
-| A - tasa fija | La deuda se fija en dólares el día que prestas | No cambia aunque el bolívar se mueva |
-| B - tasa abierta | La deuda queda en la moneda prestada | Se cierra el día que cobras, a la tasa de ese día |
-| Excepción Chiqui | Le entregas bolívares | Te los devuelve en bolívares, a la tasa del día de la devolución |
-
-Un préstamo **no es un gasto**: es dinero que sale y que va a volver. Si se registra como gasto, el margen del mes miente.
-
-### PENDIENTE — Deudas a tu favor (por cobrar)
-
-El panel ya separa «por pagar» y «por cobrar», pero los préstamos no existen. Hoy el único saldo a favor es un **sobrepago**. Las deudas por cobrar de verdad (plata que prestaste) todavía no se pueden registrar.
+Todo lo que sigue está **PENDIENTE**. No existe en el código de hoy; no lo busques en las pantallas. (Los préstamos y las alertas de movimiento sin cuenta / sin contrapartida ya están construidos: se describen en §3 y §12.)
 
 ### PENDIENTE — Reparto de un pago entre concepto tercero y diezmo
 
@@ -293,15 +278,11 @@ Hoy una operación es **un solo par de cuentas**: una de entrada y una de salida
 
 ### PENDIENTE — Aviso de superávit sin origen
 
-El diseño preveía un aviso cuando entra dinero al negocio sin que salga de ninguna cuenta tuya. **Hoy no está construido**: la barra solo detecta cuentas en negativo y los avisos del mes anterior. Si entra dinero sin origen, el sistema no lo marca.
-
-### PENDIENTE — Aviso de operación sin cuenta
-
-Se puede guardar una operación con «externo (sin cuenta)». El diseño decía **avisar, no bloquear**. Hoy no avisa: no hay alerta de movimiento sin cuenta.
+El diseño preveía un aviso cuando entra dinero al negocio sin que salga de ninguna cuenta tuya. **Hoy no está construido**: la barra detecta cuentas en negativo, movimientos sin cuenta o sin contrapartida y los avisos del mes anterior. Si entra dinero sin origen, el sistema no lo marca.
 
 ### PENDIENTE — Operaciones migradas de la v1
 
-Las operaciones de la versión vieja se conservan como `legacy`, con su dato original, pero no tienen `meta.case`: **no generan 25 % ni diezmo, no salen en informes ni estadísticas ni en el corte**. Si se quiere que cuenten, hay que decidirlo y construir el puente.
+Las operaciones de la versión vieja se conservan como `legacy`, con su dato original, pero no tienen `meta.case`: **no generan 25 % ni diezmo, no salen en informes ni estadísticas ni en el corte**. Migrarlas desde la interfaz es opcional; se copian como movimientos `legacy` sin cuentas (conteo propio) y no entran en la contabilidad de casos. Si se quiere que cuenten, hay que decidirlo y construir el puente.
 
 ### No está construido y es a propósito
 
@@ -310,6 +291,15 @@ Estas dos cosas no son tareas pendientes: son decisiones tomadas.
 - **Revaluación del pasivo.** La deuda nace en dólares y no se revaloriza (§4).
 - **Cierre automático del mes.** Cerrar es manual y bloquea; la barra solo recuerda (§9).
 
+## 16. Correcciones de esta sesion (2026-12-22)
+
+- **Reversas contables completas.** La reversa hereda `meta.ambito` y `rateAt` del original, copia `meta.case` con los importes negados y marca `reversalOf` (en `meta.case` y en `meta`), de modo que resta en pasivos, personas, estadísticas y corte. El conteo de trades usa signo (+1 normal, −1 reversa) y las filas de detalle no duplican el trade original. Una segunda reversa del mismo movimiento se bloquea con el modal de alerta «Reversa ya existente».
+- **`executeCase` no hereda la cuenta del depósito.** Si `deliverAccount` no viene o es nulo, la pata de salida queda externa (`account: null`), nunca apunta a la cuenta donde entró el depósito.
+- **Respaldo con `integrity`.** El JSON exportado añade `integrity = { algo: 'sha256', value }` sobre el JSON canónico de `settings`, `accounts`, `movements` y `periods`. La importación valida forma, cadena de hashes, numeración, settings, cuentas, periodos e integridad; un respaldo antiguo sin `integrity` sigue admitiéndose si pasa las demás validaciones. El rechazo se muestra en toast y en el modal de alerta de la app («Respaldo rechazado», botón «Entendido»), y la importación es atómica: trabaja sobre una copia y no reemplaza el libro si falla la validación o el guardado.
+- **`sinMarca` negativo visible.** La tarjeta de una cuenta muestra la línea «Sin clasificar» siempre que el importe sin marca sea distinto de cero, con su signo y en rojo si es negativo; no se oculta ni se trata como cero.
+- **Migración v1 atómica.** La migración de `consumo_operations` se aplica sobre un clon del libro y solo se publica y guarda si todos los movimientos se añaden sin error; un fallo no deja migración parcial.
+- **Conversión sugerida operativa.** En el desglose del caso, las sugerencias por saldo insuficiente («Usar esta conversión») abren el modal de confirmación propio de la app («Convertir») y registran el `exchange` real mediante `createExchange`; no son solo texto informativo.
+
 > Documento de estado. Describe lo que hay construido a la fecha y lo que falta.
 
-Fecha: 2026-12-13.
+Fecha: 2026-12-22.

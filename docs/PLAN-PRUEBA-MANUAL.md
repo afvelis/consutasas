@@ -1,4 +1,4 @@
-# Plan de prueba manual — ConsuTasas (versión `339d850`)
+# Plan de prueba manual — ConsuTasas (versión `e94be68`, rama `feat/ledger-casos`)
 
 Este documento es para que **lo ejecutes tú**, a mano, intentando **romper** la aplicación.
 No hay que instalar nada ni escribir comandos: todo se hace con el ratón y el teclado en el navegador.
@@ -26,10 +26,12 @@ versiona, es `docs/PLAN-PRUEBA-MANUAL.md`.
 1. **La prueba va en una ventana de incógnito.** El libro (cuentas, movimientos, deudas) se guarda
    **dentro de ese navegador**. En incógnito arranca vacío y, al cerrar la ventana, todo lo que hagas
    desaparece: **tu libro real no se toca**.
-2. **Los avisos flotantes** («Saldo de Zelle actualizado.», «Sin cambios.»…) salen **abajo, en el centro
-   de la pantalla**, y duran unos 3 segundos. Si no los ves, se han ido: repite la acción.
+2. **Los avisos flotantes** («Zelle: añadidos US$ 200,0000», «Operación registrada (movimiento #5).»…)
+   salen **abajo, en el centro de la pantalla**, y duran unos 3 segundos. Si no los ves, se han ido:
+   repite la acción. Los modales de aviso y de confirmación son propios de la app (no diálogos nativos
+   del navegador).
 3. **Los títulos de las tarjetas y las cabeceras de las tablas se ven en MAYÚSCULAS** por el estilo de la
-   app, aunque el texto real sea «Editar apertura» o «Comisión 25 %». En este plan uso el texto real y,
+   app, aunque el texto real sea «Ajustar saldo» o «Comisión 25 %». En este plan uso el texto real y,
    cuando importa, aclaro que en pantalla se ve en mayúsculas.
 4. **Formato de los importes:** se usa el formato de Venezuela (punto para los miles, coma para los
    decimales) y el dólar se muestra con **4 decimales** por debajo de 1.000 («US$ 12,3400») y con **2
@@ -130,36 +132,32 @@ prueba si algo se ensucia.
 
 ## B1 — Saldos iniciales (apertura)
 
-Objetivo: fijar saldos con «Editar apertura» y comprobar que cada cambio deja un asiento fechado en el
+Objetivo: fijar saldos con «Ajustar saldo» y comprobar que cada cambio deja un asiento fechado en el
 Histórico, que repetir el mismo valor no crea nada y que bajar un saldo crea un **retiro** (no borra el
 asiento anterior).
 
-> «Editar apertura» significa «quiero que esta cuenta **tenga** este saldo». La app calcula sola la
-> diferencia contra el saldo actual: si sube, registra una **apertura**; si baja, registra un **retiro**.
+> **Actualizado 2026-12-22:** ya no existe la tarjeta «Editar apertura». El saldo se ajusta con el botón **«Ajustar saldo»** que está en cada tarjeta de cuenta. Abre el modal **«Ajustar saldo · <cuenta>»** con «Saldo actual» (solo lectura), el campo «Nuevo saldo» (se teclea el saldo deseado; delta = nuevo − actual), el selector «Ámbito» («Del negocio» / «Mío personal») y los botones «Guardar» / «Cancelar». El hint vivo dice «Sin cambios.» si el número es igual al actual, «Se añadirán +…» si sube, «Se quitarán …» si baja o «Escribe un número.» si el campo queda vacío; «Guardar» solo se habilita con un delta distinto de 0.
+>
+> «Ajustar saldo» significa «quiero que esta cuenta **tenga** este saldo». La app calcula sola la diferencia contra el saldo actual: si sube, registra una **apertura** (`opening`); si baja, registra un **retiro** (`withdrawal`, nota «Ajuste de apertura (baja)»). Al guardar, el toast es `<Cuenta>: añadidos <importe>` o `<Cuenta>: quitados <importe>`.
 
-> **Antes de empezar el bloque:** en «Cuentas» debe existir una tarjeta titulada «EDITAR APERTURA» con el
-> botón «Guardar apertura». Si en su lugar ves un botón «Ajustar saldo» dentro de cada tarjeta de cuenta,
-> estás mirando una versión **más nueva** que la que se probó aquí: para y avísame, porque B1, B2 y B10
-> cambian de pantalla.
+**P11.** Encuentra el botón de ajuste
+**Acción:** En «Cuentas», busca la tarjeta «Zelle» y mira los botones que trae.
+**Debes ver:** Un botón «Ajustar saldo» dentro de la tarjeta de Zelle (junto a «Hacer primaria» / «Archivar» o los que correspondan a esa cuenta). No existe ninguna tarjeta «Editar apertura».
+**Fallo si:** La tarjeta no tiene «Ajustar saldo» o todavía aparece una tarjeta «EDITAR APERTURA».
 
-**P11.** Abre el formulario de apertura
-**Acción:** En «Cuentas», busca la tarjeta «EDITAR APERTURA» (título en mayúsculas).
-**Debes ver:** Un selector «Cuenta», un campo «Apertura (saldo inicial)», un selector «Ambito» (con «Del negocio» y «Mio personal») y el botón «Guardar apertura».
-**Fallo si:** La tarjeta no existe o le falta alguno de esos cuatro controles.
-
-**P12.** Elige la cuenta Zelle
-**Acción:** En «Cuenta» elige «Zelle (USD)».
-**Debes ver:** El campo «Apertura (saldo inicial)» se rellena solo con el saldo actual: «0».
-**Fallo si:** El campo queda vacío o con otro número.
+**P12.** Abre «Ajustar saldo» de Zelle
+**Acción:** Pulsa «Ajustar saldo» en la tarjeta de Zelle.
+**Debes ver:** El modal «Ajustar saldo · Zelle» con «Saldo actual» = «US$ 0,0000», el campo «Nuevo saldo» precargado con `0`, el selector «Ámbito» («Del negocio» inicialmente), el hint «Sin cambios.» y los botones «Guardar» (deshabilitado) y «Cancelar».
+**Fallo si:** El modal no abre o le falta alguno de esos controles (o no trae el nombre de la cuenta en el título).
 
 **P13.** Escribe el saldo 200
-**Acción:** En «Apertura (saldo inicial)» escribe `200`.
-**Debes ver:** El campo muestra «200» y no aparece ningún aviso todavía.
-**Fallo si:** El campo no acepta el número.
+**Acción:** En «Nuevo saldo» escribe `200`.
+**Debes ver:** El hint cambia a «Se añadirán +US$ 200,0000» y el botón «Guardar» se habilita.
+**Fallo si:** El campo no acepta el número o el hint no cambia.
 
-**P14.** Guarda la apertura
-**Acción:** Pulsa «Guardar apertura».
-**Debes ver:** El aviso flotante «Saldo de Zelle actualizado.» y la tarjeta de Zelle con saldo «US$ 200,0000».
+**P14.** Guarda el saldo
+**Acción:** Pulsa «Guardar».
+**Debes ver:** El modal se cierra, sale el aviso flotante «Zelle: añadidos US$ 200,0000» y la tarjeta de Zelle muestra «US$ 200,0000».
 **Fallo si:** No sale aviso, o el saldo no queda en 200.
 
 **P15.** Comprueba el asiento en el Histórico
@@ -168,9 +166,9 @@ asiento anterior).
 **Fallo si:** No hay movimiento, el número no es #1, o la fecha no es la de hoy.
 
 **P16.** Repite el MISMO valor
-**Acción:** Vuelve a «Cuentas» → «Editar apertura» → Zelle → escribe `200` otra vez → «Guardar apertura».
-**Debes ver:** El aviso «Sin cambios.» y **ningún** asiento nuevo.
-**Fallo si:** Se crea un movimiento (por pequeño que sea) o no sale ningún aviso.
+**Acción:** Vuelve a «Cuentas» → «Ajustar saldo» en Zelle → escribe `200` otra vez.
+**Debes ver:** El hint dice «Sin cambios.» y «Guardar» está deshabilitado; **ningún** asiento nuevo (pulsa «Cancelar» para cerrar).
+**Fallo si:** Se crea un movimiento (por pequeño que sea) o «Guardar» se habilita con el mismo saldo.
 
 **P17.** Confirma que no se creó nada
 **Acción:** Vuelve a «Histórico» y cuenta los movimientos (mira la cifra de la línea «✔ Cadena de hashes: … movimientos»).
@@ -178,8 +176,8 @@ asiento anterior).
 **Fallo si:** Hay 2.
 
 **P18.** Baja el saldo a 150
-**Acción:** «Cuentas» → «Editar apertura» → Zelle → escribe `150` → «Guardar apertura».
-**Debes ver:** El aviso «Saldo de Zelle actualizado.» y el saldo «US$ 150,0000».
+**Acción:** «Cuentas» → «Ajustar saldo» en Zelle → escribe `150` en «Nuevo saldo» → «Guardar».
+**Debes ver:** Antes de guardar el hint dice «Se quitarán US$ 50,0000»; al guardar sale el aviso «Zelle: quitados US$ 50,0000» y el saldo queda en «US$ 150,0000».
 **Fallo si:** El saldo no queda en 150 o no hay aviso.
 
 **P19.** Comprueba que la bajada es un retiro y que no borra nada
@@ -193,18 +191,18 @@ asiento anterior).
 **Fallo si:** Los tres números no son esos.
 
 **P21.** Abre Panamá con 100
-**Acción:** «Editar apertura» → Cuenta «Panamá (USD)» → `100` → «Guardar apertura».
-**Debes ver:** Aviso «Saldo de Panamá actualizado.»; Panamá en «US$ 100,0000»; en el Histórico aparece el «#3 … Apertura».
+**Acción:** En «Cuentas» → «Ajustar saldo» en la tarjeta Panamá → «Nuevo saldo» `100` → «Guardar».
+**Debes ver:** Aviso «Panamá: añadidos US$ 100,0000»; Panamá en «US$ 100,0000»; en el Histórico aparece el «#3 … Apertura».
 **Fallo si:** El saldo no queda en 100 o el asiento no es el #3.
 
 **P22.** Abre Perú con 1.000 soles
-**Acción:** «Editar apertura» → Cuenta «Perú (PEN)» → `1000` → «Guardar apertura».
-**Debes ver:** Aviso «Saldo de Perú actualizado.»; Perú en «S/ 1.000,00»; asiento «#4 … Apertura».
+**Acción:** «Ajustar saldo» en la tarjeta Perú → «Nuevo saldo» `1000` → «Guardar».
+**Debes ver:** Aviso «Perú: añadidos S/ 1.000,00»; Perú en «S/ 1.000,00»; asiento «#4 … Apertura».
 **Fallo si:** El saldo no queda en «S/ 1.000,00» o el asiento no es el #4.
 
 **P23.** Abre Provincial con 500.000 bolívares
-**Acción:** «Editar apertura» → Cuenta «Provincial (VES)» → `500000` → «Guardar apertura».
-**Debes ver:** Aviso «Saldo de Provincial actualizado.»; Provincial en «Bs 500.000,00»; asiento «#5 … Apertura».
+**Acción:** «Ajustar saldo» en la tarjeta Provincial → «Nuevo saldo» `500000` → «Guardar».
+**Debes ver:** Aviso «Provincial: añadidos Bs 500.000,00»; Provincial en «Bs 500.000,00»; asiento «#5 … Apertura».
 **Fallo si:** El saldo no queda en «Bs 500.000,00» o el asiento no es el #5.
 
 **P24.** Cuadra el total
@@ -222,13 +220,13 @@ Objetivo: separar, dentro de una misma cuenta, lo que es **del negocio** y lo qu
 comprobar que el sistema lo explica cuando sacas más personal del que hay.
 
 **P25.** Elige una cuenta limpia
-**Acción:** «Cuentas» → «Editar apertura» → Cuenta «Binance (USD)».
-**Debes ver:** El saldo actual precargado en «0».
+**Acción:** «Cuentas» → en la tarjeta «Binance» pulsa «Ajustar saldo».
+**Debes ver:** El modal «Ajustar saldo · Binance» con «Saldo actual» = «US$ 0,0000» y el campo «Nuevo saldo» precargado con `0`.
 **Fallo si:** El campo trae otro número.
 
 **P26.** Mete 100 del negocio
-**Acción:** Apertura `100`, «Ambito» = «Del negocio», «Guardar apertura».
-**Debes ver:** Aviso «Saldo de Binance actualizado.»; saldo «US$ 100,0000».
+**Acción:** En «Nuevo saldo» escribe `100`, deja «Ámbito» = «Del negocio» y pulsa «Guardar».
+**Debes ver:** Hint «Se añadirán +US$ 100,0000»; aviso «Binance: añadidos US$ 100,0000»; saldo «US$ 100,0000».
 **Fallo si:** El saldo no queda en 100.
 
 **P27.** Lee el reparto
@@ -237,13 +235,13 @@ comprobar que el sistema lo explica cuando sacas más personal del que hay.
 **Fallo si:** Los importes no son esos, o la línea «Usaste del negocio» ya aparece (no debe aparecer).
 
 **P28.** Mete 60 tuyos
-**Acción:** Apertura `160`, «Ambito» = «Mio personal», «Guardar apertura».
-**Debes ver:** Saldo «US$ 160,0000»; la línea «De eso, del negocio» pasa a «US$ 100,0000 · Tuyo: US$ 60,0000».
+**Acción:** «Ajustar saldo» en Binance → «Nuevo saldo» `160`, «Ámbito» = «Mío personal», «Guardar».
+**Debes ver:** Hint «Se añadirán +US$ 60,0000» y aviso «Binance: añadidos US$ 60,0000»; saldo «US$ 160,0000»; la línea «De eso, del negocio» pasa a «US$ 100,0000 · Tuyo: US$ 60,0000».
 **Fallo si:** El reparto no es 100 / 60.
 
 **P29.** Saca más personal del que hay
-**Acción:** Apertura `50`, «Ambito» = «Mio personal», «Guardar apertura».
-**Debes ver:** Saldo «US$ 50,0000» y, debajo de «De eso, del negocio», una línea nueva «Usaste del negocio» con «US$ 50,0000» en rojo.
+**Acción:** «Ajustar saldo» en Binance → «Nuevo saldo» `50`, «Ámbito» = «Mío personal», «Guardar».
+**Debes ver:** Hint «Se quitarán US$ 110,0000» y aviso «Binance: quitados US$ 110,0000»; saldo «US$ 50,0000» y, debajo de «De eso, del negocio», una línea nueva «Usaste del negocio» con «US$ 50,0000» en rojo.
 **Fallo si:** No aparece la línea «Usaste del negocio», o el importe no es 50.
 
 **P30.** Comprueba el signo del reparto
@@ -389,6 +387,8 @@ pagar en dos cuotas desde dos cuentas distintas y ver los dos asientos en el His
 
 > Lo que el sistema te debe a ti no se guarda en ningún sitio: se **deriva** de los trades registrados.
 
+> **Actualizado 2026-12-22:** el modal «Pagar a <persona>» cambió. Ya no tiene campo «Fecha», ni botón «Recalcular», ni «Restante», ni «Monto a pagar» editable. Empieza en modo simple (deuda completa, solo lectura) y al marcar «Pagar en cuotas» muestra la lista editable de cuotas con «Monto de la cuota», «+ Añadir cuota», «Quitar», «Deuda restante después del pago» y el resumen «Deuda / Pagas ahora / Queda». La fecha del asiento es siempre hoy.
+
 **P54.** Abre Personas
 **Acción:** Pestaña «Balance» → tarjeta «PERSONAS».
 **Debes ver:** «POR PAGAR» con una fila para «Chiqui» y otra para «Iglesia», cada una con su importe; «POR COBRAR» con «Nadie te debe.».
@@ -426,37 +426,37 @@ pagar en dos cuotas desde dos cuentas distintas y ver los dos asientos en el His
 
 **P61.** Abre el pago de Chiqui
 **Acción:** Cierra el informe y, en la fila de Chiqui, pulsa «Pagar».
-**Debes ver:** El modal «PAGAR A CHIQUI» con «Monto a pagar» (precargado con la deuda), «Cuenta de la que sale», «Monto», «+ Añadir cuota», la lista de cuotas («Sin cuotas todavía.»), el texto «Restante: US$ …», «Fecha» (hoy) y los botones «Recalcular», «Confirmar pago» y «Cancelar».
-**Fallo si:** Falta alguno de esos controles o el «Monto a pagar» no trae la deuda.
+**Debes ver:** El modal «Pagar a Chiqui» con «Deuda pendiente» (solo lectura, el importe de P55), la casilla «Pagar en cuotas» desmarcada, la fila «Monto a pagar» con la misma deuda (solo lectura, importe congelado), el selector «Cuenta de la que sale» (Zelle por defecto), el mensaje «Deuda completa: pulse Confirmar pago.» y los botones «Confirmar pago» y «Cancelar». No hay campo «Fecha», ni «Recalcular», ni «Restante».
+**Fallo si:** Falta alguno de esos controles, hay un campo «Fecha», o «Monto a pagar» no trae la deuda completa.
 
-**P62.** Fija el objetivo en 2 dólares
-**Acción:** En «Monto a pagar» escribe `2` y pulsa la tecla Tab.
-**Debes ver:** «Restante: US$ 2,0000» y el campo «Monto» se recarga con «2.00».
-**Fallo si:** El restante no queda en 2,0000.
+**P62.** Activa «Pagar en cuotas»
+**Acción:** Marca la casilla «Pagar en cuotas».
+**Debes ver:** Desaparece la fila «Monto a pagar»; aparece «Monto de la cuota» precargado con la deuda restante en la moneda de la cuenta, el botón «+ Añadir cuota», la lista «Sin cuotas todavía.», «Deuda restante después del pago: US$ <deuda>» y el resumen «Deuda: US$ <deuda> · Pagas ahora: US$ 0,0000 · Queda: US$ <deuda>»; «Confirmar pago» queda deshabilitado hasta añadir una cuota.
+**Fallo si:** Sigue visible «Monto a pagar», no aparece la sección de cuotas o el resumen no muestra «Pagas ahora: US$ 0,0000».
 
 **P63.** Carga la primera cuota desde Zelle
-**Acción:** Escribe `0.50` en «Monto» y pulsa «+ Añadir cuota».
-**Debes ver:** La lista muestra «1. Zelle» con «US$ 0,5000 ≈ US$ 0,5000» y «Restante: US$ 1,5000».
-**Fallo si:** La cuota no se añade o el restante no baja a 1,5000.
+**Acción:** En «Monto de la cuota» escribe `0.50` y pulsa «+ Añadir cuota».
+**Debes ver:** La lista muestra «1. Zelle» con «US$ 0,5000 ≈ US$ 0,5000» y su botón «Quitar»; «Deuda restante después del pago: US$ <deuda − 0,50>»; el resumen «Deuda: US$ <deuda> · Pagas ahora: US$ 0,5000 · Queda: US$ <deuda − 0,50>»; el mensaje «Se pagará US$ 0,5000; quedarán US$ <deuda − 0,50> pendientes.»; «Monto de la cuota» se reprefilla con lo que queda y «Confirmar pago» se habilita.
+**Fallo si:** La cuota no se añade o el restante no baja a la deuda menos 0,50.
 
 **P64.** Carga la segunda cuota desde Panamá
-**Acción:** Cambia «Cuenta de la que sale» a «Panamá» y pulsa «+ Añadir cuota» (el «Monto» se recarga solo con lo que falta).
-**Debes ver:** La lista con dos cuotas («1. Zelle» y «2. Panamá»), «Restante: US$ 0,0000», el mensaje «Monto completo: pulse Confirmar pago.» y el botón «+ Añadir cuota» deshabilitado (gris).
-**Fallo si:** El restante no llega a 0,0000, o se pueden seguir añadiendo cuotas.
+**Acción:** Cambia «Cuenta de la que sale» a «Panamá (USD)», escribe `1.50` en «Monto de la cuota» y pulsa «+ Añadir cuota».
+**Debes ver:** La lista con dos cuotas («1. Zelle» y «2. Panamá»), «Deuda restante después del pago: US$ <deuda − 2,00>», el resumen «Deuda: US$ <deuda> · Pagas ahora: US$ 2,0000 · Queda: US$ <deuda − 2,00>» y el mensaje «Se pagará US$ 2,0000; quedarán US$ <deuda − 2,00> pendientes.»; «+ Añadir cuota» sigue habilitado y «Monto de la cuota» se reprefilla con lo que queda.
+**Fallo si:** El restante no baja a la deuda menos 2,00 o la segunda cuota no se añade.
 
-**P65.** Prueba «Recalcular» antes de confirmar
-**Acción:** Pulsa «Recalcular».
-**Debes ver:** La lista vuelve a «Sin cuotas todavía.», «Restante: US$ 2,0000» y «+ Añadir cuota» habilitado de nuevo.
-**Fallo si:** Las cuotas siguen ahí o el restante no vuelve a 2,0000.
+**P65.** Prueba «Quitar» antes de confirmar
+**Acción:** Pulsa «Quitar» en la segunda cuota (Panamá).
+**Debes ver:** La lista queda solo con «1. Zelle» (0,5000) y su «Quitar»; «Deuda restante después del pago: US$ <deuda − 0,50>»; el resumen «Pagas ahora: US$ 0,5000 · Queda: US$ <deuda − 0,50>»; el mensaje «Se pagará US$ 0,5000; quedarán US$ <deuda − 0,50> pendientes.»; «Confirmar pago» sigue habilitado (hay al menos una cuota).
+**Fallo si:** La cuota no se quita o no se recalcula el restante.
 
-**P66.** Comprueba que Recalcular no tocó el libro
-**Acción:** Cierra el modal con «Cancelar» y mira el Histórico (cuenta los movimientos).
-**Debes ver:** El mismo número de movimientos que en P50: no se creó **nada** por las cuotas ni por el «Recalcular».
-**Fallo si:** Aparece un movimiento nuevo de 2 dólares o de 0,50.
+**P66.** Comprueba que Quitar no tocó el libro
+**Acción:** Pulsa «Cancelar» en el modal y mira el Histórico (cuenta los movimientos).
+**Debes ver:** El mismo número de movimientos que en P50: no se creó **nada** por las cuotas ni por quitarlas.
+**Fallo si:** Aparece un movimiento nuevo de 2 dólares, de 0,50 o de 1,50.
 
 **P67.** Vuelve a cargar las dos cuotas
-**Acción:** «Pagar» a Chiqui otra vez: «Monto a pagar» `2` + Tab; cuota de `0.50` desde «Zelle»; cambiar a «Panamá» y añadir la segunda.
-**Debes ver:** Dos cuotas y «Restante: US$ 0,0000» (como en P64).
+**Acción:** «Pagar» a Chiqui otra vez: marca «Pagar en cuotas»; escribe `0.50` en «Monto de la cuota» y pulsa «+ Añadir cuota» desde Zelle; cambia a «Panamá (USD)», escribe `1.50` y añade la segunda.
+**Debes ver:** Dos cuotas («1. Zelle» y «2. Panamá») y «Deuda restante después del pago: US$ <deuda − 2,00>» (como en P64).
 **Fallo si:** No consigues reproducir el estado de P64.
 
 **P68.** Confirma el pago
@@ -499,6 +499,8 @@ Objetivo: comprobar la tabla de tesorería (unidades, coste, promedio, valor y v
 provocar un descubierto y **compensarlo**, comprobando que la cuenta se cierra y que la variación pasa a
 «Realizada».
 
+> **Actualizado 2026-12-22:** el saldo de las cuentas se cambia con «Ajustar saldo» en la tarjeta (modal «Ajustar saldo · <cuenta>»), no con la antigua «Editar apertura».
+
 > La tabla de tesorería **sólo** incluye cuentas con capital o con variación realizada.
 > Promedio = Unidades ÷ Coste US$ · Valor US$ = Unidades ÷ Hoy · No realizada = Valor US$ − Coste US$.
 
@@ -523,8 +525,8 @@ provocar un descubierto y **compensarlo**, comprobando que la cuenta se cierra y
 **Fallo si:** Aparece alguno (no debería: todas las cuentas están en positivo).
 
 **P78.** Provoca un descubierto
-**Acción:** «Cuentas» → «Editar apertura» → Cuenta «Mercantil (VES)» → Apertura `-100000` → «Ambito» = «Del negocio» → «Guardar apertura».
-**Debes ver:** El aviso «Saldo de Mercantil actualizado.»; la tarjeta de Mercantil con «Bs -100.000,00» en rojo; en el Histórico un retiro de 100.000 Bs.
+**Acción:** «Cuentas» → en la tarjeta «Mercantil» pulsa «Ajustar saldo» → en «Nuevo saldo» escribe `-100000` → «Ámbito» = «Del negocio» → «Guardar».
+**Debes ver:** Hint «Se quitarán Bs 100.000,00»; el aviso «Mercantil: quitados Bs 100.000,00»; la tarjeta de Mercantil con «Bs -100.000,00» en rojo; en el Histórico un retiro de 100.000 Bs con nota «Ajuste de apertura (baja)».
 **Fallo si:** El campo rechaza el negativo sin explicar por qué, o el saldo no queda en −100.000.
 
 **P79.** Comprueba la alerta global
@@ -896,18 +898,18 @@ fallo).
 **Fallo si:** Hay alertas de cuenta o de movimientos que no esperabas.
 
 **P143.** Alerta 1: provoca una cuenta negativa
-**Acción:** «Cuentas» → «Editar apertura» → Cuenta «Banesco (VES)» → Apertura `-20` → «Guardar apertura».
-**Debes ver:** Banesco con «Bs -20,00» en rojo y la banda con «⚠ 1 alerta de cuenta · ⓘ 2 avisos del mes anterior».
+**Acción:** «Cuentas» → tarjeta «Banesco» → «Ajustar saldo» → «Nuevo saldo» `-20` → «Guardar».
+**Debes ver:** Hint «Se quitarán Bs 20,0000»; aviso «Banesco: quitados Bs 20,0000»; Banesco con «Bs -20,0000» en rojo y la banda con «⚠ 1 alerta de cuenta · ⓘ 2 avisos del mes anterior».
 **Fallo si:** No aparece la alerta de cuenta.
 
 **P144.** Lee la tarjeta de la cuenta negativa
 **Acción:** Pulsa «Ver» en la banda.
-**Debes ver:** La tarjeta «Banesco: Bs -20,00», la pregunta «¿De dónde salió este VES?» y **dos botones**: «Registrar aporte» y «Flujo interno». (Esta tarjeta sí tiene botones porque ofrece una acción; las informativas no.)
+**Debes ver:** El modal «Alertas de cuenta» con la tarjeta «Banesco: Bs -20,0000», la pregunta «¿De dónde salió este VES?» y **dos botones**: «Registrar aporte» y «Flujo interno». (Esta tarjeta sí tiene botones porque ofrece una acción; las informativas no.)
 **Fallo si:** La tarjeta no tiene botones, o el importe no es 20.
 
 **P145.** Resuelve la cuenta negativa
-**Acción:** Pulsa «Registrar aporte» (abre «CONTRIBUIR CAPITAL» con la cuenta y el importe ya puestos) → «Registrar contribución».
-**Debes ver:** El aviso «Contribución de VES … registrada.», Banesco a «Bs 0,0000» y la alerta de cuenta desaparece de la banda (queda sólo el «ⓘ 2 avisos del mes anterior»).
+**Acción:** Pulsa «Registrar aporte» (abre el modal «Contribuir capital» con la cuenta y el importe ya puestos) → pulsa «Registrar contribución».
+**Debes ver:** El aviso «Contribución de VES Bs 20,0000 registrada.», Banesco a «Bs 0,0000» y la alerta de cuenta desaparece de la banda (queda sólo el «ⓘ 2 avisos del mes anterior»).
 **Fallo si:** La alerta sigue, o el aporte se registró en otra cuenta.
 
 **P146.** Alerta 3: provoca un movimiento sin cuenta
@@ -921,9 +923,9 @@ fallo).
 **Fallo si:** La tarjeta trae botones, o el número de movimiento no es el que registraste.
 
 **P148.** Comprueba que esta alerta no se puede «resolver» desde la app
-**Acción:** Ve a «Histórico», busca ese movimiento y pulsa su botón «Corregir», acepta la confirmación y vuelve a mirar la banda.
-**Debes ver:** Se añade una **reversa** al final del libro (no se borra nada) y la alerta **sigue** (puede pasar a «2 movimientos sin cuenta», porque la pata de entrada de la reversa tampoco tiene cuenta). Es el comportamiento del libro «append-only»: sólo desaparecería importando un respaldo corregido. Anótalo como límite conocido, no como fallo nuevo.
-**Fallo si:** El movimiento original desaparece del libro, la app se queda en blanco, o la cadena dice «ALTERADA».
+**Acción:** Ve a «Histórico», busca ese movimiento #N y pulsa su botón «Corregir». Se abre el modal propio de la app «Corregir operación» (se ve en mayúsculas) con el texto «¿Crear reversa de movimiento #N (operation)? Esto no borra el original: se agrega una reversa al final del libro.»; pulsa «Corregir».
+**Debes ver:** El aviso «Reversa de #N registrada (movimiento #M).» y una **reversa** al final del libro (no se borra el original): el asiento #M es un `operation` con nota «REVERSA #N: …», la línea «Caso» dice «reversa de #N» con la plusvalía y el neto **negados**, y hereda el ámbito y el `rateAt` del original para revertir la contabilidad del trade. La alerta **sigue** y pasa a «2 movimientos sin cuenta» (el original y la pata sin cuenta de la reversa). Es el comportamiento del libro «append-only»: sólo desaparecería importando un respaldo corregido. **Además, si vuelves a pulsar «Corregir» en el #N**, sale el modal de alerta «Reversa ya existente» con «El movimiento #N ya tiene una reversa registrada (#M).» y botón «Entendido», sin crear nada.
+**Fallo si:** El movimiento original desaparece del libro, la app se queda en blanco, la cadena dice «ALTERADA», o la reversa no revierte la contabilidad (importes positivos o sin `reversalOf`).
 
 **P149.** Alerta 2: comprueba que NO se puede provocar con la interfaz
 **Acción:** Repasa las pantallas que registran movimientos (Casos, Movimientos de capital, Pagos, Préstamos) buscando alguna que cree un movimiento de dos patas con una sola pata.
@@ -946,8 +948,8 @@ fallo).
 **Fallo si:** No aparece.
 
 **P153.** Resuelve el mes sin cerrar
-**Acción:** «Histórico» → tarjeta «MES Y RESPALDO» → selector «Cerrar mes (bloquea)» elige el mes pasado → «Cerrar mes» → en la ventana de confirmación del navegador, «Aceptar».
-**Debes ver:** El aviso «Periodo <mes> AAAA cerrado.» y la banda pierde el aviso «no está cerrado» (queda el «sin tasa de cierre» y el «1 movimiento sin cuenta»).
+**Acción:** «Histórico» → tarjeta «Mes y respaldo» → selector «Cerrar mes (bloquea)» elige el mes pasado → pulsa «Cerrar mes» → en el modal propio de la app «Cerrar mes» (no es el confirm del navegador) pulsa «Cerrar mes».
+**Debes ver:** El aviso «Periodo <AAAA> · <mes> cerrado.» (por ejemplo, si la prueba es en diciembre de 2026: «Periodo 2026 · noviembre cerrado.») y la banda pierde el aviso «no está cerrado» (queda el «sin tasa de cierre» y el «1 movimiento sin cuenta»).
 **Fallo si:** El aviso no desaparece, o el mes no queda cerrado.
 
 **P154.** Comprueba que el mes quedó marcado como cerrado
@@ -956,9 +958,9 @@ fallo).
 **Fallo si:** No aparece la marca.
 
 **P155.** Comprueba el bloqueo del mes cerrado
-**Acción:** Intenta registrar un aporte con fecha del mes cerrado («Movimientos de capital» → «+ Contribuir capital» → Monto `5` → Fecha en ese mes → «Registrar contribución»).
-**Debes ver:** El aviso flotante con el motivo («No se pudo registrar: El periodo AAAA-MM está cerrado; no se aceptan movimientos de …») y **ningún** movimiento nuevo. El formulario queda con el mensaje «Error al registrar. Revisá los datos.».
-**Fallo si:** El movimiento se registra, o la app se queda en blanco.
+**Acción:** Intenta registrar un aporte con fecha del mes cerrado («Movimientos de capital» → «+ Contribuir capital» → «Monto» `5` → «Fecha» en ese mes → «Registrar contribución»).
+**Debes ver:** Se abre el modal de alerta de la app «No se pudo registrar» con el motivo exacto del motor («El periodo AAAA-MM está cerrado; no se aceptan movimientos de AAAA-MM-DD.») y botón «Entendido»; el toast es «No se pudo registrar: El periodo …», el hint del formulario dice «Error al registrar. Revisá los datos.» y **ningún** movimiento nuevo entra al libro.
+**Fallo si:** El movimiento se registra, la app se queda en blanco, o no sale el modal con el motivo.
 
 **P156.** Comprueba el resumen de la banda
 **Acción:** Mira el texto completo de la banda de alertas.
@@ -994,10 +996,12 @@ fallo).
 Aquí está lo importante: probar los límites. Cada paso te da **lo que debería pasar**; si pasa otra cosa (o
 revienta), es un fallo que hay que reportar con el número de paso.
 
+> **Actualizado 2026-12-22:** los saldos se ajustan con «Ajustar saldo» (no «Editar apertura»), los pagos usan el modal con «Pagar en cuotas» y los errores de validación/aviso salen en modales propios de la app.
+
 **P161.** Importe 0 en apertura
-**Acción:** «Cuentas» → «Editar apertura» → Cuenta «Chile (CLP)» → Apertura `0` → «Guardar apertura».
-**Debes ver:** El aviso «Sin cambios.» (la cuenta ya estaba en 0) y ningún asiento nuevo.
-**Fallo si:** Se crea un movimiento de 0 o no sale ningún aviso.
+**Acción:** «Cuentas» → «Ajustar saldo» en la tarjeta «Chile» → escribe `0` en «Nuevo saldo».
+**Debes ver:** El hint «Sin cambios.» (la cuenta ya estaba en 0), «Guardar» deshabilitado y ningún asiento nuevo (pulsa «Cancelar» para cerrar).
+**Fallo si:** Se crea un movimiento de 0 o «Guardar» se habilita.
 
 **P162.** Confirma que no se creó nada
 **Acción:** «Histórico»: cuenta los movimientos.
@@ -1005,18 +1009,18 @@ revienta), es un fallo que hay que reportar con el número de paso.
 **Fallo si:** Hay un movimiento más.
 
 **P163.** Importe negativo en apertura
-**Acción:** «Editar apertura» → «Chile (CLP)» → Apertura `-5` → «Guardar apertura».
-**Debes ver:** El aviso «Saldo de Chile actualizado.», Chile en «$ -5,0000» y la banda de alertas con «⚠ 1 alerta de cuenta». El campo **no avisa** de que estás creando un descubierto: anótalo como observación (puede ser un fallo de diseño).
+**Acción:** «Cuentas» → «Ajustar saldo» en la tarjeta «Chile» → «Nuevo saldo» `-5` → «Guardar».
+**Debes ver:** Hint «Se quitarán $ 5,0000»; aviso «Chile: quitados $ 5,0000»; Chile en «$ -5,0000» y la banda de alertas con «⚠ 1 alerta de cuenta». El hint **no avisa** de que estás creando un descubierto: anótalo como observación.
 **Fallo si:** La app se rompe, no pasa nada, o el saldo no queda en −5.
 
 **P164.** Limpia la cuenta
-**Acción:** «Editar apertura» → «Chile (CLP)» → Apertura `0` → «Guardar apertura».
-**Debes ver:** Chile a «$ 0,0000» y la alerta de cuenta desaparece.
+**Acción:** «Ajustar saldo» en la tarjeta «Chile» → «Nuevo saldo» `0` → «Guardar».
+**Debes ver:** Aviso «Chile: añadidos $ 5,0000»; Chile a «$ 0,0000» y la alerta de cuenta desaparece.
 **Fallo si:** La alerta sigue o el saldo no vuelve a 0.
 
 **P165.** Texto donde va un número (apertura)
-**Acción:** «Editar apertura» → «Chile (CLP)» → borra el campo «Apertura (saldo inicial)» y escribe `abc` → «Guardar apertura».
-**Debes ver:** El campo no acepta letras (Chrome/Edge las ignoran y lo dejan vacío; Firefox las escribe pero el valor queda vacío) y sale el aviso «Sin cambios.»; ningún asiento y ningún «NaN» en pantalla.
+**Acción:** «Ajustar saldo» en la tarjeta «Chile» → borra el campo «Nuevo saldo» y escribe `abc`.
+**Debes ver:** El campo no acepta letras (Chrome/Edge las ignoran y lo dejan vacío; Firefox las escribe pero el valor queda vacío) y el hint dice «Escribe un número.» con «Guardar» deshabilitado; ningún asiento y ningún «NaN» en pantalla.
 **Fallo si:** Aparece «NaN» o «undefined» en alguna cifra, o se registra un movimiento.
 
 **P166.** Texto donde va un número (monto del caso)
@@ -1025,22 +1029,22 @@ revienta), es un fallo que hay que reportar con el número de paso.
 **Fallo si:** El desglose muestra importes raros, aparece «NaN», o el botón «Registrar operación» sigue disponible.
 
 **P167.** Texto donde va un número (monto del pago)
-**Acción:** «Balance» → «Personas» → «Pagar» en Chiqui → en «Monto» escribe `abc` → «+ Añadir cuota».
-**Debes ver:** El mensaje «El monto de la cuota debe ser mayor que 0.» y la lista sigue en «Sin cuotas todavía.».
-**Fallo si:** Se añade una cuota con «NaN» o el mensaje es otro.
+**Acción:** «Balance» → «Personas» → «Pagar» en Chiqui → marca «Pagar en cuotas» → en «Monto de la cuota» escribe `abc` → «+ Añadir cuota».
+**Debes ver:** Se abre el modal de alerta de la app «Cuota inválida» con «El monto de la cuota debe ser mayor que 0.» y botón «Entendido»; al cerrarlo, la lista sigue en «Sin cuotas todavía.».
+**Fallo si:** Se añade una cuota con «NaN», o no aparece el modal con ese motivo.
 
 **P168.** Muchos decimales
-**Acción:** «Cuentas» → «Editar apertura» → «Colombia (COP)» → Apertura `10.123456789` → «Guardar apertura».
-**Debes ver:** El saldo se muestra redondeado a 4 decimales («$ 10,1235») y en el Histórico el asiento se muestra con 2 decimales («Entra 10,12 COP»). El número completo NO se pierde (lo verás en el JSON de B11): lo que se redondea es la pantalla.
+**Acción:** «Cuentas» → «Ajustar saldo» en la tarjeta «Colombia» → «Nuevo saldo» `10.123456789` → «Guardar».
+**Debes ver:** Hint «Se añadirán +$ 10,1235»; aviso «Colombia: añadidos $ 10,1235»; el saldo se muestra redondeado a 4 decimales («$ 10,1235») y en el Histórico el asiento se muestra con 2 decimales («Entra 10,12 COP»). El número completo NO se pierde (lo verás en el JSON de B11): lo que se redondea es la pantalla.
 **Fallo si:** El saldo cambia solo, o aparecen decimales con «NaN».
 
 **P169.** Repite con un valor casi igual
-**Acción:** «Editar apertura» → «Colombia (COP)» → Apertura `10.12` → «Guardar apertura».
-**Debes ver:** Se crea **otro** asiento por la diferencia (≈0,0034 COP) porque el saldo objetivo cambió: el sistema compara con el saldo exacto, no con lo que muestra la pantalla.
+**Acción:** «Ajustar saldo» en «Colombia» → «Nuevo saldo» `10.12` → «Guardar».
+**Debes ver:** Se crea **otro** asiento por la diferencia (≈0,0035 COP) porque el saldo objetivo cambió: el sistema compara con el saldo exacto, no con lo que muestra la pantalla.
 **Fallo si:** No se crea asiento (el sistema redondeó el saldo real) o se crea por el total.
 
 **P170.** Importe enorme
-**Acción:** «Editar apertura» → «Colombia (COP)» → Apertura `999999999` → «Guardar apertura».
+**Acción:** «Ajustar saldo» en «Colombia» → «Nuevo saldo» `999999999` → «Guardar».
 **Debes ver:** El saldo se escribe con separadores («$ 999.999.999,00») y la tarjeta no se rompe.
 **Fallo si:** Sale «NaN»/«Infinity», o la tarjeta se desborda.
 
@@ -1065,38 +1069,39 @@ revienta), es un fallo que hay que reportar con el número de paso.
 **Fallo si:** El gráfico se sale del recuadro o la página se desplaza de lado.
 
 **P175.** Devuelve Colombia a cero
-**Acción:** «Editar apertura» → «Colombia (COP)» → Apertura `0` → «Guardar apertura».
-**Debes ver:** Colombia a «$ 0,0000».
+**Acción:** «Ajustar saldo» en «Colombia» → «Nuevo saldo» `0` → «Guardar».
+**Debes ver:** Aviso «Colombia: quitados $ …»; Colombia a «$ 0,0000».
 **Fallo si:** No vuelve a 0.
 
-**P176.** Pagar más de lo que debes
-**Acción:** «Balance» → «Personas»: anota el saldo de «Iglesia». Abre su «Pagar», escribe `100` en «Monto a pagar» y pulsa Tab.
-**Debes ver:** «Restante: US$ 100,0000» sin ningún aviso de que la deuda es menor (el sistema no compara con la deuda: anótalo como hallazgo).
-**Fallo si:** El campo rechaza el número sin explicar por qué, o la pantalla se rompe.
+**P176.** Pagar más de lo que debes (en cuotas)
+> **Obsoleto el sobrepago (2026-12-22):** ya no se puede pagar más que la deuda; el modal topa cada cuota contra la deuda pendiente.
+**Acción:** «Balance» → «Personas»: anota el saldo de «Iglesia» (<deuda>). Abre su «Pagar», marca «Pagar en cuotas», escribe `1000000` en «Monto de la cuota» y pulsa «+ Añadir cuota».
+**Debes ver:** El modal de alerta de la app «Cuota inválida» con «La cuota (US$ 1.000.000,00) supera la deuda pendiente (US$ <deuda>).» y botón «Entendido»; al cerrarlo la lista sigue «Sin cuotas todavía.» y «Confirmar pago» deshabilitado.
+**Fallo si:** La cuota se añade, la acción se bloquea sin explicar por qué, o la app se rompe.
 
-**P177.** Confirma el pago excesivo
-**Acción:** En «Monto» escribe `100` (la cuenta por defecto es Zelle, que tiene saldo), «+ Añadir cuota» y «Confirmar pago».
-**Debes ver:** El aviso «Pago de US$ 100,0000 a Iglesia registrado en 1 cuota.» y el pago registrado.
-**Fallo si:** No se registra o sale un error.
+**P177.** Confirma que el modo simple paga la deuda completa (sin sobrepago)
+**Acción:** Pulsa «Cancelar» para cerrar el modal del intento anterior y vuelve a abrir «Pagar» en Iglesia **sin** marcar «Pagar en cuotas» → pulsa «Confirmar pago».
+**Debes ver:** El aviso «Pago de US$ <deuda> a Iglesia registrado.» (la deuda completa de P176), el modal se cierra y **no** hay campo editable para pagar más.
+**Fallo si:** Sale un error, el importe pagado no es la deuda completa, o se registra un pago mayor.
 
 **P178.** Comprueba qué pasó con la deuda
-**Acción:** Mira la tarjeta «PERSONAS».
-**Debes ver:** Iglesia pasó de «POR PAGAR» a «POR COBRAR» con saldo negativo (te debe la diferencia) y su botón «Pagar» desapareció. Es el comportamiento actual: el sistema **no** impide pagar de más. Anótalo.
-**Fallo si:** Iglesia sigue en POR PAGAR con saldo positivo, o el saldo es un número imposible.
+**Acción:** Mira la tarjeta «Personas».
+**Debes ver:** Iglesia ya no está en «POR PAGAR» (su saldo quedó en 0 y la lista no muestra saldos en cero) y **no** aparece en «POR COBRAR»: ya no existe el sobrepago que creaba saldo negativo.
+**Fallo si:** Iglesia sigue en POR PAGAR con saldo positivo, o aparece en POR COBRAR con saldo negativo (sería un sobrepago).
 
 **P179.** Comprueba la cuenta que pagó
 **Acción:** «Cuentas»: mira Zelle.
-**Debes ver:** Zelle bajó exactamente 100.
-**Fallo si:** No bajó.
+**Debes ver:** Zelle bajó exactamente el importe de la deuda de Iglesia que anotaste en P176 (ni más ni menos).
+**Fallo si:** No bajó o bajó otro importe.
 
 **P180.** Pagar desde una cuenta sin saldo
-**Acción:** «Personas» → «Pagar» en Chiqui → «Monto a pagar» `1` + Tab → «Cuenta de la que sale» = «Efectivo USD» (saldo 0) → «Monto» `1` → «+ Añadir cuota» → «Confirmar pago».
-**Debes ver:** El pago se registra igual, «Efectivo USD» queda en «US$ -1,0000» y aparece la alerta de cuenta negativa. El modal de pagos **no** avisa del saldo insuficiente: anótalo.
-**Fallo si:** El pago se rechaza sin explicación, o la cuenta no queda negativa (querría decir que el pago se registró en otra cuenta).
+**Acción:** «Personas» → «Pagar» en Chiqui → «Cuenta de la que sale» = «Efectivo USD» (saldo 0): en el modal de alerta «Cuenta sin saldo» pulsa «Entendido». Marca «Pagar en cuotas», escribe `1` en «Monto de la cuota» y pulsa «+ Añadir cuota»: en el modal «Saldo insuficiente» pulsa «Entendido»; pulsa «Confirmar pago».
+**Debes ver:** Al elegir Efectivo USD aparece el modal de alerta «Cuenta sin saldo» con «Efectivo USD (USD) no tiene saldo (US$ 0,0000). Si pagas desde ella, la cuenta quedará en negativo.». Al añadir la cuota aparece «Saldo insuficiente» con «Efectivo USD (USD) tiene US$ 0,0000 y esta cuota es US$ 1,0000: tras el pago la cuenta quedará en negativo.». Ninguno bloquea: la cuota se añade, «Confirmar pago» registra el pago, «Efectivo USD» queda en «US$ -1,0000» y aparece la alerta de cuenta negativa.
+**Fallo si:** No aparece alguno de los dos avisos, el pago se rechaza sin explicación, o la cuenta no queda negativa (querría decir que el pago se registró en otra cuenta).
 
 **P181.** Compensar más unidades que las descubiertas
-**Acción:** «Cuentas» → «Editar apertura» → «Activo (VES)» → Apertura `-1000` → «Guardar apertura»; después «Balance» → «TESORERIA» → «Compensar» en la fila de Activo.
-**Debes ver:** El modal abre con «Pendiente por cubrir» «Bs 1.000,00» y «Cantidad a comprar» precargada con 1000.
+**Acción:** «Cuentas» → «Ajustar saldo» en la tarjeta «Activo» → «Nuevo saldo» `-1000` → «Guardar»; después «Balance» → «TESORERIA» → «Compensar» en la fila de Activo.
+**Debes ver:** Hint «Se quitarán Bs 1.000,00» y aviso «Activo: quitados Bs 1.000,00»; el modal abre con «Pendiente por cubrir» «Bs 1.000,00» y «Cantidad a comprar» precargada con 1000.
 **Fallo si:** No abre.
 
 **P182.** Intenta compensar de más
@@ -1116,16 +1121,16 @@ revienta), es un fallo que hay que reportar con el número de paso.
 
 **P185.** Comprueba que no se duplicó
 **Acción:** «Histórico»: mira los dos últimos movimientos.
-**Debes ver:** Un único movimiento «operation» de 10 (el anterior es el de la compensación o el aporte del mes pasado).
+**Debes ver:** Un único movimiento «operation» de 10 (los anteriores son pagos o ajustes de la prueba, no otra «operation» de 10).
 **Fallo si:** Hay dos «operation» de 10.
 
 **P186.** Doble clic en «Confirmar pago»
-**Acción:** «Personas» → «Pagar» en Chiqui → «Monto a pagar» `0.20` + Tab → «+ Añadir cuota» → **doble clic** en «Confirmar pago».
+**Acción:** «Personas» → «Pagar» en Chiqui → marca «Pagar en cuotas» → «Monto de la cuota» `0.20` → «+ Añadir cuota» → **doble clic** en «Confirmar pago».
 **Debes ver:** Un solo pago registrado («Pago de US$ 0,2000 a Chiqui registrado en 1 cuota.») y un solo asiento nuevo.
 **Fallo si:** Se registran dos pagos.
 
 **P187.** Refresca el navegador a mitad de un pago
-**Acción:** Abre «Pagar» en Chiqui, carga una cuota de `1.00` **sin confirmar** y pulsa el botón de recargar del navegador (F5).
+**Acción:** Abre «Pagar» en Chiqui, marca «Pagar en cuotas», escribe `1.00` en «Monto de la cuota» y pulsa «+ Añadir cuota» **sin confirmar** y pulsa el botón de recargar del navegador (F5).
 **Debes ver:** La app vuelve a cargar; no hay ningún modal abierto y el aviso de la cuota que estabas cargando desapareció.
 **Fallo si:** La app muestra un error o queda en blanco.
 
@@ -1141,7 +1146,7 @@ revienta), es un fallo que hay que reportar con el número de paso.
 
 **P190.** Deja vacío un importe en el modal de confirmación
 **Acción:** Escribe Monto `10` → «Registrar operación» → en el modal, borra «Cliente deposita» → «Confirmar y registrar».
-**Debes ver:** El aviso «Monto del diálogo inválido: «Cliente deposita» y «Tú entregas» deben ser mayores que cero.» y **ningún** registro.
+**Debes ver:** Se abre el modal de alerta de la app «Monto inválido» con ««Cliente deposita» está vacío o no es un número. Escribe un monto mayor que cero.» y botón «Entendido»; la confirmación sigue abierta y **ningún** registro.
 **Fallo si:** Se registra con 0, con «NaN» o con un importe que no viste.
 
 **P191.** Deja vacíos los campos del préstamo
@@ -1149,18 +1154,18 @@ revienta), es un fallo que hay que reportar con el número de paso.
 **Debes ver:** El botón está deshabilitado (gris) y el resumen dice «Elegí el monto.».
 **Fallo si:** Se puede crear un préstamo vacío.
 
-**P192.** Fecha vieja en un pago
-**Acción:** «Personas» → «Pagar» en Chiqui → «Monto a pagar» `0.30` + Tab → «+ Añadir cuota» → en «Fecha» pon `2020-01-15` → «Confirmar pago».
-**Debes ver:** El pago se registra en esa fecha y en el Histórico el asiento aparece con «2020-01-15».
-**Fallo si:** La fecha se ignora (queda la de hoy) o el pago se rechaza sin motivo.
+**P192.** Fecha pasada y fecha del pago
+**Acción:** Comprueba que el modal «Pagar a Chiqui» no tiene campo «Fecha» (cierra con «Cancelar»). Luego ve a «Cuentas» → «Movimientos de capital» → «+ Contribuir capital»: elige una cuenta, escribe «Monto» `1` y «Fecha» `2020-01-15`, y pulsa «Registrar contribución».
+**Debes ver:** El modal de pago no tiene campo «Fecha» (la fecha del pago es **hoy** al confirmar); el aporte con fecha `2020-01-15` sí se registra en esa fecha y en el Histórico aparece con «2020-01-15».
+**Fallo si:** El modal de pago tiene campo Fecha, la fecha del aporte se ignora, o el registro se rechaza sin motivo.
 
 **P193.** Fecha dentro de un mes cerrado
-**Acción:** «Personas» → «Pagar» en Chiqui → «Monto a pagar» `0.30` + Tab → «+ Añadir cuota» → en «Fecha» pon un día del **mes que cerraste en B9** → «Confirmar pago».
-**Debes ver:** El mensaje «Se registraron 0 de 1 cuotas: El periodo AAAA-MM está cerrado; no se aceptan movimientos de …» y **ningún** asiento nuevo. El modal sigue abierto con la cuota cargada (para reintentar).
-**Fallo si:** El pago se registra en un mes cerrado, o la app se queda en blanco.
+**Acción:** «Cuentas» → «Movimientos de capital» → «+ Contribuir capital»: elige una cuenta, «Monto» `5` y «Fecha» un día del **mes que cerraste en B9** → «Registrar contribución». (Si prefieres probar un pago, cierra el mes en curso y paga hoy en cuotas: el modal de pago no tiene fecha y reporta el rechazo.)
+**Debes ver:** El modal de alerta de la app «No se pudo registrar» con «El periodo AAAA-MM está cerrado; no se aceptan movimientos de AAAA-MM-DD.» y botón «Entendido», el toast «No se pudo registrar: El periodo …» y **ningún** asiento nuevo; el modal de capital sigue abierto para corregir. Si pagas en cuotas con el mes en curso cerrado, el modal de alerta dice «Se registraron 0 de N cuotas: El periodo AAAA-MM está cerrado; no se aceptan movimientos de …».
+**Fallo si:** El movimiento se registra en un mes cerrado, no sale el motivo en el modal, o la app se queda en blanco.
 
 **P194.** Cambia de pestaña con un modal abierto
-**Acción:** Con el modal de pago abierto (el de P193 vale), intenta pulsar la pestaña «Histórico» de detrás.
+**Acción:** Abre «Pagar» en Chiqui (modal abierto) e intenta pulsar la pestaña «Histórico» de detrás.
 **Debes ver:** No se puede: la capa del modal bloquea el fondo y la pestaña no cambia.
 **Fallo si:** La pestaña cambia y el modal queda huérfano (o se pierden los datos cargados).
 
@@ -1183,10 +1188,12 @@ revienta), es un fallo que hay que reportar con el número de paso.
 Objetivo: comprobar que el libro se puede exportar, que el manifiesto dice la verdad (cadena íntegra y
 conteos) y que reimportar el respaldo deja **todo** igual.
 
+> **Actualizado 2026-12-22:** el JSON exportado incluye `integrity` (sha256 de `settings`, `accounts`, `movements` y `periods`); la importación valida forma, cadena, numeración, settings/cuentas/periodos e integridad y es atómica. Los rechazos salen en toast y en el modal propio de la app «Respaldo rechazado».
+
 **P197.** Exporta el JSON
 **Acción:** «Histórico» → «Exportar JSON».
-**Debes ver:** El aviso «Descarga: consutasas-backup-AAAA-MM-DD.json» y el archivo en tu carpeta de descargas.
-**Fallo si:** No se descarga nada o el archivo pesa 0.
+**Debes ver:** El aviso «Descarga: consutasas-backup-AAAA-MM-DD.json» y el archivo en tu carpeta de descargas. El JSON incluye `settings`, `accounts`, `movements`, `periods`, `integrity` (`algo: "sha256"` y `value`) y `manifest`; `integrity` cubre los cuatro bloques de datos (no `manifest`).
+**Fallo si:** No se descarga nada, el archivo pesa 0 o falta `integrity`.
 
 **P198.** Abre el Manifiesto
 **Acción:** Pulsa «Manifiesto».
@@ -1220,7 +1227,7 @@ conteos) y que reimportar el respaldo deja **todo** igual.
 
 **P204.** Reimporta el respaldo
 **Acción:** Pulsa «Importar JSON», elige el archivo que descargaste en P197 y espera.
-**Debes ver:** El aviso «Respaldo importado: N movimientos.» con el mismo N de P200.
+**Debes ver:** El aviso «Respaldo importado: N movimientos.» con el mismo N de P200 (la importación es atómica: o reemplaza el libro completo o no lo toca).
 **Fallo si:** El archivo se rechaza, o el aviso dice otro número.
 
 **P205.** Comprueba los saldos
@@ -1239,9 +1246,11 @@ conteos) y que reimportar el respaldo deja **todo** igual.
 **Fallo si:** «Descuadre», cadena alterada o alertas nuevas.
 
 **P208.** (Avanzado y opcional) Intenta importar un respaldo manipulado
-**Acción:** Abre el archivo del P197 con el Bloc de notas, cambia **un solo número** de cualquier importe, guárdalo con otro nombre y trata de importarlo.
-**Debes ver:** El aviso «Respaldo rechazado: Cadena de hashes inválida: el respaldo fue alterado.» y **nada** cambia en tu libro.
-**Fallo si:** El archivo se acepta (sería grave: querría decir que la cadena no protege nada) o el libro queda a medias.
+**Acción:** Abre el archivo del P197 con el Bloc de notas, cambia **un solo número** de un importe dentro de `movements`, guárdalo con otro nombre y trata de importarlo con «Importar JSON».
+**Debes ver:** El toast «Respaldo rechazado: Cadena de hashes inválida: el respaldo fue alterado.» y, además, el modal de alerta de la app con título «Respaldo rechazado», mensaje «Cadena de hashes inválida: el respaldo fue alterado.» y botón «Entendido». Al cerrarlo con «Entendido», **nada** cambia en tu libro: la importación es atómica (valida sobre una copia; si falla no reemplaza el libro).
+**Fallo si:** El archivo se acepta (sería grave: querría decir que la cadena no protege nada), el modal no aparece, o el libro queda a medias.
+
+> **Integridad sobre el resto del respaldo:** repite la manipulación cambiando un campo de `accounts`, `settings` o `periods`: el rechazo es igual en toast + modal «Respaldo rechazado» con el motivo «Integridad del respaldo inválida: el respaldo fue alterado.». Un respaldo antiguo sin `integrity` sigue admitiéndose si pasa las demás validaciones (forma y cadena).
 
 **P209.** Termina la prueba
 **Acción:** Cierra la ventana de incógnito.
@@ -1260,6 +1269,8 @@ desplazamiento horizontal y que los modales caben.
 > En el teléfono tienes un libro nuevo y vacío (otra ventana de incógnito, otro dispositivo). No hay que
 > repetir todo el plan: sólo estos cuatro bloques, con los mismos criterios.
 
+> **Actualizado 2026-12-22:** los flujos de esta sección usan la UI actual: «Ajustar saldo», el modal de pago con «Pagar en cuotas» y cuotas editables, y los modales de Estadísticas y Corte. Los modales de aviso y confirmación son propios de la app (no diálogos nativos del navegador ni del sistema).
+
 **P210.** Abre la app en el teléfono
 **Acción:** En el teléfono, abre una pestaña de incógnito y entra a `https://ads-sense-cheapest-farms.trycloudflare.com`.
 **Debes ver:** La app con las cinco pestañas en una fila arriba (si no caben, se reparten en dos líneas), el contenido en una sola columna y, arriba a la derecha, el botón «Modo Phone».
@@ -1276,13 +1287,13 @@ desplazamiento horizontal y que los modales caben.
 **Fallo si:** La página se desplaza horizontalmente en alguna.
 
 **P213.** Prepara una cuenta con saldo
-**Acción:** «Cuentas» → «Editar apertura» → «Zelle (USD)» → `200` → «Del negocio» → «Guardar apertura».
-**Debes ver:** Zelle con «US$ 200,0000».
-**Fallo si:** No se puede editar o el teclado del móvil no deja escribir.
+**Acción:** «Cuentas» → tarjeta «Zelle» → «Ajustar saldo» → «Nuevo saldo» `200` → «Del negocio» → «Guardar».
+**Debes ver:** Hint «Se añadirán +US$ 200,0000», aviso «Zelle: añadidos US$ 200,0000» y Zelle con «US$ 200,0000».
+**Fallo si:** No se puede ajustar o el teclado del móvil no deja escribir.
 
 **P214.** Prepara bolívares
-**Acción:** «Editar apertura» → «Provincial (VES)» → `500000` → «Guardar apertura».
-**Debes ver:** Provincial con «Bs 500.000,00».
+**Acción:** «Ajustar saldo» en la tarjeta «Provincial» → «Nuevo saldo» `500000` → «Guardar».
+**Debes ver:** Aviso «Provincial: añadidos Bs 500.000,00» y Provincial con «Bs 500.000,00».
 **Fallo si:** El saldo no queda.
 
 **P215.** B3 en el móvil: abre el modal del tercero
@@ -1301,24 +1312,24 @@ desplazamiento horizontal y que los modales caben.
 **Fallo si:** La página entera se desplaza de lado al mirar la tabla.
 
 **P218.** B4 en el móvil: paga una cuota
-**Acción:** Cierra el informe → «Pagar» en Chiqui → «Monto a pagar» `1` → «+ Añadir cuota» → «Confirmar pago».
-**Debes ver:** El modal de pago cabe entero (se ven la lista de cuotas, el «Restante» y los botones) y el pago se registra.
+**Acción:** Cierra el informe → «Pagar» en Chiqui → marca «Pagar en cuotas» → escribe `1` en «Monto de la cuota» → «+ Añadir cuota» → «Confirmar pago».
+**Debes ver:** El modal de pago cabe entero (se ven «Deuda pendiente», la casilla, «Monto de la cuota», la lista de cuotas con «Quitar», «Deuda restante después del pago», el resumen «Deuda / Pagas ahora / Queda» y los botones) y el pago se registra.
 **Fallo si:** No se ven los botones o no se puede escribir en los campos.
 
 **P219.** B5 en el móvil: descubierto
-**Acción:** «Cuentas» → «Editar apertura» → «Mercantil (VES)» → `-100000` → «Guardar apertura» → «Balance» → «TESORERIA».
-**Debes ver:** La fila «Mercantil (descubierto)» y la tabla desplazándose **dentro** de su caja.
+**Acción:** «Cuentas» → «Ajustar saldo» en la tarjeta «Mercantil» → «Nuevo saldo» `-100000` → «Guardar» → «Balance» → «TESORERIA».
+**Debes ver:** Hint «Se quitarán Bs 100.000,00», aviso «Mercantil: quitados Bs 100.000,00»; la fila «Mercantil (descubierto)» y la tabla desplazándose **dentro** de su caja.
 **Fallo si:** La página entera se desplaza de lado.
 
 **P220.** B5 en el móvil: compensar
 **Acción:** Pulsa «Compensar» en la fila de Mercantil.
-**Debes ver:** El modal «COMPENSAR DESCUBIERTO: MERCANTIL» cabe entero, con «Cantidad a comprar», la cuenta, la tasa y el resumen visibles, y el botón «Compensar» alcanzable. Pulsa «Cancelar» sin confirmar.
+**Debes ver:** El modal propio «Compensar descubierto: Mercantil» (se ve en mayúsculas) cabe entero, con «Cantidad a comprar», la cuenta, la tasa y el resumen visibles, y el botón «Compensar» alcanzable. Pulsa «Cancelar» sin confirmar.
 **Fallo si:** No se llega al botón.
 
-**P221.** B7 en el móvil: estadísticas
-**Acción:** «Histórico» → «Estadísticas» → «Por mes» → cambia «Métrica».
-**Debes ver:** El gráfico se adapta al ancho (no se sale del recuadro), la tabla se desplaza dentro de su caja y no hay scroll horizontal de página.
-**Fallo si:** El gráfico se corta o la página se desplaza de lado.
+**P221.** B7 en el móvil: estadísticas y corte
+**Acción:** «Histórico» → «Estadísticas» → «Por mes» → cambia «Métrica». Cierra y pulsa «Corte mensual».
+**Debes ver:** El modal de Estadísticas cabe; el gráfico se adapta al ancho (no se sale del recuadro), la tabla se desplaza dentro de su caja y no hay scroll horizontal de página. El modal «Corte mensual» también cabe con su selector «Mes» y los bloques «RESULTADO DEL MES», «TESORERÍA DEL MES» y «PENDIENTE AL CIERRE» sin desbordar la página.
+**Fallo si:** El gráfico se corta, el corte desborda la página o la página se desplaza de lado.
 
 **P222.** Recorre las cinco pestañas
 **Acción:** Visita Casos, Cuentas, Balance, Histórico y Tasas en el móvil.
@@ -1343,7 +1354,8 @@ Para pasar a producción tiene que cumplirse **todo** esto:
 4. **No se duplica nada**: un doble clic en «Confirmar y registrar» o en «Confirmar pago» deja **un** solo
    asiento.
 5. **Nada se pierde en silencio**: recargar a mitad de un pago no deja asientos a medias; cancelar
-   («Cancelar», «Recalcular») no deja rastro; una fecha de un mes cerrado se rechaza con mensaje.
+   («Cancelar») o **«Quitar»** una cuota no deja rastro; una fecha de un mes cerrado se rechaza con el
+   motivo en el modal de alerta de la app.
 6. **Integridad**: el manifiesto dice «chainOk: true», los conteos coinciden con la pantalla y reimportar el
    respaldo deja saldos, personas y préstamos idénticos.
 7. **Alertas**: las cinco se comportan como dice B9 (aparecen, desaparecen cuando se resuelven desde la app,
