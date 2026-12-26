@@ -468,6 +468,352 @@ async function until(fn, ms) {
     /Conversión registrada|No se pudo registrar la conversión/.test(toastText()), toastText());
   check('el confirm() nativo nunca se llamó en toda la suite', confirmCalls === 0);
 
+
+  /* ============ [4] Reversa de operation con tercero (A1) ============ */
+  console.log('\n[4] Reversa de operation con tercero: createReversal, agregados, corte, estadísticas y ámbito');
+  const revFx = engine.buildFx(FIXTURE);
+
+  /* (a) createReversal aislado: copia solo ambito/case, niega importes, no toca tasas. */
+  const casoOrig = {
+    kind: 'pair', pair: ['VES', 'PEN'], direction: 'AB',
+    commission: 0.07, commissionPct: 7, marginPct: 4.5,
+    overridden: false, reversed: false, referencial: false,
+    grossUsd: 100, profitUsd: 7, base: 7, diezmo: 0.525, tercero: 1.75, neto: 4.725,
+    raw: { profit: 7.0001, tercero: 1.750025, diezmo: 0.5250075, profitUsd: 7.0001, grossUsd: 100, base: 7.0001, neto: 4.7250675 },
+    rateAtIn: 3.5, rateAtOut: 1100, effectiveRate: 314.2857,
+    rateInfo: { originRate: 3.5, destRate: 1100, effectiveRate: 314.2857 },
+    terceroNombre: 'Chiqui', ancla: 'deposit', commissionUsd: 7, retainedUsd: 0.1
+  };
+  const origSint = {
+    seq: 42, date: '2026-01-10', type: 'operation',
+    in: { account: 'peru', currency: 'PEN', amount: 350, rateAt: 3.5 },
+    out: { account: 'efectivo-ves', currency: 'VES', amount: 385000, rateAt: 1100 },
+    meta: { case: casoOrig, ambito: 'personal', person: 'Chiqui', concepto: 'pago', prestamoId: 'P1' }
+  };
+  const revSint = CT.createReversal(origSint);
+  check('createReversal: type operation, invierte patas y nota REVERSA #42',
+    revSint && revSint.type === 'operation' &&
+    revSint.in.account === 'efectivo-ves' && revSint.in.amount === 385000 &&
+    revSint.out.account === 'peru' && revSint.out.amount === 350 &&
+    revSint.note.indexOf('REVERSA #42: ') === 0, JSON.stringify(revSint && { type: revSint.type, in: revSint.in, out: revSint.out, note: revSint.note }));
+  check('createReversal copia rateAt cruzado de las patas (in ← out 1100, out ← in 3.5)',
+    revSint.in.rateAt === 1100 && revSint.out.rateAt === 3.5,
+    JSON.stringify({ in: revSint.in, out: revSint.out }));
+  check('meta de la reversa: solo ambito + case (+reversalOf), nunca person/concepto/prestamoId',
+    revSint.meta.ambito === 'personal' && revSint.meta.reversalOf === 42 &&
+    revSint.meta.person === undefined && revSint.meta.concepto === undefined &&
+    revSint.meta.prestamoId === undefined &&
+    Object.keys(revSint.meta).sort().join(',') === 'ambito,case,reversalOf',
+    JSON.stringify(Object.keys(revSint.meta)));
+  const cRev = revSint.meta.case;
+  check('case.reversalOf = seq original y direction se invierte AB→BA',
+    cRev.reversalOf === 42 && cRev.direction === 'BA');
+  check('importes monetarios del caso negados (grossUsd/profitUsd/base/diezmo/tercero/neto/commissionUsd/retainedUsd)',
+    cRev.grossUsd === -100 && cRev.profitUsd === -7 && cRev.base === -7 &&
+    cRev.diezmo === -0.525 && cRev.tercero === -1.75 && cRev.neto === -4.725 &&
+    cRev.commissionUsd === -7 && cRev.retainedUsd === -0.1,
+    JSON.stringify({ g: cRev.grossUsd, p: cRev.profitUsd, b: cRev.base, d: cRev.diezmo, t: cRev.tercero, n: cRev.neto }));
+  check('raw: importes equivalentes negados',
+    cRev.raw.profit === -7.0001 && cRev.raw.tercero === -1.750025 && cRev.raw.diezmo === -0.5250075 &&
+    cRev.raw.profitUsd === -7.0001 && cRev.raw.grossUsd === -100 &&
+    cRev.raw.base === -7.0001 && cRev.raw.neto === -4.7250675);
+  check('tasas y porcentajes intactos (rateAtIn/rateAtOut/effectiveRate/commission/commissionPct/marginPct/rateInfo)',
+    cRev.rateAtIn === 3.5 && cRev.rateAtOut === 1100 && cRev.effectiveRate === 314.2857 &&
+    cRev.commission === 0.07 && cRev.commissionPct === 7 && cRev.marginPct === 4.5 &&
+    cRev.rateInfo.originRate === 3.5 && cRev.rateInfo.destRate === 1100 && cRev.rateInfo.effectiveRate === 314.2857);
+  check('clon profundo: el caso original no se muta',
+    casoOrig.profitUsd === 7 && casoOrig.raw.profit === 7.0001 &&
+    casoOrig.direction === 'AB' && casoOrig.reversalOf === undefined);
+  const revSinCaso = CT.createReversal({
+    seq: 5, type: 'operation',
+    in: { account: null, currency: 'USD', amount: 10 },
+    out: { account: 'zelle', currency: 'USD', amount: 10 },
+    meta: { person: 'X' }
+  });
+  check('sin meta.ambito ni case: meta solo reversalOf (5), nunca person; patas conservan rateAt ausente',
+    Object.keys(revSinCaso.meta).sort().join(',') === 'reversalOf' &&
+    revSinCaso.meta.reversalOf === 5 && revSinCaso.meta.person === undefined &&
+    revSinCaso.in.rateAt === undefined && revSinCaso.out.rateAt === undefined,
+    JSON.stringify({ meta: revSinCaso.meta, in: revSinCaso.in, out: revSinCaso.out }));
+
+  const revAporte = CT.createReversal({
+    seq: 1, type: 'contribution',
+    in: { account: 'zelle', currency: 'USD', amount: 100, rateAt: 1 }, meta: {}
+  });
+  const revRetiro = CT.createReversal({
+    seq: 2, type: 'withdrawal',
+    out: { account: 'efectivo-ves', currency: 'VES', amount: 28000, rateAt: 1100 }, meta: {}
+  });
+  const revApertura = CT.createReversal({
+    seq: 3, type: 'opening',
+    in: { account: 'zelle', currency: 'USD', amount: 100, rateAt: 1 }, meta: {}
+  });
+  const revTransfer = CT.createReversal({
+    seq: 4, type: 'transfer',
+    in: { account: 'peru', currency: 'PEN', amount: 350, rateAt: 3.5 },
+    out: { account: 'efectivo-ves', currency: 'VES', amount: 385000, rateAt: 1100 }, meta: {}
+  });
+  check('ramas contribution/withdrawal/opening/transfer conservan rateAt de la pata original',
+    revAporte.type === 'withdrawal' && revAporte.out.rateAt === 1 &&
+    revRetiro.type === 'contribution' && revRetiro.in.rateAt === 1100 &&
+    revApertura.type === 'withdrawal' && revApertura.out.rateAt === 1 &&
+    revTransfer.type === 'transfer' && revTransfer.in.rateAt === 1100 && revTransfer.out.rateAt === 3.5,
+    JSON.stringify({ a: revAporte, r: revRetiro, o: revApertura, t: revTransfer }));
+
+  const revSinSeq = CT.createReversal({
+    type: 'operation',
+    in: { account: 'zelle', currency: 'USD', amount: 10 },
+    out: { account: 'panama', currency: 'USD', amount: 10 },
+    meta: { case: { pair: ['USD', 'USD'], direction: 'AB', grossUsd: 10, profitUsd: 1, base: 1, diezmo: 0.075, tercero: 0.25, neto: 0.675 } }
+  });
+  check('original sin seq: meta.reversalOf y case.reversalOf se fijan igualmente (null)',
+    Object.prototype.hasOwnProperty.call(revSinSeq.meta, 'reversalOf') && revSinSeq.meta.reversalOf === null &&
+    Object.prototype.hasOwnProperty.call(revSinSeq.meta.case, 'reversalOf') && revSinSeq.meta.case.reversalOf === null,
+    JSON.stringify({ meta: revSinSeq.meta.reversalOf, caseRev: revSinSeq.meta.case.reversalOf }));
+  const revSeqExplicito = CT.createReversal({
+    type: 'operation',
+    in: { account: 'zelle', currency: 'USD', amount: 10 },
+    out: { account: 'panama', currency: 'USD', amount: 10 },
+    meta: { case: { pair: ['USD', 'USD'], direction: 'AB', grossUsd: 10, profitUsd: 10, base: 10, diezmo: 0.75, tercero: 2.5, neto: 6.75 } }
+  }, 7);
+  check('createReversal(original, seq): meta.reversalOf y case.reversalOf = seq explícito (7)',
+    revSeqExplicito.meta.reversalOf === 7 && revSeqExplicito.meta.case.reversalOf === 7);
+
+  /* P2: reversa de una operation sin meta.case → meta.reversalOf siempre y no cuenta trade extra. */
+  const stSinCaso = engine.createInitialState();
+  engine.executeCase(stSinCaso, revFx, {
+    pair: ['USD', 'USD'], deposit: 100, deliveredOverride: 95, terceroOn: true, terceroNombre: 'Chiqui',
+    date: '2026-01-10', depositAccount: 'zelle', deliverAccount: 'panama'
+  });
+  const iglesiaAntes = engine.personLedger(stSinCaso).Iglesia.trades;
+  const origSinCaso = engine.appendMovement(stSinCaso, {
+    date: '2026-01-11', type: 'operation',
+    in: { account: 'zelle', currency: 'USD', amount: 10, rateAt: 1 },
+    out: { account: 'panama', currency: 'USD', amount: 10, rateAt: 1 },
+    meta: {}
+  });
+  const revSinCasoMov = CT.createReversal(origSinCaso);
+  engine.appendMovement(stSinCaso, revSinCasoMov);
+  const ledSinCaso = engine.personLedger(stSinCaso);
+  const repSinCaso = engine.personReport(stSinCaso, 'Iglesia');
+  const corteSinCaso = engine.corteMensual(stSinCaso, revFx, '2026-01');
+  const estSinCaso = CT.calcularEstadisticas(stSinCaso, 'mes').filter(g => g.periodo === '2026-01')[0];
+  check('reversa de operation sin meta.case: meta.reversalOf = 2 (no copia person), sin meta.case',
+    revSinCasoMov.meta.reversalOf === origSinCaso.seq && revSinCasoMov.meta.reversalOf === 2 &&
+    revSinCasoMov.meta.case === undefined && revSinCasoMov.meta.person === undefined &&
+    Object.keys(revSinCasoMov.meta).sort().join(',') === 'reversalOf',
+    JSON.stringify(revSinCasoMov.meta));
+  check('reversa sin meta.case no suma trade extra: Iglesia.trades sigue 1, personReport no la lista, corte/estadísticas 1 trade (solo #1)',
+    iglesiaAntes === 1 && ledSinCaso.Iglesia.trades === 1 &&
+    repSinCaso.trades.every(t => t.seq !== revSinCasoMov.seq) && repSinCaso.trades.length === 2 &&
+    corteSinCaso.trades === 1 && estSinCaso && estSinCaso.trades === 1,
+    JSON.stringify({ antes: iglesiaAntes, iglesia: ledSinCaso.Iglesia.trades, rep: repSinCaso.trades.map(t => t.seq), corte: corteSinCaso.trades, est: estSinCaso && estSinCaso.trades }));
+
+  /* (b) Flujo real: trade Zelle con tercero Chiqui → «Corregir» (reversa) → todo vuelve. */
+  const stRev = engine.createInitialState();
+  CT.S.ledger = stRev;
+  CT.S.fx = revFx;
+  const tradeChiqui = engine.executeCase(stRev, revFx, {
+    pair: ['USD', 'USD'], deposit: 320, deliveredOverride: 305, terceroOn: true,
+    terceroNombre: 'Chiqui', date: '2026-01-10', depositAccount: 'zelle', deliverAccount: 'panama'
+  });
+  check('trade base con tercero: zelle +320, panama −305; Chiqui owed25 3.75 e Iglesia owedDiezmo 1.125',
+    tradeChiqui.ok === true &&
+    engine.accountBalance(stRev, 'zelle').native === 320 &&
+    engine.accountBalance(stRev, 'panama').native === -305 &&
+    engine.personLedger(stRev).Chiqui.owed25 === 3.75 &&
+    engine.personLedger(stRev).Iglesia.owedDiezmo === 1.125);
+  CT.renderHistorico();
+  const btnRev = correctButtons().filter(b => b.dataset.correctSeq === '1')[0];
+  check('el botón «Corregir» del trade #1 está bindeado en la lista', !!(btnRev && btnRev.__listeners.click && btnRev.__listeners.click.length));
+  btnRev.__listeners.click.forEach(fn => fn({ target: btnRev }));
+  click('dialog-confirm-ok');
+  check('reversa anexada como #2 operation con ambito negocio, case.reversalOf = 1 y meta.reversalOf = 1',
+    stRev.movements.length === 2 && stRev.movements[1].seq === 2 &&
+    stRev.movements[1].type === 'operation' &&
+    stRev.movements[1].meta.ambito === 'negocio' &&
+    stRev.movements[1].meta.case.reversalOf === 1 &&
+    stRev.movements[1].meta.reversalOf === 1,
+    JSON.stringify(stRev.movements[1] && { type: stRev.movements[1].type, meta: stRev.movements[1].meta }));
+  check('reversa invierte patas del trade: in panama 305 y out zelle 320',
+    stRev.movements[1].in.account === 'panama' && stRev.movements[1].in.amount === 305 &&
+    stRev.movements[1].out.account === 'zelle' && stRev.movements[1].out.amount === 320);
+  check('reversa conserva rateAt cruzado de las patas originales (in ← out, out ← in)',
+    Number.isFinite(stRev.movements[1].in.rateAt) && Number.isFinite(stRev.movements[1].out.rateAt) &&
+    stRev.movements[1].in.rateAt === stRev.movements[0].out.rateAt &&
+    stRev.movements[1].out.rateAt === stRev.movements[0].in.rateAt,
+    JSON.stringify({ m1: { in: stRev.movements[1].in.rateAt, out: stRev.movements[1].out.rateAt }, m0: { in: stRev.movements[0].in.rateAt, out: stRev.movements[0].out.rateAt } }));
+  const c1 = stRev.movements[0].meta.case;
+  const c2 = stRev.movements[1].meta.case;
+  check('case de la reversa: importes negados y direction invertida',
+    c2.direction === (c1.direction === 'AB' ? 'BA' : 'AB') &&
+    c2.grossUsd === -c1.grossUsd && c2.profitUsd === -c1.profitUsd &&
+    c2.base === -c1.base && c2.diezmo === -c1.diezmo &&
+    c2.tercero === -c1.tercero && c2.neto === -c1.neto &&
+    c2.raw.profit === -c1.raw.profit && c2.raw.tercero === -c1.raw.tercero && c2.raw.diezmo === -c1.raw.diezmo);
+  check('saldos de cuentas vuelven a 0 (zelle 0, panama 0)',
+    engine.accountBalance(stRev, 'zelle').native === 0 &&
+    engine.accountBalance(stRev, 'panama').native === 0);
+  const balRev = engine.balance(stRev, revFx);
+  check('pasivos y patrimonio vuelven: liabilities 0, assets 0, equity 0',
+    balRev.liabilities.diezmo === 0 && balRev.liabilities.tercero === 0 && balRev.liabilities.total === 0 &&
+    balRev.assetsUsd === 0 && balRev.equityUsd === 0,
+    JSON.stringify({ l: balRev.liabilities, a: balRev.assetsUsd, e: balRev.equityUsd }));
+  check('balance tras la reversa: USD fxDiff 0 (no null) y sin warning de flujos sin valorar',
+    balRev.currencies.USD && balRev.currencies.USD.fxDiff === 0 &&
+    balRev.fxDiffUsd === 0 &&
+    balRev.warnings.filter(w => /fxDiff no disponible|sin valoración histórica/.test(w)).length === 0,
+    JSON.stringify({ usd: balRev.currencies.USD, w: balRev.warnings }));
+  const tesRev = engine.treasury(stRev, revFx);
+  check('tesorería tras la reversa: sin warnings «sin rateAt» por las patas de la reversa',
+    tesRev.warnings.filter(w => /sin rateAt/.test(w)).length === 0,
+    JSON.stringify(tesRev.warnings));
+  const ledRev = engine.personLedger(stRev);
+  check('Chiqui: owed25 0, balance 0, trades netos 0',
+    ledRev.Chiqui && ledRev.Chiqui.owed25 === 0 && ledRev.Chiqui.balance === 0 && ledRev.Chiqui.trades === 0,
+    JSON.stringify(ledRev.Chiqui));
+  check('Iglesia: owedDiezmo 0 y trades netos 0',
+    ledRev.Iglesia && ledRev.Iglesia.owedDiezmo === 0 && ledRev.Iglesia.trades === 0,
+    JSON.stringify(ledRev.Iglesia));
+  const repRev = engine.personReport(stRev, 'Chiqui');
+  check('personReport excluye reversas del detalle: 1 fila (original) y totales 0',
+    repRev.trades.length === 1 && repRev.trades[0].seq === 1 &&
+    repRev.owed25 === 0 && repRev.balance === 0,
+    JSON.stringify({ trades: repRev.trades.map(t => t.seq), owed25: repRev.owed25, balance: repRev.balance }));
+  const manRev = engine.manifest(stRev);
+  check('manifest: liabilitiesAccrued 0 y cadena íntegra',
+    manRev.liabilitiesAccrued.diezmo === 0 && manRev.liabilitiesAccrued.tercero === 0 &&
+    manRev.chainOk === true && manRev.counts.movements === 2,
+    JSON.stringify(manRev.liabilitiesAccrued));
+  const corteRev = engine.corteMensual(stRev, revFx, '2026-01');
+  check('corte del mes: trades 0 y volumen/base/tercero/diezmo/neto 0',
+    corteRev.trades === 0 && corteRev.volumenUsd === 0 && corteRev.baseUsd === 0 &&
+    corteRev.terceroUsd === 0 && corteRev.diezmoUsd === 0 && corteRev.netoUsd === 0,
+    JSON.stringify({ t: corteRev.trades, v: corteRev.volumenUsd, b: corteRev.baseUsd, te: corteRev.terceroUsd, d: corteRev.diezmoUsd, n: corteRev.netoUsd }));
+  check('corte del mes: sin warning de sin rateAt / moneda sin valorar por las patas de la reversa',
+    corteRev.warnings.filter(w => /sin rateAt|sin tasa para /.test(w)).length === 0,
+    JSON.stringify(corteRev.warnings));
+  check('corte del mes: sin personas con saldo pendiente', Object.keys(corteRev.personas).length === 0);
+  const estRev = CT.calcularEstadisticas(stRev, 'mes');
+  const eneRev = estRev.filter(g => g.periodo === '2026-01')[0];
+  check('Estadísticas: trades 0 y volumen/base/tercero/diezmo/neto 0',
+    eneRev && eneRev.trades === 0 && eneRev.volumenUsd === 0 && eneRev.base === 0 &&
+    eneRev.tercero === 0 && eneRev.diezmo === 0 && eneRev.neto === 0,
+    JSON.stringify(eneRev));
+  check('Estadísticas: el Set de personas conserva solo el original (la reversa no añade)',
+    eneRev.personas.size === 1 && eneRev.personas.has('Chiqui'));
+  const statsHtml = el('hist-estadisticas').innerHTML;
+  check('histStats: Operaciones netas 0 y base/diezmo/tercero/neto 0',
+    statsHtml.indexOf('<span class="k">Operaciones</span><span class="v num">' + CT.fmt(0, 0) + '</span>') >= 0 &&
+    statsHtml.indexOf('<span class="k">Base (plusvalía)</span><span class="v num">' + CT.fmtUsd(0) + '</span>') >= 0 &&
+    statsHtml.indexOf('<span class="k">Diezmo (10 %)</span><span class="v num">' + CT.fmtUsd(0) + '</span>') >= 0 &&
+    statsHtml.indexOf('<span class="k">Tercero (25 %)</span><span class="v num">' + CT.fmtUsd(0) + '</span>') >= 0 &&
+    statsHtml.indexOf('<span class="k">Neto para mí</span><span class="v num">' + CT.fmtUsd(0) + '</span>') >= 0,
+    statsHtml.slice(0, 900));
+  const listaRev = el('hist-lista').innerHTML;
+  check('lista: la reversa se rotula «reversa de #1» y muestra la plusvalía negativa tal cual',
+    /reversa de #1/.test(listaRev) && /-15,00/.test(listaRev), listaRev.slice(0, 900));
+  check('cadena de hashes íntegra tras la reversa', engine.verifyChain(stRev.movements) === true);
+  const ambRev = engine.ambitoPorCuenta(stRev, revFx);
+  check('ámbito negocio: reversa hereda negocio, negocio neto 0 y sinMarca 0 en todas las cuentas',
+    ambRev.zelle.negocio === 0 && ambRev.panama.negocio === 0 &&
+    ambRev.zelle.personal === 0 && ambRev.panama.personal === 0 &&
+    Object.keys(ambRev).filter(k => k !== 'totals').every(id => ambRev[id].sinMarca === 0) &&
+    ambRev.totals.negocio === 0 && ambRev.totals.personal === 0 && ambRev.totals.sinMarca === 0,
+    JSON.stringify({ z: ambRev.zelle, p: ambRev.panama, t: ambRev.totals }));
+
+  /* (c) Ámbito personal: reversa personal, sinMarca 0. */
+  const stPers = engine.createInitialState();
+  const origPers = engine.appendMovement(stPers, {
+    date: '2026-01-11', type: 'operation',
+    in: { account: 'zelle', currency: 'USD', amount: 100, rateAt: 1 },
+    out: { account: 'panama', currency: 'USD', amount: 90, rateAt: 1 },
+    note: 'trade personal',
+    meta: {
+      ambito: 'personal', person: 'Chiqui',
+      case: {
+        pair: ['USD', 'USD'], direction: 'AB', grossUsd: 100, profitUsd: 10, base: 10,
+        diezmo: 0.75, tercero: 2.5, neto: 6.75,
+        raw: { profit: 10, tercero: 2.5, diezmo: 0.75 },
+        rateAtIn: 1, rateAtOut: 1, commission: 0, commissionPct: 0, marginPct: 10,
+        effectiveRate: 1, rateInfo: { originRate: 1, destRate: 1 }
+      }
+    }
+  });
+  const revPers = CT.createReversal(origPers);
+  engine.appendMovement(stPers, revPers);
+  const ambPers = engine.ambitoPorCuenta(stPers, revFx);
+  check('ámbito personal: la reversa hereda personal (no copia meta.person) y sinMarca 0',
+    revPers.meta.ambito === 'personal' && revPers.meta.person === undefined &&
+    ambPers.zelle.personal === 0 && ambPers.panama.personal === 0 &&
+    ambPers.zelle.negocio === 0 && ambPers.panama.negocio === 0 &&
+    Object.keys(ambPers).filter(k => k !== 'totals').every(id => ambPers[id].sinMarca === 0),
+    JSON.stringify({ meta: revPers.meta, z: ambPers.zelle, p: ambPers.panama }));
+
+  /* (d) Estadísticas: una reversa en un mes sin el original no añade la persona al Set. */
+  const stSet = engine.createInitialState();
+  const origSet = engine.appendMovement(stSet, {
+    date: '2025-12-10', type: 'operation',
+    in: { account: 'zelle', currency: 'USD', amount: 100, rateAt: 1 },
+    out: { account: 'panama', currency: 'USD', amount: 90, rateAt: 1 },
+    meta: {
+      ambito: 'negocio',
+      case: {
+        pair: ['USD', 'USD'], direction: 'AB', grossUsd: 100, profitUsd: 10, base: 10,
+        diezmo: 0.75, tercero: 2.5, neto: 6.75,
+        raw: { profit: 10, tercero: 2.5, diezmo: 0.75 }, terceroNombre: 'Chiqui'
+      }
+    }
+  });
+  const revSet = CT.createReversal(origSet);
+  engine.appendMovement(stSet, revSet);
+  const estSet = CT.calcularEstadisticas(stSet, 'mes');
+  const dicSet = estSet.filter(g => g.periodo === '2025-12')[0];
+  const eneSet = estSet.filter(g => g.periodo === '2026-01')[0];
+  check('Estadísticas: mes del original con 1 trade y persona; mes de la reversa con −1 trade y sin persona',
+    dicSet && dicSet.trades === 1 && dicSet.personas.size === 1 && dicSet.personas.has('Chiqui') &&
+    eneSet && eneSet.trades === -1 && eneSet.base === -10 && eneSet.tercero === -2.5 &&
+    eneSet.diezmo === -0.75 && eneSet.neto === -6.75 && eneSet.personas.size === 0,
+    JSON.stringify({ dic: dicSet && { t: dicSet.trades, p: Array.from(dicSet.personas) }, ene: eneSet && { t: eneSet.trades, b: eneSet.base, p: Array.from(eneSet.personas) } }));
+
+  /* ============ [5] Reversa repetida: el segundo «Corregir» del mismo movimiento se bloquea ============ */
+  console.log('\n[5] Corregir dos veces #1: modal de alerta «Reversa ya existente»');
+  const stDup = engine.createInitialState();
+  CT.S.ledger = stDup;
+  CT.S.fx = revFx;
+  const tradeDup = engine.executeCase(stDup, revFx, {
+    pair: ['USD', 'USD'], deposit: 100, deliveredOverride: 95, terceroOn: true, terceroNombre: 'Chiqui',
+    date: '2026-01-10', depositAccount: 'zelle', deliverAccount: 'panama'
+  });
+  check('trade #1 base registrado para el test de reversa repetida', tradeDup.ok === true && stDup.movements.length === 1);
+  CT.renderHistorico();
+  const btnDup1 = correctButtons().filter(b => b.dataset.correctSeq === '1')[0];
+  btnDup1.__listeners.click.forEach(fn => fn({ target: btnDup1 }));
+  click('dialog-confirm-ok');
+  check('primer Corregir+Confirmar crea la reversa #2 (reversalOf 1)',
+    stDup.movements.length === 2 && stDup.movements[1].seq === 2 &&
+    stDup.movements[1].meta.reversalOf === 1 && stDup.movements[1].meta.case.reversalOf === 1);
+  CT.renderHistorico();
+  const btnDup1b = correctButtons().filter(b => b.dataset.correctSeq === '1')[0];
+  check('el botón «Corregir» de #1 sigue en la lista tras la reversa', !!(btnDup1b && btnDup1b.__listeners.click && btnDup1b.__listeners.click.length));
+  btnDup1b.__listeners.click.forEach(fn => fn({ target: btnDup1b }));
+  check('segundo intento sobre #1: modal de alerta «Reversa ya existente» con #2, sin confirmación y sin crear nada',
+    el('dialog-confirm').hidden === false &&
+    el('dialog-confirm-title').textContent === 'Reversa ya existente' &&
+    el('dialog-confirm-message').textContent === 'El movimiento #1 ya tiene una reversa registrada (#2).' &&
+    el('dialog-confirm-ok').textContent === 'Entendido' &&
+    el('dialog-confirm-ok').classList.contains('btn-danger') &&
+    !el('dialog-confirm-ok').classList.contains('btn-primary') &&
+    el('dialog-confirm-cancel').hidden === true &&
+    stDup.movements.length === 2,
+    JSON.stringify({ title: el('dialog-confirm-title').textContent, msg: el('dialog-confirm-message').textContent, ok: el('dialog-confirm-ok').textContent, n: stDup.movements.length }));
+  click('dialog-confirm-ok');
+  check('el modal de alerta se cierra con «Entendido» y deja overlay/body.modal-open limpios',
+    el('dialog-confirm').hidden === true &&
+    !el('modal-overlay').classList.contains('active') &&
+    !documentStub.body.classList.contains('modal-open') &&
+    stDup.movements.length === 2);
+
   console.log('\n===== ALERTAS-UI: ' + (checks - failures) + '/' + checks + ' pruebas OK, ' + failures + ' fallidas =====');
   process.exit(failures ? 1 : 0);
 })().catch(e => {

@@ -1331,5 +1331,164 @@ var execDef = engine.executeCase(engine.createInitialState(), FX, {
 check('executeCase escenario sin commissionPct: comisión default 7 % en el movimiento',
   execDef.ok && execDef.movement.meta.case.commissionPct === 7);
 
+
+console.log('\n[18] executeCase: deliverAccount omitido/null = externo (nunca hereda la cuenta del depósito)');
+const stNoDeliver = engine.createInitialState();
+const execNoDeliver = engine.executeCase(stNoDeliver, FX, {
+  pair: ['VES', 'PEN'], direction: 'BA', deposit: 100,
+  date: '2026-02-09', depositAccount: 'peru'
+});
+check('executeCase sin deliverAccount: ok y out.account === null (externo)',
+  execNoDeliver.ok === true && execNoDeliver.movement.out.account === null,
+  JSON.stringify(execNoDeliver.movement && execNoDeliver.movement.out));
+check('executeCase sin deliverAccount: la entrada sigue en la cuenta del depósito (peru)',
+  execNoDeliver.movement.in.account === 'peru');
+const alertasNoDeliver = engine.alertasMovimientos(stNoDeliver);
+check('sin deliverAccount: alertasMovimientos reporta sinCuenta lado salida',
+  alertasNoDeliver.sinCuenta.length === 1 && alertasNoDeliver.sinCuenta[0].seq === 1 &&
+  alertasNoDeliver.sinCuenta[0].lado === 'salida',
+  JSON.stringify(alertasNoDeliver.sinCuenta));
+const stNullDeliver = engine.createInitialState();
+const execNullDeliver = engine.executeCase(stNullDeliver, FX, {
+  pair: ['VES', 'PEN'], direction: 'BA', deposit: 100,
+  date: '2026-02-09', depositAccount: 'peru', deliverAccount: null
+});
+check('executeCase con deliverAccount null: out.account === null', execNullDeliver.ok === true && execNullDeliver.movement.out.account === null);
+const stExplicitDeliver = engine.createInitialState();
+const execExplicitDeliver = engine.executeCase(stExplicitDeliver, FX, {
+  pair: ['VES', 'PEN'], direction: 'BA', deposit: 100,
+  date: '2026-02-09', depositAccount: 'peru', deliverAccount: 'efectivo-ves'
+});
+check('executeCase con deliverAccount explícito: out.account = efectivo-ves y sin alertas sinCuenta',
+  execExplicitDeliver.ok === true && execExplicitDeliver.movement.out.account === 'efectivo-ves' &&
+  engine.alertasMovimientos(stExplicitDeliver).sinCuenta.length === 0);
+
+console.log('\n[19] Import/export: integridad estricta (integrity sha256) y validación de forma');
+const stImp = engine.createInitialState();
+engine.appendMovement(stImp, {
+  date: '2026-02-03', type: 'contribution',
+  in: { account: 'zelle', currency: 'USD', amount: 100, rateAt: 1 }, note: 'aporte'
+});
+engine.closePeriod(stImp, '2026-01', FX);
+const dumpImp = engine.exportState(stImp);
+const cloneDump = function () { return JSON.parse(JSON.stringify(dumpImp)); };
+check('exportState incluye integrity {algo:sha256, value:64 hex}',
+  dumpImp.integrity && dumpImp.integrity.algo === 'sha256' &&
+  /^[0-9a-f]{64}$/.test(dumpImp.integrity.value), JSON.stringify(dumpImp.integrity));
+check('integrity.value = sha256(canonicalJson({settings, accounts, movements, periods}))',
+  dumpImp.integrity.value === engine.sha256Hex(engine.canonicalJson({
+    settings: dumpImp.settings, accounts: dumpImp.accounts,
+    movements: dumpImp.movements, periods: dumpImp.periods
+  })));
+const impOk = engine.importState(cloneDump());
+check('import de un export nuevo (con integrity) OK',
+  impOk.movements.length === 1 && impOk.accounts.length === 16 &&
+  !!(impOk.periods['2026-01'] && impOk.periods['2026-01'].closedAt) &&
+  impOk.settings.commissionDefault === 0.07);
+
+// Manipular un movimiento: primero la cadena, con el mensaje exacto de siempre.
+const tMov = cloneDump();
+tMov.movements[0].in.amount = 999999;
+throws(() => engine.importState(tMov),
+  /^Cadena de hashes inválida: el respaldo fue alterado\.$/,
+  'tamper de amount de movimiento → error exacto de cadena (antes que integridad)');
+
+// Manipular con forma válida los campos que cubre integrity: rechazo por integridad.
+const tAcc = cloneDump();
+tAcc.accounts[0].name = 'Zelle Alterada';
+throws(() => engine.importState(tAcc),
+  /^Integridad del respaldo inválida: el respaldo fue alterado\.$/,
+  'tamper de accounts (name válido) → rechazo por integridad');
+const tSet = cloneDump();
+tSet.settings.commissionDefault = 0.09;
+throws(() => engine.importState(tSet),
+  /^Integridad del respaldo inválida: el respaldo fue alterado\.$/,
+  'tamper de settings (commissionDefault válido) → rechazo por integridad');
+const tPer = cloneDump();
+tPer.periods['2026-01'].closedAt = '2026-02-01T00:00:00.000Z';
+throws(() => engine.importState(tPer),
+  /^Integridad del respaldo inválida: el respaldo fue alterado\.$/,
+  'tamper de periods (closedAt válido) → rechazo por integridad');
+
+// Forma inválida: error de forma (aunque el respaldo traiga integrity).
+const tPerKey = cloneDump();
+tPerKey.periods['2026-13'] = {};
+throws(() => engine.importState(tPerKey),
+  /^Periodos inválidos en el respaldo\.$/,
+  'periods con clave inválida (2026-13) → Periodos inválidos');
+const tPerArr = cloneDump();
+tPerArr.periods = [];
+throws(() => engine.importState(tPerArr),
+  /^Periodos inválidos en el respaldo\.$/,
+  'periods array → Periodos inválidos');
+const tAccEmpty = cloneDump();
+tAccEmpty.accounts = [];
+throws(() => engine.importState(tAccEmpty),
+  /^Cuentas inválidas en el respaldo\.$/,
+  'accounts vacío → Cuentas inválidas');
+const tAccDup = cloneDump();
+tAccDup.accounts.push(JSON.parse(JSON.stringify(tAccDup.accounts[0])));
+throws(() => engine.importState(tAccDup),
+  /^Cuentas inválidas en el respaldo\.$/,
+  'accounts con id duplicado → Cuentas inválidas');
+const tAccCur = cloneDump();
+tAccCur.accounts[0].currency = 'XXX';
+throws(() => engine.importState(tAccCur),
+  /^Cuentas inválidas en el respaldo\.$/,
+  'accounts con moneda inválida → Cuentas inválidas');
+const tSetArr = cloneDump();
+tSetArr.settings = [];
+throws(() => engine.importState(tSetArr),
+  /^Respaldo inválido: settings inválidos\.$/,
+  'settings array → settings inválidos');
+const tIntBad = cloneDump();
+tIntBad.integrity = { algo: 'md5', value: dumpImp.integrity.value };
+throws(() => engine.importState(tIntBad),
+  /^Respaldo inválido: integridad mal formada\.$/,
+  'integrity con algo distinto de sha256 → integridad mal formada');
+const tIntSinValue = cloneDump();
+tIntSinValue.integrity = { algo: 'sha256' };
+throws(() => engine.importState(tIntSinValue),
+  /^Respaldo inválido: integridad mal formada\.$/,
+  'integrity sin value string → integridad mal formada');
+
+// Compatibilidad: respaldo antiguo SIN integrity sigue entrando si pasa forma y cadena.
+const oldDump = cloneDump();
+delete oldDump.integrity;
+const impOld = engine.importState(oldDump);
+check('respaldo antiguo sin integrity válido → OK (compatibilidad)',
+  impOld.movements.length === 1 && !!(impOld.periods['2026-01'] && impOld.periods['2026-01'].closedAt));
+
+// settings parciales: merge con defaults (como load), nunca claves undefined.
+const oldSet = cloneDump();
+delete oldSet.integrity;
+oldSet.settings = { commissionDefault: 0.09 };
+const impOldSet = engine.importState(oldSet);
+check('settings parciales sin integrity: merge con defaults (commissionCop 0.08, diezmo 0.10, tercero 0.25, pairs)',
+  impOldSet.settings.commissionDefault === 0.09 && impOldSet.settings.commissionCop === 0.08 &&
+  impOldSet.settings.diezmo === 0.10 && impOldSet.settings.tercero === 0.25 &&
+  Array.isArray(impOldSet.settings.pairs) && impOldSet.settings.pairs.length > 0 &&
+  Array.isArray(impOldSet.settings.customPairs));
+const oldNoSet = cloneDump();
+delete oldNoSet.integrity;
+oldNoSet.settings = null;
+const impNoSet = engine.importState(oldNoSet);
+check('settings null: defaultSettings()', impNoSet.settings.commissionDefault === 0.07 && impNoSet.settings.zelleMargin === 0.07);
+const oldNoAcc = cloneDump();
+delete oldNoAcc.integrity;
+oldNoAcc.accounts = null;
+const impNoAcc = engine.importState(oldNoAcc);
+check('accounts null: copia profunda de INITIAL_ACCOUNTS (16 cuentas)',
+  impNoAcc.accounts.length === 16 && impNoAcc.accounts[0].id === 'zelle');
+impNoAcc.accounts[0].name = 'Mutada';
+check('accounts null: la copia no comparte referencias con INITIAL_ACCOUNTS',
+  engine.INITIAL_ACCOUNTS[0].name === 'Zelle');
+const oldManifest = cloneDump();
+delete oldManifest.integrity;
+oldManifest.manifest = { basura: true };
+const impManifest = engine.importState(oldManifest);
+check('payload.manifest se ignora (no viaja al estado importado)',
+  impManifest.manifest === undefined && Object.keys(impManifest).sort().join(',') === 'accounts,movements,periods,settings');
+
 console.log('\n===== ENGINE: ' + (checks - failures) + '/' + checks + ' pruebas OK, ' + failures + ' fallidas =====');
 process.exit(failures ? 1 : 0);

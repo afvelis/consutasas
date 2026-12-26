@@ -480,6 +480,10 @@
     return (typeof v === 'number' && isFinite(v)) ? v : null;
   }
 
+  function _isPlainObject(v) {
+    return v != null && typeof v === 'object' && !Array.isArray(v);
+  }
+
   function fxWarnings(fx) { return (fx && fx.warnings) ? fx.warnings.slice() : []; }
 
   /* Libro de anuncios: los ads del bot (`pairs[F].ads.compra` asc / `ads.venta` desc,
@@ -1323,7 +1327,9 @@
     var mv = {
       date: req.date, type: 'operation',
       in: { account: req.depositAccount || null, currency: q.currencyIn, amount: q.deposit, rateAt: rateIn },
-      out: { account: req.deliverAccount === undefined ? req.depositAccount : req.deliverAccount, currency: q.currencyOut, amount: q.delivered, rateAt: rateOut },
+      // Sin cuenta de entrega (undefined/null) la salida es EXTERNA: nunca se hereda
+      // la cuenta del depósito.
+      out: { account: req.deliverAccount != null ? req.deliverAccount : null, currency: q.currencyOut, amount: q.delivered, rateAt: rateOut },
       note: req.note || ('Caso ' + q.currencyIn + '→' + q.currencyOut + (q.referencial ? ' (referencial)' : '')),
       // Los trades son SIEMPRE del negocio: la marca va en el movimiento (al mismo
       // nivel que `case`), que es lo que lee `ambitoPorCuenta`.
@@ -1577,6 +1583,17 @@
   /* Movimientos 'operation' que le corresponden a una persona: los que llevan su
    * `meta.case.terceroNombre`; para 'Iglesia', todos (el diezmo sale de cada base);
    * para 'Sin asignar', los que tienen tercero > 0 y ningún nombre. */
+  /* Una reversa es un movimiento `operation` con `meta.case.reversalOf` (el seq del
+   * original) o, si el original no tenía `meta.case`, `meta.reversalOf`: sus importes
+   * del caso vienen NEGADOS y resta en todos los agregados. Se detecta por la
+   * PRESENCIA de la clave para reconocer también reversas con reversalOf null. */
+  function _esReversa(m) {
+    var meta = (m && m.meta && typeof m.meta === 'object') ? m.meta : null;
+    var c = (meta && meta.case && typeof meta.case === 'object') ? meta.case : null;
+    return !!((c && Object.prototype.hasOwnProperty.call(c, 'reversalOf')) ||
+      (meta && Object.prototype.hasOwnProperty.call(meta, 'reversalOf')));
+  }
+
   function personTrades(state, name) {
     var movs = (state && Array.isArray(state.movements)) ? state.movements : [];
     return movs.filter(function (m) {
@@ -1586,7 +1603,7 @@
       if (!c) return false;
       if (name === SIN_ASIGNAR) {
         var raw = c.raw || { diezmo: c.diezmo, tercero: c.tercero };
-        return !c.terceroNombre && (num(raw.tercero) || 0) > 0;
+        return !c.terceroNombre && Math.abs(num(raw.tercero) || 0) > 1e-12;
       }
       return c.terceroNombre === name;
     });
@@ -1637,9 +1654,11 @@
         var raw = c.raw || { diezmo: c.diezmo, tercero: c.tercero };
         var tercero = num(raw.tercero) || 0;
         var diezmo = num(raw.diezmo) || 0;
+        // El raw de una reversa viene NEGADO: el guard es por distinto de 0 (no > 0)
+        // para que la reversa reste de verdad.
         if (c.terceroNombre) slot(c.terceroNombre).owed25 += tercero;
-        else if (tercero > 0) slot(SIN_ASIGNAR).owed25 += tercero; // deuda sin dueño: no desaparece
-        if (diezmo > 0) slot(IGLESIA).owedDiezmo += diezmo; // 'Iglesia' existe solo si hay diezmo
+        else if (Math.abs(tercero) > 1e-12) slot(SIN_ASIGNAR).owed25 += tercero; // deuda sin dueño: no desaparece
+        if (Math.abs(diezmo) > 1e-12) slot(IGLESIA).owedDiezmo += diezmo; // 'Iglesia' existe solo si hay diezmo
       }
       // Sin `concepto` (o 'pago') el movimiento es un pago: comportamiento de siempre.
       var concepto = meta.concepto || 'pago';
@@ -1685,7 +1704,10 @@
         cobros: cobrosUsd,
         balancePrestamos: round3(cobrosUsd - prestamosUsd),
         balance: round3(owed25 + owedDiezmo - paid - prestamosUsd + cobrosUsd),
-        trades: personTrades(state, name).length
+        // Conteo con signo: +1 normal, −1 reversa (case.reversalOf).
+        trades: personTrades(state, name).reduce(function (n, m) {
+          return n + (_esReversa(m) ? -1 : 1);
+        }, 0)
       };
     });
     Object.defineProperty(res, 'warnings', { value: warnings, enumerable: false });
@@ -1700,7 +1722,9 @@
    * para revaluar los préstamos tipo B: sin él se valoran a su tasa de origen. */
   function personReport(state, name, fx) {
     var nombre = (name == null) ? '' : String(name);
-    var trades = personTrades(state, nombre).map(function (m) {
+    // Las reversas no duplican filas del detalle: los totales salen de personLedger
+    // (que sí las resta). El histórico conserva el original y su reversa.
+    var trades = personTrades(state, nombre).filter(function (m) { return !_esReversa(m); }).map(function (m) {
       var c = (m.meta && m.meta.case) || {};
       var ladoIn = m.in || {}, ladoOut = m.out || {};
       return {
@@ -2231,7 +2255,8 @@
       if (d < primero || m.type !== 'operation') return;
       var c = m.meta && m.meta.case;
       if (!c) return;
-      ops.trades += 1;
+      // Trades con signo: una reversa resta (sus importes del caso vienen negados).
+      ops.trades += _esReversa(m) ? -1 : 1;
       ops.volumenUsd += num(c.grossUsd) || 0;
       ops.base += num(c.base) || 0;
       ops.tercero += num(c.tercero) || 0;
@@ -2386,6 +2411,7 @@
     state.movements.forEach(function (m) {
       if (m.type === 'operation' && m.meta && m.meta.case) {
         var c = m.meta.case;
+        // La reversa trae el raw NEGADO: la suma resta sin guards > 0.
         var raw = c.raw || { diezmo: c.diezmo, tercero: c.tercero }; // totales desde valores crudos
         liab.diezmo += raw.diezmo || 0;
         liab.tercero += raw.tercero || 0;
@@ -2402,13 +2428,26 @@
     };
   }
 
+  /* Integridad del respaldo: SHA-256 del JSON canónico (claves ordenadas
+   * recursivamente) de los cuatro campos que importState acepta. Va aparte de la
+   * cadena de hashes (que solo cubre `movements`): detecta también la alteración de
+   * settings/accounts/periods. Un respaldo antiguo SIN `integrity` sigue entrando si
+   * pasa las validaciones de forma y la cadena. */
   function exportState(state) {
+    var settings = JSON.parse(JSON.stringify(state.settings));
+    var accounts = JSON.parse(JSON.stringify(state.accounts));
+    var movements = JSON.parse(JSON.stringify(state.movements));
+    var periods = JSON.parse(JSON.stringify(state.periods || {}));
     return {
       format: 'consutasas/v2', version: VERSION, exportedAt: new Date().toISOString(),
-      settings: JSON.parse(JSON.stringify(state.settings)),
-      accounts: JSON.parse(JSON.stringify(state.accounts)),
-      movements: JSON.parse(JSON.stringify(state.movements)),
-      periods: JSON.parse(JSON.stringify(state.periods)),
+      settings: settings,
+      accounts: accounts,
+      movements: movements,
+      periods: periods,
+      integrity: {
+        algo: 'sha256',
+        value: sha256Hex(canonicalJson({ settings: settings, accounts: accounts, movements: movements, periods: periods }))
+      },
       manifest: manifest(state)
     };
   }
@@ -2433,20 +2472,79 @@
     if (!payload || payload.format !== 'consutasas/v2' || !Array.isArray(payload.movements)) {
       throw new Error('Respaldo inválido: se espera `consutasas/v2` con movimientos.');
     }
-    var state = {
-      settings: payload.settings && typeof payload.settings === 'object' ? payload.settings : defaultSettings(),
-      accounts: Array.isArray(payload.accounts) && payload.accounts.length ? payload.accounts : INITIAL_ACCOUNTS,
-      movements: payload.movements,
-      periods: payload.periods && typeof payload.periods === 'object' ? payload.periods : {}
-    };
-    if (!verifyChain(state.movements)) throw new Error('Cadena de hashes inválida: el respaldo fue alterado.');
-    if (state.movements.some(function (m) { return m.seq !== state.movements.indexOf(m) + 1; })) {
+    // La cadena y la numeración mandan: manipular un movimiento da el error de
+    // cadena exacto antes que cualquier otro.
+    if (!verifyChain(payload.movements)) throw new Error('Cadena de hashes inválida: el respaldo fue alterado.');
+    if (payload.movements.some(function (m, i) { return m.seq !== i + 1; })) {
       throw new Error('Numeración de movimientos inconsistente en el respaldo.');
     }
-    if (payload.accounts && payload.accounts.some(function (a) {
-      return !a.id || !a.name || CURRENCIES.indexOf(a.currency) < 0;
-    })) throw new Error('Cuentas inválidas en el respaldo.');
-    return state;
+
+    // settings: ausente/null -> defaults; si viene, objeto plano mezclado con defaults
+    // (mismo merge que load: claves ausentes no quedan undefined/NaN).
+    var settings;
+    if (payload.settings == null) settings = defaultSettings();
+    else {
+      if (!_isPlainObject(payload.settings)) throw new Error('Respaldo inválido: settings inválidos.');
+      settings = mergeSettings(payload.settings);
+    }
+
+    // accounts: ausente/null -> copia profunda de las iniciales; si viene, lista no
+    // vacía de cuentas con id único, nombre y moneda válidos.
+    var accounts;
+    if (payload.accounts == null) accounts = JSON.parse(JSON.stringify(INITIAL_ACCOUNTS));
+    else {
+      if (!Array.isArray(payload.accounts) || payload.accounts.length === 0) {
+        throw new Error('Cuentas inválidas en el respaldo.');
+      }
+      var vistos = Object.create(null);
+      for (var i = 0; i < payload.accounts.length; i++) {
+        var a = payload.accounts[i];
+        if (!_isPlainObject(a) ||
+            typeof a.id !== 'string' || a.id.trim() === '' ||
+            vistos[a.id] ||
+            typeof a.name !== 'string' || a.name.trim() === '' ||
+            CURRENCIES.indexOf(a.currency) < 0) {
+          throw new Error('Cuentas inválidas en el respaldo.');
+        }
+        vistos[a.id] = true;
+      }
+      accounts = payload.accounts;
+    }
+
+    // periods: ausente/null -> {}; si viene, objeto plano con claves YYYY-MM (mes 01-12)
+    // y valor objeto plano.
+    var periods;
+    if (payload.periods == null) periods = {};
+    else {
+      if (!_isPlainObject(payload.periods)) throw new Error('Periodos inválidos en el respaldo.');
+      Object.keys(payload.periods).forEach(function (k) {
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(k) || !_isPlainObject(payload.periods[k])) {
+          throw new Error('Periodos inválidos en el respaldo.');
+        }
+      });
+      periods = payload.periods;
+    }
+
+    // integrity (si está presente): objeto {algo:'sha256', value:string}; se recalcula
+    // sobre los campos originales que se van a aceptar (los defaults si faltan).
+    // Textos exactos: mal formada -> 'Respaldo inválido: integridad mal formada.';
+    // no coincide -> 'Integridad del respaldo inválida: el respaldo fue alterado.'.
+    if (payload.integrity !== undefined) {
+      var integ = payload.integrity;
+      if (!_isPlainObject(integ) || integ.algo !== 'sha256' || typeof integ.value !== 'string') {
+        throw new Error('Respaldo inválido: integridad mal formada.');
+      }
+      var base = {
+        settings: payload.settings == null ? defaultSettings() : payload.settings,
+        accounts: payload.accounts == null ? INITIAL_ACCOUNTS : payload.accounts,
+        movements: payload.movements,
+        periods: payload.periods == null ? {} : payload.periods
+      };
+      if (sha256Hex(canonicalJson(base)) !== integ.value) {
+        throw new Error('Integridad del respaldo inválida: el respaldo fue alterado.');
+      }
+    }
+    return { settings: settings, accounts: accounts, movements: payload.movements, periods: periods };
   }
 
   // ==================== API pública ====================

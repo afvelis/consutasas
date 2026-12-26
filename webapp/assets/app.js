@@ -3984,9 +3984,29 @@
 
   // === Sugerencias de conversión para cubrir déficit de saldo ===
   // ==================== Crear reversa de movimiento (corregir operación) ====================
-  function createReversal(originalMv) {
+
+  /* Importes monetarios de `meta.case`: al revertir se niegan TODOS; las tasas
+   * (rateAtIn, rateAtOut, effectiveRate, commission, commissionPct, marginPct,
+   * rateInfo) y los textos quedan intactos. */
+  var CASE_MONETARY_KEYS = ['grossUsd', 'profitUsd', 'grossProfit', 'base', 'diezmo', 'tercero', 'neto', 'commissionUsd', 'retainedUsd'];
+  var CASE_RAW_MONETARY_KEYS = ['profit', 'tercero', 'diezmo', 'profitUsd', 'grossUsd', 'base', 'neto', 'grossProfit', 'commissionUsd', 'retainedUsd'];
+  function _negarImportesCaso(obj, keys) {
+    if (!obj || typeof obj !== 'object') return;
+    keys.forEach(function (k) {
+      if (typeof obj[k] === 'number' && isFinite(obj[k])) obj[k] = -obj[k];
+    });
+  }
+  /* Una reversa se reconoce por la PRESENCIA de `reversalOf` (aunque su valor sea
+   * null/undefined cuando el original no tenía seq). */
+  function _esReversaCaso(c) {
+    return !!(c && typeof c === 'object' && Object.prototype.hasOwnProperty.call(c, 'reversalOf'));
+  }
+
+  function createReversal(originalMv, seq) {
     var eng = globalThis.CTEngine;
     if (!originalMv || !originalMv.type) return null;
+    var originalSeq = (seq != null) ? seq : originalMv.seq;
+    var reversalOf = (originalSeq != null) ? originalSeq : null;
 
     var reversal = {
       date: todayISO(),
@@ -3994,39 +4014,55 @@
       in: null,
       out: null,
       meta: {},
-      note: 'REVERSA #' + originalMv.seq + ': ' + (originalMv.note || originalMv.type)
+      note: 'REVERSA #' + (originalSeq != null ? originalSeq : originalMv.seq) + ': ' + (originalMv.note || originalMv.type)
     };
 
-    // Invertir in/out para la reversa
+    // Invertir in/out para la reversa copiando `rateAt` cruzado: la pata de la
+    // reversa conserva la valoración histórica de la pata original opuesta.
     if (originalMv.in) {
       reversal.out = {
         account: originalMv.in.account,
         currency: originalMv.in.currency,
-        amount: originalMv.in.amount
+        amount: originalMv.in.amount,
+        rateAt: originalMv.in.rateAt
       };
     }
     if (originalMv.out) {
       reversal.in = {
         account: originalMv.out.account,
         currency: originalMv.out.currency,
-        amount: originalMv.out.amount
+        amount: originalMv.out.amount,
+        rateAt: originalMv.out.rateAt
       };
     }
 
-    // Si era un caso P2P, copiar el meta del caso
+    // Solo se copia el ÁMBITO y el CASO del original (nunca `meta.person` ni otras
+    // claves ajenas: una reversa no es un pago ni un préstamo). `reversalOf` va
+    // SIEMPRE en el meta (aunque el original no tenga `meta.case`).
+    reversal.meta.reversalOf = reversalOf;
+    if (originalMv.meta && originalMv.meta.ambito != null) {
+      reversal.meta.ambito = originalMv.meta.ambito;
+    }
+    // Si era un caso P2P, clonar el caso con los importes NEGADOS (revierte de
+    // verdad: los agregados restan y no se duplica deuda/pasivos/trades).
     if (originalMv.meta && originalMv.meta.case) {
-      reversal.meta.case = Object.assign({}, originalMv.meta.case, {
-        direction: originalMv.meta.case.direction === 'AB' ? 'BA' : 'AB'
-      });
+      var caseRev = JSON.parse(JSON.stringify(originalMv.meta.case));
+      caseRev.direction = caseRev.direction === 'AB' ? 'BA' : 'AB';
+      caseRev.reversalOf = reversalOf;
+      _negarImportesCaso(caseRev, CASE_MONETARY_KEYS);
+      if (caseRev.raw && typeof caseRev.raw === 'object') {
+        _negarImportesCaso(caseRev.raw, CASE_RAW_MONETARY_KEYS);
+      }
+      reversal.meta.case = caseRev;
     }
 
     // Si era una contribución, la reversa es un retiro (y viceversa)
     if (originalMv.type === 'contribution') {
       reversal.type = 'withdrawal';
-      reversal.out = { account: originalMv.in.account, currency: originalMv.in.currency, amount: originalMv.in.amount };
+      reversal.out = { account: originalMv.in.account, currency: originalMv.in.currency, amount: originalMv.in.amount, rateAt: originalMv.in.rateAt };
     } else if (originalMv.type === 'withdrawal') {
       reversal.type = 'contribution';
-      reversal.in = { account: originalMv.out.account, currency: originalMv.out.currency, amount: originalMv.out.amount };
+      reversal.in = { account: originalMv.out.account, currency: originalMv.out.currency, amount: originalMv.out.amount, rateAt: originalMv.out.rateAt };
     } else if (originalMv.type === 'transfer' || originalMv.type === 'exchange') {
       // Para transferencias/conversiones: invertir in/out completamente
       reversal.type = originalMv.type;
@@ -4037,7 +4073,7 @@
       // El asiento de apertura solo tiene entrada: su reversa es una salida (withdrawal, solo `out`).
       reversal.type = 'withdrawal';
       reversal.in = null;
-      reversal.out = { account: originalMv.in.account, currency: originalMv.in.currency, amount: originalMv.in.amount };
+      reversal.out = { account: originalMv.in.account, currency: originalMv.in.currency, amount: originalMv.in.amount, rateAt: originalMv.in.rateAt };
     }
 
     if (!reversal.in && !reversal.out) {
@@ -4047,6 +4083,7 @@
 
     return reversal;
   }
+  CT.createReversal = createReversal;
 
   function findConversionsForDeficit(deficitAmount, deficitCurrency, excludeAccountId, quote) {
     var eng = globalThis.CTEngine;
@@ -6459,7 +6496,8 @@
     movs.forEach(function (m) {
       if (m.type === 'operation' && m.meta && m.meta.case) {
         const c = m.meta.case;
-        t.ops++;
+        // Conteo con signo: una reversa resta (−1) y sus importes vienen negados.
+        t.ops += _esReversaCaso(c) ? -1 : 1;
         t.base += c.base || 0;
         t.diezmo += c.diezmo || 0;
         t.tercero += c.tercero || 0;
@@ -6533,6 +6571,7 @@
         const caseInfo = m.meta && m.meta.case
           ? '<div class="rowline"><span class="name">Caso</span><span class="val num">' +
             esc((m.meta.case.pair || []).join('/') + ' ' + (m.meta.case.direction || '') +
+              (m.meta.case.reversalOf != null ? ' · reversa de #' + m.meta.case.reversalOf : '') +
               ' · plusvalía ' + fmt(m.meta.case.profitUsd, 2) + ' · neto ' + fmt(m.meta.case.neto, 2) +
               (m.meta.case.terceroNombre ? ' · tercero: ' + m.meta.case.terceroNombre : '')) + '</span></div>'
           : '';
@@ -6554,6 +6593,21 @@
           if (isNaN(seq)) return;
           var mv = S.ledger.movements.filter(function (m) { return m.seq === seq; })[0];
           if (!mv) { toast('Movimiento no encontrado.'); return; }
+          // Una sola reversa por movimiento: si ya existe (#M), se avisa y no se
+          // abre siquiera la confirmación (no se crea una segunda reversa).
+          var yaRev = S.ledger.movements.filter(function (m) {
+            return (m.meta && m.meta.reversalOf === seq) ||
+              (m.meta && m.meta.case && m.meta.case.reversalOf === seq);
+          })[0];
+          if (yaRev) {
+            showMessageAction({
+              title: 'Reversa ya existente',
+              message: 'El movimiento #' + seq + ' ya tiene una reversa registrada (#' + yaRev.seq + ').',
+              okLabel: 'Entendido',
+              danger: true
+            });
+            return;
+          }
           // `seq`/`mv` quedan capturados por el closure: la reversa se arma recién al
           // confirmar, y `appendMovement` valida antes de tocar el libro (si el mes está
           // cerrado lanza y aquí solo se avisa: no queda movimiento a medias).
@@ -6804,13 +6858,14 @@
         periodo: periodo, trades: 0, volumenUsd: 0, base: 0, tercero: 0, diezmo: 0, neto: 0,
         personas: new Set()
       });
-      g.trades++;
+      // Una reversa resta (−1) y no añade persona: sus importes del caso ya vienen negados.
+      g.trades += _esReversaCaso(c) ? -1 : 1;
       g.volumenUsd += Number(c.grossUsd) || 0;
       g.base += Number(c.base) || 0;
       g.tercero += Number(c.tercero) || 0;
       g.diezmo += Number(c.diezmo) || 0;
       g.neto += Number(c.neto) || 0;
-      if (c.terceroNombre) g.personas.add(c.terceroNombre);
+      if (c.terceroNombre && !_esReversaCaso(c)) g.personas.add(c.terceroNombre);
     });
     return Object.keys(grupos).sort().reverse().map(function (k) { return grupos[k]; });
   }
