@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'workers/rates-worker/**'
+      - 'workers/sync-worker/**'
       - '.github/workflows/worker-deploy.yml'
   workflow_dispatch:
 
@@ -18,11 +19,14 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    # `workflow_dispatch` usa el ref elegido (puede ser una rama): así se puede
+    # probar el deploy de sync-worker antes de mergear a main. El checkout por
+    # defecto toma ese mismo ref.
     # El `env` va a nivel de job (no repetido en cada step) para que los `if:`
     # lean `env.CLOUDFLARE_API_TOKEN` de forma legible, en vez de repetir
     # `secrets.CLOUDFLARE_API_TOKEN` en cada step. Si el secret no existe, la
-    # variable llega vacía y el step de deploy se salta (no falla).
+    # variable llega vacía y los steps de deploy se saltan (no falla).
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -35,15 +39,23 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Tests del worker
+      - name: Tests del worker de tasas
         run: node workers/rates-worker/test/worker-tests.js
 
-      - name: Deploy con wrangler
+      - name: Tests del worker de sincronización
+        run: node workers/sync-worker/test/worker-tests.js
+
+      - name: Deploy rates-worker con wrangler
         if: env.CLOUDFLARE_API_TOKEN != ''
         working-directory: workers/rates-worker
+        run: npx --yes wrangler@3 deploy
+
+      - name: Deploy sync-worker con wrangler
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        working-directory: workers/sync-worker
         run: npx --yes wrangler@3 deploy
 
       - name: Aviso si falta el token
         if: env.CLOUDFLARE_API_TOKEN == ''
         run: |
-          echo "::warning::Falta el secret CLOUDFLARE_API_TOKEN. El Worker NO se ha desplegado; usa el dashboard o añade el secret."
+          echo "::warning::Falta el secret CLOUDFLARE_API_TOKEN. Los Workers NO se han desplegado; usa el dashboard o añade el secret."

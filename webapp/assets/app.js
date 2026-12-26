@@ -7457,6 +7457,11 @@
         txt.textContent = 'La configuración de la nube cambió (rev ' + rev + ') y este dispositivo también tiene cambios locales. ' +
           'Elegí si adoptar la de la nube o sobrescribirla con la de este dispositivo.';
       }
+      const ocupado = !!(info.syncing || info.status === 'syncing');
+      const adoptarBtn = el('sync-conflicto-adoptar');
+      const sobrescribirBtn = el('sync-conflicto-sobrescribir');
+      if (adoptarBtn) adoptarBtn.disabled = ocupado;
+      if (sobrescribirBtn) sobrescribirBtn.disabled = ocupado;
     }
     const divergencia = el('sync-divergencia');
     if (divergencia) {

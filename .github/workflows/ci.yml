@@ -31,7 +31,9 @@ jobs:
           node --check webapp/assets/app.js
           node --check webapp/assets/tasas.js
           node --check webapp/assets/engine.js
+          node --check webapp/assets/sync.js
           node --check workers/rates-worker/src/index.js
+          node --check workers/sync-worker/src/index.js
 
       - name: Test suites
         run: node webapp/test/run-all.js
@@ -45,4 +47,5 @@ jobs:
         run: |
           test -f webapp/dist/index.html
           test -f webapp/dist/data/rates.json
+          test -f webapp/dist/assets/sync.js
           ls -la webapp/dist/assets/

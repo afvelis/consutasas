@@ -1501,7 +1501,16 @@
 
   // ==================== Resolución de conflicto de meta ====================
 
+  /* P2 residual: igual que discardPending, si hay un ciclo en vuelo espera a
+     que asiente antes de leer `state.conflict`/reconstruir el libro local. */
   function resolveConflictAdoptRemote() {
+    if (syncPromise) {
+      return waitForSync(function () { return resolveConflictAdoptRemote(); });
+    }
+    return resolveConflictAdoptRemoteInternal();
+  }
+
+  function resolveConflictAdoptRemoteInternal() {
     var conflict = state.conflict;
     if (!conflict || !conflict.payload || typeof conflict.payload !== 'object') {
       return Promise.resolve({ ok: false, error: 'no_conflict', message: 'No hay conflicto de configuración para resolver.' });

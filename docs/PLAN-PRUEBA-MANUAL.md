@@ -6,7 +6,7 @@ No hay que instalar nada ni escribir comandos: todo se hace con el ratón y el t
 Al final hay dos secciones que importan: **criterios de aprobación** (qué tiene que cumplirse
 para pasar a producción) y **cómo reportarme un fallo**.
 
-Son **222 pasos** repartidos en 13 bloques. La copia para leer cómoda en el navegador (y en el móvil) está en
+Son **243 pasos** repartidos en 14 bloques. La copia para leer cómoda en el navegador (y en el móvil) está en
 `https://ads-sense-cheapest-farms.trycloudflare.com/dist/e2e/plan.html`; la versión de referencia, la que se
 versiona, es `docs/PLAN-PRUEBA-MANUAL.md`.
 
@@ -14,8 +14,8 @@ versiona, es `docs/PLAN-PRUEBA-MANUAL.md`.
 
 ## Cómo leer este documento
 
-- Cada paso tiene un número (**P1**, **P2**…) y **tres líneas**:
-  `Acción` (lo que haces), `Debes ver` (lo que debería pasar) y `Fallo si` (la señal de que algo está mal).
+- Cada paso tiene un número (**P1**, **P2**…) y sus líneas:
+  `Acción` (lo que haces), `Qué debes ver` (lo que debería pasar), `Fallo si` (la señal de que algo está mal) y, en B13, `Repórtame` (qué datos enviar si falla).
 - **Un paso = una acción.** Si un paso te pide dos cosas, es un fallo del documento: avísame.
 - No hay que marcar nada mientras ejecutas. Al final de cada bloque hay una línea
   «Si todo el bloque pasa: marca [x]»: esa sí la marcas tú, sólo si **todos** los pasos del bloque pasaron.
@@ -62,6 +62,7 @@ versiona, es `docs/PLAN-PRUEBA-MANUAL.md`.
 - **B10 — Intentar romperlo** (P161–P196)
 - **B11 — Integridad final** (P197–P209)
 - **B12 — Móvil** (P210–P222)
+- **B13 — Nube / sincronización** (P223–P243)
 - **Criterios de aprobación**
 - **Cómo reportarme un fallo**
 
@@ -1340,11 +1341,151 @@ desplazamiento horizontal y que los modales caben.
 
 ---
 
+## B13 — Nube / sincronización
+
+Objetivo: comprobar el respaldo/sincronización del libro entre dos dispositivos (PC y teléfono) con el
+Worker `consutasas-sync` y la base D1 `consutasas-ledger`: subir/bajar el libro, sincronizar en ambos
+sentidos, trabajar sin red, resolver un conflicto de configuración, reconocer una divergencia local,
+renovar el token de tasas, desvincular/reiniciar y verificar la integridad.
+
+> **Precondición:** un libro de prueba en la PC (puedes usar la ventana de incógnito de B0/B1) y otro
+> navegador/dispositivo para el teléfono. Usa **dos ventanas de incógnito separadas** (o PC + teléfono).
+> El token de sync (`SYNC_TOKEN`) es un secreto: **nunca lo pegues en el chat, en un issue ni en la
+> documentación**.
+
+### Paso P223 — Generar `SYNC_TOKEN` localmente y cargarlo como secret
+**Acción:** En tu terminal local genera un token largo con `openssl rand -hex 32` (o en la consola de Cloudflare) y cárgalo en el Worker de sync con `cd workers/sync-worker && npx wrangler secret put SYNC_TOKEN` (pega el valor cuando lo pida; también puede hacerse en Cloudflare → Workers & Pages → `consutasas-sync` → Settings → Variables and Secrets).
+**Qué debes ver:** Wrangler confirma que el secret `SYNC_TOKEN` quedó guardado; `npx wrangler secret list` muestra `SYNC_TOKEN` sin revelar el valor; el token quedó anotado solo en tu gestor local (no en el chat).
+**Fallo si:** El secret no aparece, se imprime el valor en un log/documento o el Worker queda sin `SYNC_TOKEN` (`GET /ledger` respondería `500 missing_secret`).
+**Repórtame:** salida de `wrangler secret list` (sin el valor), si falló el comando y el mensaje exacto.
+
+### Paso P224 — Desplegar/verificar el Worker `sync-worker`
+**Acción:** Si corresponde, desplega `workers/sync-worker` con `npx wrangler deploy` en `workers/sync-worker` o desde GitHub Actions → «Worker deploy» → Run workflow eligiendo la rama; luego abre `https://consutasas-sync.secrfinanzas.workers.dev/health`.
+**Qué debes ver:** El health responde un JSON con `"ok":true`, `"service":"consutasas-sync"` y `"version":"1.0.0"`; el workflow corre también los tests del Worker (`workers/sync-worker/test/worker-tests.js`).
+**Fallo si:** El health da error/CORS raro, el deploy falla o el workflow no incluye el worker de sync.
+**Repórtame:** URL del health con su respuesta, estado del run de Actions y mensaje de error si lo hay.
+
+### Paso P225 — Preparar PC y teléfono y mirar el badge Nube
+**Acción:** Abre la app en una ventana de incógnito en la PC y en otra ventana de incógnito en el teléfono (sin vincular todavía). Mira la cabecera junto a «Reciente/Aceptable».
+**Qué debes ver:** En ambos dispositivos el botón/badge de la cabecera dice **«Nube: sin configurar»** (aspecto de sello, clicable) y al pulsarlo se abre el modal **Nube** con la ayuda para vincular el teléfono y el campo **Token de sincronización** (password).
+**Fallo si:** No existe el badge, dice otro estado sin haber puesto token o al pulsarlo no abre el modal.
+**Repórtame:** texto exacto del badge y qué pasa al pulsarlo (captura de la cabecera/modal).
+
+### Paso P226 — Vincular la PC con el token
+**Acción:** En la PC pulsa el badge **Nube**, pega el `SYNC_TOKEN` en **Token de sincronización** y pulsa **Guardar token**. Cierra el modal con **Cerrar**.
+**Qué debes ver:** Toast «Token guardado. Sincronizando…», luego el badge cambia a **«Nube: al día»** (o «Nube: sin conexión» si no hay red) y en el modal el estado deja de decir «sin configurar»; el campo queda vacío con placeholder de token configurado.
+**Fallo si:** El token no se guarda, el badge se queda en «sin configurar» o aparece «Token de sincronización inválido» (revisa que sea el mismo `SYNC_TOKEN`).
+**Repórtame:** texto del badge/estado, toast/modal visto y si el token es el mismo del Worker.
+
+### Paso P227 — Crear un movimiento de prueba en la PC
+**Acción:** En la PC, pestaña **Cuentas** → tarjeta **Zelle** → **Ajustar saldo** → «Nuevo saldo» `100` → ámbito «Del negocio» → **Guardar**.
+**Qué debes ver:** Toast «Zelle: añadidos US$ 100,0000», Zelle con «US$ 100,0000» y en **Histórico** el movimiento «#1 · <fecha de hoy> · Apertura» con la cadena íntegra.
+**Fallo si:** El saldo no queda en 100 o no aparece el asiento #1.
+**Repórtame:** saldo de Zelle, número/nombre del último movimiento y estado de la cadena.
+
+### Paso P228 — Subir el libro de la PC a la nube
+**Acción:** En la PC pulsa el badge **Nube** → **Subir libro de este dispositivo** → confirma **Subir libro**.
+**Qué debes ver:** Toast «Libro subido a la nube (1 movimiento(s)).», el estado pasa a **al día**; en el modal desaparece el botón **Subir libro de este dispositivo** (la nube ya no está vacía); `seq` y `rev` del detalle son ≥ 1 y coinciden con el libro (1 movimiento, `rev` 1).
+**Fallo si:** Da `already_initialized` sin motivo (ya había libro de una prueba anterior), error de red/validación, o el libro local cambia.
+**Repórtame:** mensaje/toast, estado/seq/rev visibles y si el error es de nube preinicializada.
+
+### Paso P229 — Vincular el teléfono y traer el libro
+**Acción:** En el teléfono abre la app con el enlace que incluye `#sync=<tu-token>` (o pega el token en **Nube** → **Guardar token**). Si el libro no aparece solo en unos segundos, pulsa **Nube** → **Traer libro** (visible mientras el libro local siga vacío) y confirma.
+**Qué debes ver:** Si usaste `#sync=`, el fragmento se limpia de la barra de direcciones y el token queda guardado. El libro llega solo (pull automático al vincular) o con **Traer libro**: toast «Libro traído de la nube (1 movimiento(s)).» si lo pulsaste, Zelle con «US$ 100,0000», el movimiento #1 en Histórico, cadena «íntegra» y badge **«Nube: al día»**; `seq`/`rev` iguales a la PC.
+**Fallo si:** El libro no llega, se duplica el movimiento, la cadena dice «ALTERADA» o el token no se guarda con `#sync=`.
+**Repórtame:** barra de direcciones antes/después, estado del badge, movimientos y saldos que ves.
+
+### Paso P230 — Registrar en la PC y verlo en el teléfono
+**Acción:** En la PC registra otro movimiento (p. ej. **Cuentas** → **Panamá** → **Ajustar saldo** → `50` → **Guardar**) y pulsa **Nube** → **Sincronizar ahora**. En el teléfono pulsa **Nube** → **Sincronizar ahora**.
+**Qué debes ver:** En la PC aparece el asiento #2 y la cola se vacía (estado al día). En el teléfono llega el asiento #2 con el mismo hash/cabeza que la PC, Panamá en «US$ 50,0000» y la cadena íntegra.
+**Fallo si:** El teléfono no lo ve, los hashes difieren o el orden cambia.
+**Repórtame:** seq/rev de cada dispositivo, hash visible del último movimiento y estado de cadena.
+
+### Paso P231 — Registrar en el teléfono y verlo en la PC
+**Acción:** En el teléfono registra un movimiento (p. ej. **Cuentas** → **Perú** → **Ajustar saldo** → `20` → **Guardar**) y pulsa **Sincronizar ahora**. Luego en la PC pulsa **Sincronizar ahora**.
+**Qué debes ver:** El asiento queda **después** del anterior (seq #3), la PC lo recibe al sincronizar con el mismo hash que el teléfono, y ambas cadenas siguen íntegras.
+**Fallo si:** Se duplica, se reordena o la cadena de alguno deja de verificar.
+**Repórtame:** seq/rev de ambos, hash del #3 y mensaje de error (si hay).
+
+### Paso P232 — Trabajar sin red en la PC (cola pendiente)
+**Acción:** En la PC desconecta la red (modo avión o DevTools → Network → Offline), registra un movimiento (p. ej. **Cuentas** → **Efectivo USD** → **Ajustar saldo** → `10` → **Guardar**) y espera unos segundos.
+**Qué debes ver:** El saldo local se actualiza, el asiento aparece en Histórico y la cadena local sigue íntegra; el badge de Nube muestra **pendiente** o **sin conexión** con la cantidad de pendientes (1). No se pierde nada ni aparece un error grave.
+**Fallo si:** El movimiento no se registra localmente, la app se rompe o la cadena local se altera.
+**Repórtame:** estado del badge, cantidad de pendientes y cadena local.
+
+### Paso P233 — Volver la red y confirmar la cola
+**Acción:** En la PC quita el modo avión/Offline y pulsa **Nube** → **Sincronizar ahora**. Luego sincroniza el teléfono.
+**Qué debes ver:** La PC empuja el pendiente en orden (FIFO), el estado vuelve a **al día**, el pendiente desaparece del modal Nube y `seq`/`rev` avanzan; el teléfono recibe el mismo movimiento con el mismo hash.
+**Fallo si:** El pendiente queda colgado, se duplica o el teléfono no lo recibe.
+**Repórtame:** cantidad de pendientes antes/después, seq/rev finales y hash del movimiento.
+
+### Paso P234 — Conflicto de configuración: cambiar cuentas en la PC sin sincronizar
+**Acción:** En la PC activa modo avión/Offline y crea una cuenta nueva: **Cuentas** → **+ Agregar cuenta** → Nombre `Conflicto PC`, Moneda `USD`, Tipo `Banco`, **Agregar cuenta**. NO sincronices (está sin red).
+**Qué debes ver:** La cuenta «Conflicto PC» aparece en la PC y el cambio local queda pendiente de publicar (sin errores).
+**Fallo si:** No se puede crear la cuenta o la app intenta sincronizar y falla de forma visible.
+**Repórtame:** cuentas nuevas visibles y estado del badge.
+
+### Paso P235 — El teléfono publica otro cambio de cuentas
+**Acción:** En el teléfono (con red) crea una cuenta `Conflicto Tel` (**Cuentas** → **+ Agregar cuenta** → Nombre `Conflicto Tel`, Moneda `USD`, Tipo `Banco` → **Agregar cuenta**) y pulsa **Nube** → **Sincronizar ahora**.
+**Qué debes ver:** El teléfono sincroniza sin conflicto (su `rev` de configuración sube), toast/estado al día y «Conflicto Tel» queda en la nube.
+**Fallo si:** El teléfono falla o pierde cuentas.
+**Repórtame:** rev visible antes/después y cuentas que ve el teléfono.
+
+### Paso P236 — La PC sincroniza y aparece el conflicto
+**Acción:** En la PC quita el modo avión/Offline y pulsa **Nube** → **Sincronizar ahora**. Observa la alerta y abre el modal **Nube**.
+**Qué debes ver:** Estado **conflicto** / badge «Nube: conflicto»; modal de alerta «Conflicto de configuración con la nube» con el motivo real; en el modal Nube aparece la sección de conflicto con la rev remota y los botones **Usar la configuración de la nube** y **Subir mi configuración y pisar la nube** (deshabilitados si hay un sync en curso). La cuenta «Conflicto PC» sigue en el libro local y la nube NO fue pisada.
+**Fallo si:** Se resuelve solo, se pierde «Conflicto PC», la nube cambia sin confirmación o no aparece el modal.
+**Repórtame:** textos de estado/alerta, rev del conflicto y cuentas en PC.
+
+### Paso P237 — Resolver el conflicto adoptando la nube
+**Acción:** En la PC, en el modal Nube, pulsa **Usar la configuración de la nube** → confirma **Adoptar** (alternativa a probar: **Subir mi configuración y pisar la nube** → confirmar **Sobrescribir**).
+**Qué debes ver:** Toast de éxito; el estado vuelve a **al día**, el conflicto desaparece y las cuentas quedan coherentes: al adoptar, «Conflicto Tel» está y «Conflicto PC» ya no; al sobrescribir, al revés y la nube recibe tu configuración tras la confirmación.
+**Fallo si:** La cuenta local/remota queda mezclada, el conflicto no se limpia o se pisa sin confirmación.
+**Repórtame:** opción elegida, toast/estado y lista de cuentas resultante en PC y teléfono.
+
+### Paso P238 — `local_divergent`: dispositivo con libro propio
+**Acción:** En una **tercera ventana de incógnito** (sin vincular), crea un movimiento local propio (p. ej. **Cuentas** → **Zelle** → **Ajustar saldo** → `50` → **Guardar**). Después pulsa el badge **Nube**, pega el mismo `SYNC_TOKEN`, pulsa **Guardar token** y luego **Sincronizar ahora**.
+**Qué debes ver:** Badge **«Nube: libro local distinto»**; modal de alerta «Libro local distinto al de la nube» explicando que este dispositivo tiene un libro local que no coincide; **el libro local NO se reemplaza** (el movimiento #1 de 50 sigue). Al abrir **Nube**, la sección de divergencia explica la situación y ofrece **Reemplazar mi libro por el de la nube** y **Desvincular este dispositivo**. No se hace ninguna escritura automática en la nube.
+**Fallo si:** El libro local se pisa solo, se borra el movimiento, se sube algo a la nube o no aparece la explicación/acciones.
+**Repórtame:** estado/badge, texto de la alerta/sección y el movimiento local que seguís viendo.
+
+### Paso P239 — Resolver la divergencia reemplazando con respaldo previo
+**Acción:** En esa tercera ventana, en **Nube** → sección de divergencia → **Reemplazar mi libro por el de la nube** → confirma **Reemplazar**. Si querés probar el aborto, antes bloqueá la descarga (por ejemplo, cancelando/negando la descarga del navegador).
+**Qué debes ver:** Primero se descarga un respaldo JSON local (`consutasas-backup-AAAA-MM-DD.json`); si la descarga falla, aparece el modal «No se pudo crear el respaldo» con el motivo y **no se reemplaza nada**. Si la descarga funciona, luego se reemplaza el libro por el de la nube, el estado pasa a **al día**, desaparece la divergencia y el #1 local de 50 ya no está (quedan los movimientos de la nube).
+**Fallo si:** Se reemplaza sin respaldo, no aparece el modal de error si falla la descarga o el libro queda mezclado.
+**Repórtame:** si se descargó el JSON, texto del modal si falló y movimientos finales.
+
+### Paso P240 — Desvincular un dispositivo
+**Acción:** En un dispositivo vinculado abre **Nube** → **Desvincular este dispositivo** → confirma **Desvincular**.
+**Qué debes ver:** Toast «Dispositivo desvinculado de la nube.»; el badge vuelve a **«Nube: sin configurar»**; el libro local queda como estaba; en DevTools `localStorage` ya no está `ct_sync_token` ni el estado/cola de sync; la nube conserva su copia (visible desde el otro dispositivo).
+**Fallo si:** El libro local se borra, la nube pierde datos o el token sigue guardado.
+**Repórtame:** badge final, si `ct_sync_token` desapareció y qué ve el otro dispositivo.
+
+### Paso P241 — Reiniciar el libro (queda desvinculado)
+**Acción:** En un dispositivo vinculado ve a **Cuentas** → **Reiniciar libro** → escribe `BORRAR` → **Descargar respaldo y reiniciar**.
+**Qué debes ver:** El diálogo avisa «Libro reiniciado. Este dispositivo quedó desvinculado de la nube; la nube conserva su copia.»; se descarga el respaldo, la app recarga con el libro vacío y el badge **«Nube: sin configurar»**; la nube conserva sus movimientos (verificable desde el otro dispositivo).
+**Fallo si:** El dispositivo sigue vinculado y el pull devuelve el libro remoto, se pierde el respaldo o la nube cambia.
+**Repórtame:** texto del diálogo/aviso, badge tras recargar y estado del otro dispositivo.
+
+### Paso P242 — Renovación del token de tasas (`token_expired`)
+**Acción:** Simula un `GH_TOKEN` vencido/inválido (o esperá el vencimiento real) y en la app pulsa **Tasas** → **Actualizar** o **Forzar bot**. Luego corregí el secret en Cloudflare y volvé a la app.
+**Qué debes ver:** Se abre el modal propio **«El token de tasas necesita renovarse»** con el paso a paso (GitHub → Settings → Developer settings → Fine-grained tokens → New token para `afvelis/consutasas` con `Actions: Read and write`; copiar el token; Cloudflare → Workers & Pages → `consutasas-rates-test` → Settings → Variables and Secrets → editar `GH_TOKEN` → pegar) y el botón **«Ya lo actualicé, reintentar»**. Mientras tanto, las tasas ya publicadas siguen disponibles (fallback/cron) y el libro/sync no se afectan. Al corregir y pulsar el botón, el modal se cierra y aparece toast «Actualización de tasas reintentada.».
+**Fallo si:** La app se queda muda, rompe las tasas ya mostradas, no ofrece el botón de reintento o el botón no reintenta el refresh.
+**Repórtame:** captura del modal, si el botón reintentó y si las tasas viejas siguieron visibles.
+
+### Paso P243 — `chainOk` en Manifiesto, Exportar e Importar
+**Acción:** En la PC ve a **Histórico** → **Mes y respaldo** → **Manifiesto**; luego **Exportar JSON** y guardá el archivo. En una ventana de incógnito limpia y sin token, ve a **Histórico** → **Importar JSON** y elegí ese archivo (si preferís, probá importar con token para ver que se pide decisión en vez de mezclar).
+**Qué debes ver:** El manifiesto muestra `"chainOk": true`, `counts.movements` igual al número de asientos visibles y un `chainHead` de 64 hex; el JSON exportado trae `format: "consutasas/v2"`, `integrity.algo: "sha256"` y `manifest` con los mismos valores. Al importar en la ventana limpia, los movimientos, saldos y cadena íntegra coinciden; con token configurado, en vez de mezclar aparece la decisión de `local_divergent` (Respaldo importado no es el libro de la nube).
+**Fallo si:** `chainOk` es `false`, los conteos/hash no coinciden, la importación pierde o altera movimientos, o con token se mezclan libros.
+**Repórtame:** salida del manifiesto (conteos/chainHead/chainOk), resultado de Exportar e Importar y, si aplica, estado de divergencia.
+
+**Si todo el bloque pasa: marca [x]**
+
 ## Criterios de aprobación
 
 Para pasar a producción tiene que cumplirse **todo** esto:
 
-1. **Cero fallos en B1–B11.** Un solo paso con «Fallo si» cumplido bloquea el pase. (Los pasos marcados
+1. **Cero fallos en B1–B11 y B13.** Un solo paso con «Fallo si» cumplido bloquea el pase. (Los pasos marcados
    como «anótalo» u «observación» no bloquean por sí solos: se decide con el informe.)
 2. **Ningún «Descuadre» y ninguna «Cadena ALTERADA»** en ningún momento de la prueba (P7, P24, P73, P93,
    P160, P199, P202, P207).

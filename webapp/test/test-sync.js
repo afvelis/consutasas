@@ -582,6 +582,7 @@ function crearEntornoApp(config) {
     /data-sync-discard/.test(appSrc) && /sync-divergencia-reemplazar/.test(appSrc) &&
     /sync-desvincular/.test(appSrc) &&
     !/loc\.hash\s*=\s*newHash/.test(syncSrc));
+  check('app.js deshabilita los botones de conflicto mientras hay sync en curso', /adoptarBtn\.disabled = ocupado/.test(appSrc) && /sobrescribirBtn\.disabled = ocupado/.test(appSrc));
   check('reiniciarLibro documenta que desvincula y tiene fallback de borrado directo de ct_sync_token sin CTSync',
     !/dispositivo sigue vinculado/.test(appSrc) &&
     /barrido genérico NO borra ct_sync_token/.test(appSrc) &&
@@ -1692,6 +1693,65 @@ function crearEntornoApp(config) {
     assert(nube.metaDoc.rev === 3, 'nube rev3, got ' + nube.metaDoc.rev);
     assert(nube.metaDoc.payload.accounts.some(a => a.id === 'local-a'), 'la nube tiene la meta local');
     assert(infoCiclo && infoCiclo.status !== 'error', 'ciclo sin error: ' + (infoCiclo && infoCiclo.status));
+  });
+
+  await caso('P2 residual: resolveConflictAdoptRemote espera al ciclo en vuelo antes de adoptar', async () => {
+    const { nube, pc } = await nubeConMeta();
+    const d = crearDispositivo(nube, { token: TOKEN }).init();
+    await d.sync.syncNow();
+    d.ledger.accounts.push({ id: 'local-a', name: 'Local A', currency: 'USD', country: null, kind: 'bank' });
+    d.save();
+    pc.ledger.accounts.push({ id: 'remoto-b', name: 'Remoto B', currency: 'USD', country: null, kind: 'bank' });
+    pc.save();
+    await pc.sync.syncNow();
+    const conflicto = await d.sync.pushMeta();
+    assert(conflicto && conflicto.error === 'rev_conflict', 'conflicto=' + JSON.stringify(conflicto));
+    assert(d.sync.status().status === 'conflict', 'estado conflict previo');
+    nube.delayMs = 20;
+    const ciclo = d.sync.syncNow();
+    const adopt = d.sync.resolveConflictAdoptRemote();
+    // Mientras el ciclo sigue en vuelo, adoptar NO debe haber tocado el libro local.
+    assert(d.ledger.accounts.some(a => a.id === 'local-a') &&
+      !d.ledger.accounts.some(a => a.id === 'remoto-b'),
+      'resolveConflictAdoptRemote mutó el libro antes de que asiente el ciclo');
+    const [, res] = await Promise.all([ciclo, adopt]);
+    nube.delayMs = 0;
+    assert(res && res.ok === true, 'adopt=' + JSON.stringify(res));
+    assert(d.ledger.accounts.some(a => a.id === 'remoto-b') &&
+      !d.ledger.accounts.some(a => a.id === 'local-a'),
+      'adopt no aplicó la meta remota tras esperar');
+    assert(d.sync.status().status === 'idle' && d.sync.status().conflict === null, 'estado tras adoptar');
+  });
+
+  await caso('P2 residual: pushMetaWithBase bloquea la sobrescritura si local_divergent (cero requests, nube intacta)', async () => {
+    const { nube, pc } = await nubeConMeta();
+    const d = crearDispositivo(nube, { token: TOKEN }).init();
+    await d.sync.syncNow();
+    d.ledger.accounts.push({ id: 'local-a', name: 'Local A', currency: 'USD', country: null, kind: 'bank' });
+    d.save();
+    pc.ledger.accounts.push({ id: 'remoto-b', name: 'Remoto B', currency: 'USD', country: null, kind: 'bank' });
+    pc.save();
+    await pc.sync.syncNow();
+    const conflicto = await d.sync.pushMeta();
+    assert(conflicto && conflicto.error === 'rev_conflict', 'conflicto=' + JSON.stringify(conflicto));
+    assert(d.sync.status().conflict && d.sync.status().conflict.rev === 2, 'conflicto rev2');
+    // Movimiento local extra (sin encolar) para provocar divergencia conservando el conflict
+    d.sync.suspendCapture();
+    d.eng.appendMovement(d.ledger, movContribution(5, 'Local extra'));
+    d.eng.save(d.ledger, d.store);
+    d.sync.resumeCapture();
+    const info = await d.sync.syncNow();
+    assert(info.status === 'local_divergent', 'debe quedar local_divergent: ' + info.status);
+    assert(d.sync.status().conflict && d.sync.status().conflict.rev === 2, 'conflict preservado bajo divergencia');
+    const reqAntes = nube.requests.length;
+    const metaAntes = JSON.stringify(nube.metaDoc);
+    const movsAntes = JSON.stringify(d.ledger.movements);
+    const res = await d.sync.resolveConflictOverwriteLocal();
+    assert(res && res.ok === false && res.error === 'local_divergent',
+      'debe bloquear sobrescritura: ' + JSON.stringify(res));
+    assert(nube.requests.length === reqAntes, 'hubo requests con local_divergent: ' + (nube.requests.length - reqAntes));
+    assert(JSON.stringify(nube.metaDoc) === metaAntes, 'la nube se tocó con local_divergent');
+    assert(JSON.stringify(d.ledger.movements) === movsAntes, 'el libro local cambió con local_divergent');
   });
 
   await caso('P2-3: si falla el save del import, la cola de sync del libro viejo queda intacta', async () => {

@@ -2,8 +2,8 @@
 /* Runner único de la batería Node de ConsuTasas — `node webapp/test/run-all.js`.
  *
  * Descubre todas las suites `webapp/test/*.js` (solo se excluye este runner; los
- * `.py` de Playwright quedan fuera porque no son Node) y añade la suite del
- * Worker. Cada archivo corre en su propio proceso con `spawnSync` y timeout de
+ * `.py` de Playwright quedan fuera porque no son Node) y añade las suites de
+ * los Workers (rates-worker y sync-worker). Cada archivo corre en su propio proceso con `spawnSync` y timeout de
  * 120 s, así una suite colgada no bloquea al resto. Una suite cuenta como OK solo
  * si el exit code es 0, no expiró y su salida no trae ningún «✗».
  *
@@ -21,7 +21,8 @@ const { spawnSync } = require('child_process');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const WEBAPP_TEST_DIR = __dirname;
-const WORKER_TEST = path.join(REPO_ROOT, 'workers', 'rates-worker', 'test', 'worker-tests.js');
+const RATES_WORKER_TEST = path.join(REPO_ROOT, 'workers', 'rates-worker', 'test', 'worker-tests.js');
+const SYNC_WORKER_TEST = path.join(REPO_ROOT, 'workers', 'sync-worker', 'test', 'worker-tests.js');
 const EXCLUDED = new Set(['run-all.js']);
 const SUITE_TIMEOUT_MS = 120000;
 const TAIL_LINES = 15;
@@ -31,7 +32,8 @@ function discoverSuites() {
     .filter(function (name) { return name.endsWith('.js') && !EXCLUDED.has(name); })
     .sort()
     .map(function (name) { return path.join(WEBAPP_TEST_DIR, name); });
-  suites.push(WORKER_TEST);
+  suites.push(RATES_WORKER_TEST);
+  suites.push(SYNC_WORKER_TEST);
   return suites;
 }
 
