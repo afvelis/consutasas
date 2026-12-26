@@ -90,6 +90,10 @@
   }
   CT.esc = esc;
 
+  /* Copia profunda de los datos JSON del libro: las operaciones atómicas (migrar,
+   * importar) trabajan sobre el clon y recién lo publican en S.ledger si todo va bien. */
+  function deepClone(v) { return JSON.parse(JSON.stringify(v)); }
+
   const nf = (min, max) => new Intl.NumberFormat('es-VE', { minimumFractionDigits: min, maximumFractionDigits: max });
   const NF0 = nf(0, 0), NF2 = nf(2, 2), NF4 = nf(2, 4), NF8 = nf(8, 8);
   const nfEN = (min, max) => new Intl.NumberFormat('en-US', { minimumFractionDigits: min, maximumFractionDigits: max });
@@ -2145,7 +2149,7 @@
           try {
             var s = JSON.parse(btn.getAttribute('data-conv-suggestion'));
             executeConversionSuggestion(s);
-          } catch (e) { toast('Error al procesar sugerencia: ' + e.message); }
+          } catch (e) { avisoError('Error en la sugerencia', 'Error al procesar sugerencia: ' + e.message); }
         });
       }
     });
@@ -2155,7 +2159,7 @@
   function registrarCaso() {
     try {
       const c = currenciesInPlay();
-      if (!c) { toast('Error: no se pudo identificar las monedas del caso.'); return; }
+      if (!c) { avisoError('Error en el caso', 'Error: no se pudo identificar las monedas del caso.'); return; }
       // §9: con importes fijos (la VARIABLE se editó en el desglose) el modal
       // abre con el quote de la corrida, no con uno recotizado: se registra
       // exactamente lo que muestran los dos campos.
@@ -2163,10 +2167,10 @@
       const q = fijo
         ? _lastQuote
         : (S.pairKey === 'USD/USD' ? quoteCase() : quoteEscenario());
-      if (!q || !q.ok) { toast(q && q.error || 'No se puede cotizar: no se puede registrar.'); return; }
+      if (!q || !q.ok) { avisoError('No se pudo registrar', q && q.error || 'No se puede cotizar: no se puede registrar.'); return; }
       showConfirmDialog(q, c);
     } catch (e) {
-      toast('Error al intentar registrar: ' + e.message);
+      avisoError('No se pudo registrar', 'Error al intentar registrar: ' + e.message);
     }
   }
   CT.registrarCaso = registrarCaso;
@@ -2334,7 +2338,7 @@
             }
           }
         } catch (e) {
-          toast('Error al registrar: ' + e.message);
+          avisoError('No se pudo registrar', 'Error al registrar: ' + e.message);
         }
       });
     }
@@ -2451,10 +2455,10 @@
     _confirmDest = c.currencyOut;
     _pendingAcc = leerCuentasSeleccionadas();
     const dialog = el('dialog-confirm-op');
-    if (!dialog) { toast('ERROR: dialog element not found!'); return; }
+    if (!dialog) { avisoError('Error en el caso', 'ERROR: dialog element not found!'); return; }
     const depositInput = el('confirm-deposit');
     const deliveredInput = el('confirm-delivered');
-    if (!depositInput || !deliveredInput) { toast('ERROR: inputs not found!'); return; }
+    if (!depositInput || !deliveredInput) { avisoError('Error en el caso', 'ERROR: inputs not found!'); return; }
 
     // numInput (no fmtEN): un <input type="number"> rechaza "26,784.00" y queda vacío.
     depositInput.value = numInput(q.deposit, 2);
@@ -2690,7 +2694,7 @@
     // #dialog-confirm tapa el modal): un segundo clic no la reabre ni registra.
     if (_confirmActionCb) return;
     const q = _lastQuote;
-    if (!q || !q.ok) { toast('No hay cotización válida para registrar.'); return; }
+    if (!q || !q.ok) { avisoError('No se pudo registrar', 'No hay cotización válida para registrar.'); return; }
     const c = currenciesInPlay();
     if (!c) return;
 
@@ -2866,7 +2870,7 @@
       renderHistorico();
       renderResultado();
     } catch (e) {
-      toast('No se pudo registrar: ' + e.message);
+      avisoError('No se pudo registrar', 'No se pudo registrar: ' + e.message);
     } finally {
       _registrandoConfirm = false;
       if (okBtn) okBtn.disabled = false;
@@ -2992,8 +2996,9 @@
           ? '<div class="rowline"><span class="name muted">El negocio usó de lo tuyo</span><span class="val num neg">' +
             esc(fmtMoney(Math.abs(amb.negocio), a.currency)) + '</span></div>'
           : '') +
-        (amb.sinMarca > 0
-          ? '<div class="rowline"><span class="name muted">Sin clasificar</span><span class="val num">' +
+        (Math.abs(amb.sinMarca) > 1e-9
+          ? '<div class="rowline"><span class="name muted">Sin clasificar</span><span class="val num' +
+            (amb.sinMarca < 0 ? ' neg' : '') + '">' +
             esc(fmtMoney(amb.sinMarca, a.currency)) + '</span></div>'
           : '') +
         (a.primary && !a.archived ? '<p class="muted hint">Primaria de ' + esc(a.currency) + '.</p>' : '') +
@@ -3112,6 +3117,21 @@
    * patrón de overlay que los demás modales; Cancelar cierra sin ejecutar y OK ejecuta la
    * acción una sola vez, ya con el modal cerrado. */
   var _confirmActionCb = null;
+  /* ¿El overlay ya estaba activo (otro modal visible debajo) al abrir #dialog-confirm? */
+  var _confirmActionOverlayPrevio = false;
+
+  /* Modales amplios que pueden quedar abiertos DEBAJO de #dialog-confirm y que el
+   * propio aviso tapa. Se consulta solo cuando #dialog-confirm ya estaba visible y se
+   * reemplaza su contenido: así se distingue un reemplazo normal de un aviso sobre otro
+   * modal. (Cuando #dialog-confirm no estaba abierto, basta el overlay activo.) */
+  var MODALES_BAJO_AVISO = ['dialog-alertas', 'dialog-capital-wrap', 'dialog-confirm-op', 'dialog-pago-persona'];
+  function hayModalDebajoDeAviso() {
+    for (var i = 0; i < MODALES_BAJO_AVISO.length; i++) {
+      var d = el(MODALES_BAJO_AVISO[i]);
+      if (d && d.hidden === false) return true;
+    }
+    return false;
+  }
 
   /** Abre el modal. `opts.title` / `opts.message` / `opts.okLabel` y `opts.danger` (OK en
    * rojo para acciones destructivas) son opcionales; `onOk` corre al confirmar.
@@ -3134,9 +3154,20 @@
     var cancel = el('dialog-confirm-cancel');
     if (cancel) cancel.hidden = !!opts.hideCancel;
     var dialog = el('dialog-confirm');
+    var yaAbierto = !!(dialog && dialog.hidden === false);
+    /* Si el overlay ya estaba activo (otro modal abierto debajo), al cerrar este aviso
+     * se conservan overlay y body.modal-open para ese modal subyacente. Si #dialog-confirm
+     * ya estaba visible y no hay otro modal debajo, es un reemplazo del mismo aviso (se
+     * conserva el estado previo para no perder el modal que hubiera debajo). */
+    var ov = el('modal-overlay');
+    var overlayActivo = !!(ov && ov.classList && ov.classList.contains('active'));
+    if (yaAbierto) {
+      _confirmActionOverlayPrevio = overlayActivo && (_confirmActionOverlayPrevio || hayModalDebajoDeAviso());
+    } else {
+      _confirmActionOverlayPrevio = overlayActivo;
+    }
     if (dialog) dialog.hidden = false;
-    var overlay = el('modal-overlay');
-    if (overlay) overlay.classList.add('active');
+    if (ov) ov.classList.add('active');
     document.body.classList.add('modal-open');
   }
   CT.showConfirmAction = showConfirmAction;
@@ -3149,24 +3180,37 @@
   }
   CT.showMessageAction = showMessageAction;
 
-  /** Cierra el modal sin ejecutar la acción pendiente. Si el modal amplio de capital
-   * (#dialog-capital-wrap), el diálogo de confirmación de operación
-   * (#dialog-confirm-op) o el modal «Pagar a <persona>» (#dialog-pago-persona, sobre
-   * los que este aviso se abre encima) siguen abiertos debajo, no quita overlay ni
-   * body.modal-open: deben seguir atenuados y bloqueados. */
+  /* Avisos de ERROR de acciones explícitas: mantienen el toast (compatibilidad) y
+   * abren además el modal de alerta de la app (un solo «Entendido» en danger), para
+   * que el motivo no se pierda a los 3,2 s. Si ya hay un aviso abierto, el mismo
+   * #dialog-confirm se reemplaza: no se apilan modales.
+   * Tabla de títulos por contexto (el mensaje del modal es el motivo exacto):
+   *   Casos / registro       → Error en la sugerencia · Error en el caso · No se pudo registrar
+   *   Conversión             → No se pudo registrar la conversión
+   *   Ajuste de saldo        → No se pudo guardar el saldo
+   *   Tesorería / compensar  → No se pudo compensar · Datos inválidos
+   *   Préstamos / cobro      → No se pudo crear el préstamo · No se pudo cobrar · Datos inválidos · No se pudo registrar
+   *   Histórico              → No se pudo registrar la reversa · No se pudo cerrar el mes */
+  function avisoError(titulo, mensaje) {
+    var texto = String(mensaje == null ? '' : mensaje);
+    toast(texto);
+    showMessageAction({ title: titulo, message: texto, okLabel: 'Entendido', danger: true });
+  }
+  CT.avisoError = avisoError;
+
+  /** Cierra el modal sin ejecutar la acción pendiente. Si el overlay ya estaba activo
+   * al abrir el aviso (#dialog-capital-wrap, #dialog-confirm-op, #dialog-pago-persona,
+   * #dialog-saldo-cuenta, #dialog-prestamo, #dialog-cobro, #dialog-compensar…), ese
+   * modal sigue debajo: no quita overlay ni body.modal-open. */
   function closeConfirmAction() {
     var dialog = el('dialog-confirm');
     if (dialog) dialog.hidden = true;
-    var capitalWrap = el('dialog-capital-wrap');
-    var opDialog = el('dialog-confirm-op');
-    var pagoDialog = el('dialog-pago-persona');
-    var quedaModalAbierto = (capitalWrap && !capitalWrap.hidden) || (opDialog && !opDialog.hidden) ||
-      (pagoDialog && !pagoDialog.hidden);
-    if (!quedaModalAbierto) {
+    if (!_confirmActionOverlayPrevio) {
       var overlay = el('modal-overlay');
       if (overlay) overlay.classList.remove('active');
       document.body.classList.remove('modal-open');
     }
+    _confirmActionOverlayPrevio = false;
     _confirmActionCb = null;
   }
   CT.closeConfirmAction = closeConfirmAction;
@@ -3569,7 +3613,7 @@
       eng.appendMovement(S.ledger, aplicarAmbito(mv, leerAmbito('saldo-ambito')));
       eng.save(S.ledger);
     } catch (e) {
-      toast('No se pudo registrar el saldo: ' + e.message);
+      avisoError('No se pudo guardar el saldo', 'No se pudo registrar el saldo: ' + e.message);
       return;
     }
     cerrarAjusteSaldo();
@@ -3945,14 +3989,14 @@
     var eng = globalThis.CTEngine;
     var fromAcc = eng.accountById(S.ledger, fromId);
     var toAcc = eng.accountById(S.ledger, toId);
-    if (!fromAcc) { _ultimoErrorCapital = 'Cuenta origen no encontrada.'; toast(_ultimoErrorCapital); return false; }
-    if (!toAcc) { _ultimoErrorCapital = 'Cuenta destino no encontrada.'; toast(_ultimoErrorCapital); return false; }
-    if (fromAmount <= 0) { _ultimoErrorCapital = 'Monto origen debe ser > 0.'; toast(_ultimoErrorCapital); return false; }
-    if (rate <= 0) { _ultimoErrorCapital = 'Tasa debe ser > 0.'; toast(_ultimoErrorCapital); return false; }
+    if (!fromAcc) { _ultimoErrorCapital = 'Cuenta origen no encontrada.'; avisoError('No se pudo registrar la conversión', _ultimoErrorCapital); return false; }
+    if (!toAcc) { _ultimoErrorCapital = 'Cuenta destino no encontrada.'; avisoError('No se pudo registrar la conversión', _ultimoErrorCapital); return false; }
+    if (fromAmount <= 0) { _ultimoErrorCapital = 'Monto origen debe ser > 0.'; avisoError('No se pudo registrar la conversión', _ultimoErrorCapital); return false; }
+    if (rate <= 0) { _ultimoErrorCapital = 'Tasa debe ser > 0.'; avisoError('No se pudo registrar la conversión', _ultimoErrorCapital); return false; }
     var fromBal = eng.accountBalance(S.ledger, fromId);
     if (fromAmount > fromBal.native + 1e-9) {
       _ultimoErrorCapital = '⚠️ Saldo insuficiente: ' + fromAcc.name + ' tiene ' + fmtMoney(fromBal.native, fromAcc.currency) + ', intentas convertir ' + fmtMoney(fromAmount, fromAcc.currency);
-      toast(_ultimoErrorCapital);
+      avisoError('No se pudo registrar la conversión', _ultimoErrorCapital);
       return false;
     }
     var delivered = fromAmount * rate;
@@ -3977,7 +4021,7 @@
       return true;
     } catch (e) {
       _ultimoErrorCapital = e.message;
-      toast('No se pudo registrar: ' + e.message);
+      avisoError('No se pudo registrar la conversión', 'No se pudo registrar: ' + e.message);
       return false;
     }
   }
@@ -4116,6 +4160,7 @@
         fromAccName: accName,
         fromCurrency: acc.currency,
         toCurrency: deficitCurrency,
+        toAccId: excludeAccountId,
         amountFrom: actualFrom,
         amountDelivered: actualDelivered,
         rate: sellRate,
@@ -4136,19 +4181,40 @@
     return suggestions;
   }
 
+  /* Cuenta destino de una sugerencia: `toAccId` viene en las sugerencias nuevas (la
+   * cuenta con déficit, de la moneda a recibir); en datos viejos sin `toAccId` se usa
+   * la primaria no archivada de `toCurrency` o, si no hay, la primera no archivada. */
+  function cuentaDestinoSugerencia(s) {
+    if (s.toAccId) return s.toAccId;
+    var cuentas = (S.ledger && S.ledger.accounts ? S.ledger.accounts : []).filter(function (a) {
+      return !a.archived && a.currency === s.toCurrency;
+    });
+    var primaria = cuentas.filter(function (a) { return a.primary; })[0] || cuentas[0];
+    return primaria ? primaria.id : null;
+  }
+
   function executeConversionSuggestion(s) {
     if (!s || !s.fromAccId) return;
+    var toAccId = cuentaDestinoSugerencia(s);
+    if (!toAccId) {
+      avisoError('No se pudo registrar la conversión',
+        'No hay una cuenta ' + (s.toCurrency || '') + ' disponible para recibir la conversión.');
+      return;
+    }
     // Confirmar (modal propio de la app, no el diálogo nativo del navegador)
     var msg = 'Convertir ' + fmtMoney(s.amountFrom, s.fromCurrency) + ' de ' + s.fromAccName +
       ' a ' + fmtMoney(s.amountDelivered, s.toCurrency) + ' a tasa ' + fmt(s.rate, 4) + '?';
     showConfirmAction({ title: 'Convertir', message: msg, okLabel: 'Convertir' }, function () {
       var date = todayISO();
-      if (createExchange(s.fromAccId, null, s.amountFrom, s.rate, date)) {
-        toast('Conversión registrada. Recargando...');
-        // Re-render para reflejar cambios
-        afterLedgerMutation();
-      } else {
-        toast('No se pudo registrar la conversión.');
+      if (createExchange(s.fromAccId, toAccId, s.amountFrom, s.rate, date, null)) {
+        // createExchange ya registra el movimiento, guarda, emite el toast de éxito
+        // («Conversión de … registrada.») y llama afterLedgerMutation().
+        return;
+      }
+      // createExchange ya abrió su aviso de error (y su toast) con el motivo exacto;
+      // solo si no dejó motivo se usa el aviso genérico de la conversión.
+      if (!_ultimoErrorCapital) {
+        avisoError('No se pudo registrar la conversión', 'No se pudo registrar la conversión.');
       }
     });
   }
@@ -4875,7 +4941,7 @@
     if (!dialog || !S.fx) return;
     const t = globalThis.CTEngine.treasury(S.ledger, S.fx);
     const corta = t.accounts[accountId];
-    if (!corta || !corta.short) { toast('La cuenta no está en descubierto.'); return; }
+    if (!corta || !corta.short) { avisoError('No se pudo compensar', 'La cuenta no está en descubierto.'); return; }
     compensarSesion = { accountId: accountId };
     const pendiente = -corta.units;
     const nom = el('comp-persona-cuenta');
@@ -4921,8 +4987,8 @@
   function confirmarCompensar() {
     const eng = globalThis.CTEngine;
     const d = leerCompensar();
-    if (!d) { toast('No hay un descubierto en sesión: cerrá y volvé a abrirlo.'); return; }
-    if (!d.valido) { toast('Revisá el monto, la tasa y el saldo de la cuenta de pago.'); return; }
+    if (!d) { avisoError('No se pudo compensar', 'No hay un descubierto en sesión: cerrá y volvé a abrirlo.'); return; }
+    if (!d.valido) { avisoError('Datos inválidos', 'Revisá el monto, la tasa y el saldo de la cuenta de pago.'); return; }
     const mv = {
       date: todayISO(),
       type: 'exchange',
@@ -4940,7 +5006,7 @@
       eng.appendMovement(S.ledger, mv);
       eng.save(S.ledger);
     } catch (e) {
-      toast('No se pudo registrar: ' + e.message);
+      avisoError('No se pudo compensar', 'No se pudo registrar: ' + e.message);
       return;
     }
     const nombre = d.corta.name;
@@ -5233,7 +5299,7 @@
   function abrirNuevoPrestamo() {
     const dialog = el('dialog-prestamo');
     if (!dialog || !S.ledger) return;
-    if (!S.fx) { toast('Faltan las tasas para valorar el prestamo.'); return; }
+    if (!S.fx) { avisoError('No se pudo crear el préstamo', 'Faltan las tasas para valorar el prestamo.'); return; }
     const persona = el('pr-persona');
     if (persona) persona.value = '';
     const monto = el('pr-monto');
@@ -5270,7 +5336,7 @@
   function confirmarNuevoPrestamo() {
     const eng = globalThis.CTEngine;
     const d = leerNuevoPrestamo();
-    if (!d.valido) { toast('Revisá el nombre, el monto, la tasa y el saldo de la cuenta.'); return; }
+    if (!d.valido) { avisoError('Datos inválidos', 'Revisá el nombre, el monto, la tasa y el saldo de la cuenta.'); return; }
     const rateAt = d.moneda === 'USD' ? 1 : S.fx.unitsPerUsd[d.moneda];
     try {
       eng.appendMovement(S.ledger, {
@@ -5287,7 +5353,7 @@
       });
       eng.save(S.ledger);
     } catch (e) {
-      toast('No se pudo registrar: ' + e.message);
+      avisoError('No se pudo registrar', 'No se pudo registrar: ' + e.message);
       return;
     }
     const persona = d.persona;
@@ -5391,10 +5457,10 @@
   function abrirCobro(prestamoId) {
     const dialog = el('dialog-cobro');
     if (!dialog || !S.ledger) return;
-    if (!S.fx) { toast('Faltan las tasas para valorar el prestamo.'); return; }
+    if (!S.fx) { avisoError('No se pudo cobrar', 'Faltan las tasas para valorar el prestamo.'); return; }
     const p = prestamoPorId(prestamoId);
-    if (!p) { toast('Prestamo no encontrado.'); return; }
-    if (p.estado !== 'pendiente') { toast('Ese prestamo ya esta cobrado.'); return; }
+    if (!p) { avisoError('No se pudo cobrar', 'Prestamo no encontrado.'); return; }
+    if (p.estado !== 'pendiente') { avisoError('No se pudo cobrar', 'Ese prestamo ya esta cobrado.'); return; }
     cobroSesion = { prestamoId: p.id };
     const info = el('co-prestamo-info');
     if (info) {
@@ -5436,8 +5502,8 @@
   function confirmarCobro() {
     const eng = globalThis.CTEngine;
     const d = leerCobro();
-    if (!d) { toast('No hay un cobro en curso: cerra y volve a abrirlo.'); return; }
-    if (!d.valido) { toast('Revisá la cuenta, el monto y la tasa.'); return; }
+    if (!d) { avisoError('No se pudo cobrar', 'No hay un cobro en curso: cerra y volve a abrirlo.'); return; }
+    if (!d.valido) { avisoError('Datos inválidos', 'Revisá la cuenta, el monto y la tasa.'); return; }
     try {
       eng.appendMovement(S.ledger, {
         date: d.fecha,
@@ -5448,7 +5514,7 @@
       });
       eng.save(S.ledger);
     } catch (e) {
-      toast('No se pudo registrar: ' + e.message);
+      avisoError('No se pudo cobrar', 'No se pudo registrar: ' + e.message);
       return;
     }
     const persona = d.p.persona;
@@ -6592,7 +6658,7 @@
           var seq = parseInt(btn.getAttribute('data-correct-seq'), 10);
           if (isNaN(seq)) return;
           var mv = S.ledger.movements.filter(function (m) { return m.seq === seq; })[0];
-          if (!mv) { toast('Movimiento no encontrado.'); return; }
+          if (!mv) { avisoError('No se pudo registrar la reversa', 'Movimiento no encontrado.'); return; }
           // Una sola reversa por movimiento: si ya existe (#M), se avisa y no se
           // abre siquiera la confirmación (no se crea una segunda reversa).
           var yaRev = S.ledger.movements.filter(function (m) {
@@ -6628,7 +6694,7 @@
                 afterLedgerMutation();
               }
             } catch (e) {
-              toast('No se pudo registrar reversa: ' + e.message);
+              avisoError('No se pudo registrar la reversa', 'No se pudo registrar reversa: ' + e.message);
             }
           });
         });
@@ -6666,7 +6732,7 @@
       cerrar.dataset.bound = '1';
       cerrar.addEventListener('click', function () {
         const periodo = (el('hist-cierre-mes') && el('hist-cierre-mes').value) || '';
-        if (!periodo) { toast('No hay mes para cerrar.'); return; }
+        if (!periodo) { avisoError('No se pudo cerrar el mes', 'No hay mes para cerrar.'); return; }
         showConfirmAction({
           title: 'Cerrar mes',
           message: '¿Cerrar ' + monthLabel(periodo) + '? No se aceptarán más movimientos de ese mes.',
@@ -6681,7 +6747,7 @@
             // El aviso «<mes> no está cerrado» vive en la banda global: se repinta
             // aquí sin abrir/cerrar modales (el de alertas, si está abierto, se queda).
             renderAlertasCuentas();
-          } catch (e) { toast('No se pudo cerrar: ' + e.message); }
+          } catch (e) { avisoError('No se pudo cerrar el mes', 'No se pudo cerrar: ' + e.message); }
         });
       });
     }
@@ -6758,27 +6824,38 @@
       let payload;
       try { payload = JSON.parse(String(reader.result)); }
       catch (e) { archivoIlegible(); return; }
+      /* 1) Validación: `importState` no toca el libro; si rechaza, S.ledger queda intacto. */
+      let state;
       try {
-        const state = globalThis.CTEngine.importState(payload);
-        S.ledger = state;
-        /* Un respaldo antiguo trae la definición vieja de cuentas: se migra aquí
-         * (load() solo migra al recargar) para que Cuentas se repinte ya completo. */
-        const migracion = globalThis.CTEngine.migrarCuentas(S.ledger);
-        globalThis.CTEngine.save(S.ledger);
-        let msg = 'Respaldo importado: ' + state.movements.length + ' movimientos.';
-        const nuevas = migracion.cambios.filter(function (c) { return c.indexOf('añadida: ') === 0; }).length;
-        if (migracion.cambios.length) {
-          msg += nuevas ? ' Se añadieron ' + nuevas + ' cuentas.' : ' Cuentas migradas (' + migracion.cambios.length + ' cambios).';
-        }
-        if (migracion.avisos.length) msg += ' Aviso: ' + migracion.avisos.join(' ');
-        toast(msg);
-        afterLedgerMutation();
+        state = globalThis.CTEngine.importState(payload);
       } catch (e) {
-        // `S.ledger` solo se reasigna con el estado que devuelve importState: si el
-        // respaldo se rechaza (hash roto, formato ajeno…) el libro queda intacto.
         toast('Respaldo rechazado: ' + e.message);
         avisoRechazoRespaldo('Respaldo rechazado', e.message);
+        return;
       }
+      /* 2) Migración y guardado sobre una COPIA: se trabaja en `nuevo` y solo se publica
+       *    en S.ledger si TODO tuvo éxito (migrarCuentas + save). */
+      let nuevo, migracion;
+      try {
+        nuevo = deepClone(state);
+        /* Un respaldo antiguo trae la definición vieja de cuentas: se migra aquí
+         * (load() solo migra al recargar) para que Cuentas se repinte ya completo. */
+        migracion = globalThis.CTEngine.migrarCuentas(nuevo);
+        globalThis.CTEngine.save(nuevo);
+      } catch (e) {
+        toast('No se pudo guardar el respaldo: ' + e.message);
+        avisoRechazoRespaldo('No se pudo guardar el respaldo', e.message);
+        return;
+      }
+      S.ledger = nuevo;
+      let msg = 'Respaldo importado: ' + nuevo.movements.length + ' movimientos.';
+      const nuevas = migracion.cambios.filter(function (c) { return c.indexOf('añadida: ') === 0; }).length;
+      if (migracion.cambios.length) {
+        msg += nuevas ? ' Se añadieron ' + nuevas + ' cuentas.' : ' Cuentas migradas (' + migracion.cambios.length + ' cambios).';
+      }
+      if (migracion.avisos.length) msg += ' Aviso: ' + migracion.avisos.join(' ');
+      toast(msg);
+      afterLedgerMutation();
     };
     reader.onerror = archivoIlegible;
     reader.readAsText(file);
@@ -6812,7 +6889,8 @@
   }
 
   function migrateLegacy() {
-    const eng = globalThis.CTEngine;    const legacy = readLegacyOps();
+    const eng = globalThis.CTEngine;
+    const legacy = readLegacyOps();
     if (!legacy.length) { toast('No hay operaciones v1 en este dispositivo.'); return; }
     const migrated = eng.migrateLegacyOperations(legacy, S.ledger.movements);
     const res = el('hist-migrar-result');
@@ -6822,9 +6900,14 @@
       renderMigrateButton();
       return;
     }
+    /* Atómico: TODOS los movimientos se aplican sobre un clon del libro y se guardan
+     * ahí; si cualquiera falla (validación del motor, mes cerrado, save) S.ledger sigue
+     * siendo el objeto original sin migración parcial. Recién con éxito se publica. */
     try {
-      migrated.forEach(function (mv) { eng.appendMovement(S.ledger, mv); });
-      eng.save(S.ledger);
+      const clon = deepClone(S.ledger);
+      migrated.forEach(function (mv) { eng.appendMovement(clon, mv); });
+      eng.save(clon);
+      S.ledger = clon;
       if (res) res.textContent = 'Migradas ' + migrated.length + ' operación(es) v1 como movimientos legacy (sin cuentas: null = externo).';
       toast('Migradas ' + migrated.length + ' operación(es) v1.');
       afterLedgerMutation();

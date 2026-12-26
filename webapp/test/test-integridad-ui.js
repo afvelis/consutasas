@@ -334,6 +334,38 @@ function respaldoValido(unMovimiento) {
     engine.verifyChain(CT.S.ledger.movements) === true,
     'movs=' + CT.S.ledger.movements.length);
 
+  /* ============ [3b] Respaldo válido pero falla el guardado ============ */
+  console.log('\n[3b] Respaldo válido con engine.save fallando: S.ledger intacto y modal «No se pudo guardar el respaldo»');
+  const ledgerAntesSave = CT.S.ledger;
+  const movsAntesSave = JSON.stringify(CT.S.ledger.movements);
+  const saveOriginal = engine.save;
+  engine.save = function () { throw new Error('disco lleno'); };
+  try {
+    const validoSinMovs = respaldoValido(false);
+    importar({ name: 'valido-save-falla.json', __contenido: JSON.stringify(validoSinMovs) });
+  } finally {
+    engine.save = saveOriginal;
+  }
+  check('save falla: se conserva el toast «No se pudo guardar el respaldo: disco lleno»',
+    toastText() === 'No se pudo guardar el respaldo: disco lleno', JSON.stringify(toastText()));
+  check('save falla: S.ledger NO se reemplaza (mismo objeto y mismos movimientos)',
+    CT.S.ledger === ledgerAntesSave && JSON.stringify(CT.S.ledger.movements) === movsAntesSave &&
+    CT.S.ledger.movements.length === 1,
+    JSON.stringify([CT.S.ledger === ledgerAntesSave, CT.S.ledger.movements.length]));
+  check('save falla: modal «No se pudo guardar el respaldo» con el motivo exacto, OK Entendido danger y Cancelar oculto',
+    modalAbierto() &&
+    el('dialog-confirm-title').textContent === 'No se pudo guardar el respaldo' &&
+    el('dialog-confirm-message').textContent === 'disco lleno' &&
+    el('dialog-confirm-ok').textContent === 'Entendido' &&
+    el('dialog-confirm-ok').classList.contains('btn-danger') &&
+    el('dialog-confirm-cancel').hidden === true,
+    JSON.stringify([modal().hidden, el('dialog-confirm-title').textContent,
+      el('dialog-confirm-message').textContent]));
+  click('dialog-confirm-ok');
+  check('save falla: al cerrar Entendido se limpia overlay/body.modal-open y el libro sigue intacto',
+    modalCerradoLimpio() && CT.S.ledger === ledgerAntesSave &&
+    JSON.stringify(CT.S.ledger.movements) === movsAntesSave);
+
   /* ============ [4] Migración v1 con error ============ */
   console.log('\n[4] Migración v1: error con modal, informativo solo como toast');
   sandbox.localStorage.setItem('consumo_operations', JSON.stringify([
@@ -355,6 +387,31 @@ function respaldoValido(unMovimiento) {
   check('migración con error: Entendido cierra y limpia overlay/body.modal-open', modalCerradoLimpio());
   check('migración con error: el libro queda intacto',
     CT.S.ledger === ledgerTrasImport && CT.S.ledger.movements.length === 1);
+
+  /* ============ [4b] Lote de 3 ops con la 2ª inválida: atómico, 0 aplicadas ============ */
+  console.log('\n[4b] Migración v1 atómica: lote de 3 ops con la 2ª inválida no deja migración parcial');
+  const ledgerAntesLote = CT.S.ledger;
+  const movsAntesLote = JSON.stringify(CT.S.ledger.movements);
+  sandbox.localStorage.setItem('consumo_operations', JSON.stringify([
+    { fecha: '2026-01-05', origen: 'PEN', destino: 'VES', sale: 100, saleRate: 3.7, entry: 26, entryRate: 14.2 },
+    { fecha: '2026-01-06', origen: 'HACK', destino: 'VES', sale: 100, saleRate: 3.7, entry: 26, entryRate: 14.2 },
+    { fecha: '2026-01-07', origen: 'PEN', destino: 'VES', sale: 50, saleRate: 3.7, entry: 13, entryRate: 14.2 }
+  ]));
+  CT.migrateLegacy();
+  check('lote 3 ops: falla la 2ª con toast «No se pudo migrar: Moneda inválida en out: null» y modal',
+    toastText() === 'No se pudo migrar: Moneda inválida en out: null' &&
+    modalAbierto() &&
+    el('dialog-confirm-title').textContent === 'No se pudo migrar' &&
+    el('dialog-confirm-message').textContent === 'Moneda inválida en out: null',
+    JSON.stringify([toastText(), el('dialog-confirm-title').textContent,
+      el('dialog-confirm-message').textContent]));
+  check('lote 3 ops: el libro conserva el MISMO objeto y 0 movimientos aplicados (ni el 1º ni el 3º)',
+    CT.S.ledger === ledgerAntesLote && JSON.stringify(CT.S.ledger.movements) === movsAntesLote &&
+    CT.S.ledger.movements.length === 1,
+    JSON.stringify([CT.S.ledger === ledgerAntesLote, CT.S.ledger.movements.length,
+      CT.S.ledger.movements.map(m => m.seq + ':' + m.type)]));
+  click('dialog-confirm-ok');
+  check('lote 3 ops: Entendido cierra y limpia overlay/body.modal-open', modalCerradoLimpio());
 
   sandbox.localStorage.removeItem('consumo_operations');
   CT.migrateLegacy();

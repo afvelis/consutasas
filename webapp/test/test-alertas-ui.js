@@ -440,6 +440,12 @@ async function until(fn, ms) {
 
   /* ============ [3] «Usar esta conversión» (conversión sugerida) ============ */
   console.log('\n[3] La conversión sugerida también confirma con el modal propio');
+  /* Fondeo Zelle: la reversa de [2] dejó la cuenta en 0 USD. */
+  engine.appendMovement(st, {
+    date: '2026-01-15', type: 'contribution',
+    in: { account: 'zelle', currency: 'USD', amount: 100, rateAt: 1 },
+    note: 'fondeo prueba conversion'
+  });
   const sug = {
     fromAccId: 'zelle', fromAccName: 'Zelle', fromCurrency: 'USD',
     toCurrency: 'VES', amountFrom: 10, amountDelivered: 28000, rate: 2800, coversDeficit: true
@@ -461,11 +467,78 @@ async function until(fn, ms) {
   check('Cancelar no registra la conversión y cierra el modal',
     st.movements.length === movsAntes && el('dialog-confirm').hidden === true);
 
+  const saldoZelleConv = engine.accountBalance(st, 'zelle').native;
+  const saldoProvConv = engine.accountBalance(st, 'provincial').native;
   CT.executeConversionSuggestion(sug);
   click('dialog-confirm-ok');
-  check('Confirmar ejecuta la acción de la conversión y cierra el modal',
+  const mvConv = st.movements[st.movements.length - 1];
+  check('Confirmar registra UN movimiento exchange con las patas y montos de la sugerencia',
+    st.movements.length === movsAntes + 1 && el('dialog-confirm').hidden === true &&
+    mvConv && mvConv.type === 'exchange' &&
+    mvConv.out && mvConv.out.account === 'zelle' && mvConv.out.currency === 'USD' && mvConv.out.amount === 10 &&
+    mvConv.in && mvConv.in.account === 'provincial' && mvConv.in.currency === 'VES' && mvConv.in.amount === 28000,
+    JSON.stringify(mvConv && { type: mvConv.type, in: mvConv.in, out: mvConv.out }));
+  check('saldos tras la conversión: Zelle −10 USD y Provincial +28.000 VES (destino fallback primaria VES)',
+    engine.accountBalance(st, 'zelle').native === saldoZelleConv - 10 &&
+    engine.accountBalance(st, 'provincial').native === saldoProvConv + 28000,
+    JSON.stringify([engine.accountBalance(st, 'zelle').native, engine.accountBalance(st, 'provincial').native]));
+  check('toast único de éxito «Conversión de … a … registrada.» (sin doble toast)',
+    toastText() === 'Conversión de ' + CT.fmtMoney(sug.amountFrom, sug.fromCurrency) +
+      ' a ' + CT.fmtMoney(sug.amountDelivered, sug.toCurrency) + ' registrada.', JSON.stringify(toastText()));
+
+  /* Con `toAccId` explícito (sugerencias nuevas) el destino es esa cuenta. */
+  const sug2 = Object.assign({}, sug, { toAccId: 'mercantil', amountFrom: 5, amountDelivered: 14000 });
+  const movsAntes2 = st.movements.length;
+  const saldoMercAntes = engine.accountBalance(st, 'mercantil').native;
+  CT.executeConversionSuggestion(sug2);
+  click('dialog-confirm-ok');
+  const mvConv2 = st.movements[st.movements.length - 1];
+  check('sugerencia con toAccId: registra UN exchange con destino mercantil (5 USD → 14.000 VES)',
+    st.movements.length === movsAntes2 + 1 && mvConv2 && mvConv2.type === 'exchange' &&
+    mvConv2.out && mvConv2.out.account === 'zelle' && mvConv2.out.amount === 5 &&
+    mvConv2.in && mvConv2.in.account === 'mercantil' && mvConv2.in.amount === 14000 &&
+    engine.accountBalance(st, 'mercantil').native === saldoMercAntes + 14000,
+    JSON.stringify(mvConv2 && { type: mvConv2.type, in: mvConv2.in, out: mvConv2.out }));
+
+  /* Error de la conversión (saldo insuficiente): toast + modal de alerta de la app. */
+  const movsAntesErrConv = st.movements.length;
+  const sugErr = Object.assign({}, sug, { amountFrom: 999999, amountDelivered: 999999 * 2800 });
+  CT.executeConversionSuggestion(sugErr);
+  click('dialog-confirm-ok'); // confirma la conversión; falla createExchange
+  check('conversión con saldo insuficiente: aviso modal «No se pudo registrar la conversión» con el motivo y toast',
+    el('dialog-confirm').hidden === false &&
+    el('dialog-confirm-title').textContent === 'No se pudo registrar la conversión' &&
+    /Saldo insuficiente/.test(el('dialog-confirm-message').textContent) &&
+    /Saldo insuficiente/.test(toastText()) &&
+    el('dialog-confirm-ok').textContent === 'Entendido' &&
+    el('dialog-confirm-cancel').hidden === true &&
+    st.movements.length === movsAntesErrConv,
+    JSON.stringify([el('dialog-confirm-title').textContent, el('dialog-confirm-message').textContent, toastText()]));
+  click('dialog-confirm-ok');
+  check('cerrar el aviso de conversión fallida limpia overlay y body.modal-open',
     el('dialog-confirm').hidden === true &&
-    /Conversión registrada|No se pudo registrar la conversión/.test(toastText()), toastText());
+    !el('modal-overlay').classList.contains('active') &&
+    !documentStub.body.classList.contains('modal-open'));
+
+  /* Sin ninguna cuenta de la moneda destino: error visible antes de confirmar. */
+  const stSinVes = engine.createInitialState();
+  stSinVes.accounts = stSinVes.accounts.filter(a => a.currency !== 'VES');
+  CT.S.ledger = stSinVes;
+  CT.executeConversionSuggestion(sug);
+  check('sin cuenta destino de la moneda: aviso modal «No se pudo registrar la conversión» y nada registrado',
+    el('dialog-confirm').hidden === false &&
+    el('dialog-confirm-title').textContent === 'No se pudo registrar la conversión' &&
+    /No hay una cuenta VES/.test(el('dialog-confirm-message').textContent) &&
+    /No hay una cuenta VES/.test(toastText()) &&
+    stSinVes.movements.length === 0 &&
+    el('dialog-confirm-cancel').hidden === true,
+    JSON.stringify([el('dialog-confirm-title').textContent, el('dialog-confirm-message').textContent, stSinVes.movements.length]));
+  click('dialog-confirm-ok');
+  check('cerrar el aviso sin cuenta destino limpia overlay y body.modal-open',
+    el('dialog-confirm').hidden === true &&
+    !el('modal-overlay').classList.contains('active') &&
+    !documentStub.body.classList.contains('modal-open'));
+  CT.S.ledger = st;
   check('el confirm() nativo nunca se llamó en toda la suite', confirmCalls === 0);
 
 

@@ -857,6 +857,15 @@ function input(id, value) {
     movsErr + ' → ' + CT.S.ledger.movements.length);
   check('error de registro: toast «No se pudo registrar: fallo simulado»',
     toastText() === 'No se pudo registrar: fallo simulado', JSON.stringify(toastText()));
+  check('error de registro: aviso modal #dialog-confirm con título «No se pudo registrar», motivo exacto y OK «Entendido» en danger',
+    el('dialog-confirm').hidden === false &&
+    el('dialog-confirm-title').textContent === 'No se pudo registrar' &&
+    el('dialog-confirm-message').textContent === 'No se pudo registrar: fallo simulado' &&
+    el('dialog-confirm-ok').textContent === 'Entendido' &&
+    el('dialog-confirm-ok').classList.contains('btn-danger') &&
+    el('dialog-confirm-cancel').hidden === true,
+    JSON.stringify([el('dialog-confirm').hidden, el('dialog-confirm-title').textContent,
+      el('dialog-confirm-message').textContent]));
   check('error de registro: #dialog-confirm-op sigue abierto con overlay y body.modal-open',
     el('dialog-confirm-op').hidden === false &&
     el('modal-overlay').classList.contains('active') &&
@@ -865,6 +874,14 @@ function input(id, value) {
     ' overlay=' + el('modal-overlay').classList.contains('active'));
   check('error de registro: #confirm-ok queda rehabilitado para reintentar',
     el('confirm-ok').disabled === false, String(el('confirm-ok').disabled));
+  click('dialog-confirm-ok');
+  check('error de registro: al cerrar el aviso, #dialog-confirm-op sigue visible con overlay y body.modal-open',
+    el('dialog-confirm').hidden === true &&
+    el('dialog-confirm-op').hidden === false &&
+    el('modal-overlay').classList.contains('active') &&
+    documentStub.body.classList.contains('modal-open'),
+    'confirm.hidden=' + el('dialog-confirm').hidden + ' op.hidden=' + el('dialog-confirm-op').hidden +
+    ' overlay=' + el('modal-overlay').classList.contains('active'));
   clearToast();
   click('confirm-ok');
   const mvErrRetry = CT.S.ledger.movements[CT.S.ledger.movements.length - 1];

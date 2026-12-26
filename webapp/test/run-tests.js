@@ -146,30 +146,46 @@ const CT = sandbox.CT;
     // fecha/monto inválidos. En v2 la validación y el mapeo lo hace el motor
     // (CTEngine.migrateLegacyOperations); la app añade cada resultado al
     // ledger como movimiento «legacy» y NUNCA inventa moneda/fechas.
+    // La migración de la app es ATÓMICA: si una op del lote falla en
+    // appendMovement, el libro queda intacto (0 movimientos aplicados).
     localStorage.setItem('consumo_operations', JSON.stringify([
       { fecha: '2026-01-05', origen: 'PEN', destino: 'VES', sale: 100, saleRate: 3.7, entry: 26, entryRate: 14.2, obs: 'a', tercero: false },
       { fecha: '2026-01-06', origen: 'HACK', destino: 'VES', sale: 100, saleRate: 3.7, entry: 26, entryRate: 14.2 },
       { fecha: 'malo', origen: 'PEN', destino: 'VES', sale: 'x', saleRate: 3.7, entry: 26, entryRate: 14.2 }
     ]));
-    const before = CT.S.ledger.movements.length;
+    const ledgerAntes = CT.S.ledger;
+    const before = ledgerAntes.movements.length;
+    const movsAntesJson = JSON.stringify(ledgerAntes.movements);
     CT.migrateLegacy();
     const movs = CT.S.ledger.movements.slice(before).filter(m => m.type === 'legacy');
-    // En v2 la lista blanca/filas inválidas se valida en appendMovement:
-    // la op válida migra; la de moneda fuera de lista (moneda null) y la de
-    // fecha/monto inválidos son rechazadas por el motor, nada se inventa.
-    check('solo la operación válida entra al libro (1 movimiento legacy)', movs.length === 1, String(movs.length));
-    const mv1 = movs[0] || {};
-    check('op válida: sale 100 PEN → entry 26 VES (fecha 2026-01-05)',
-      mv1.out && mv1.out.amount === 100 && mv1.out.currency === 'PEN' &&
-      mv1.in && mv1.in.amount === 26 && mv1.in.currency === 'VES' && mv1.date === '2026-01-05',
-      JSON.stringify(mv1));
-    check('moneda fuera de lista blanca y fecha/monto inválidos: rechazados (nunca se inventan)',
-      !movs.some(m => !m.out || m.out.currency == null || m.date == null), JSON.stringify(movs));
+    check('migración atómica: el lote con ops inválidas no migra ninguna (0 movimientos legacy)',
+      movs.length === 0 && CT.S.ledger === ledgerAntes && CT.S.ledger.movements.length === before &&
+      JSON.stringify(CT.S.ledger.movements) === movsAntesJson,
+      'legacy=' + movs.length + ' movs=' + CT.S.ledger.movements.length + '/' + before);
+    check('el fallo del lote no deja migración parcial ni inventa monedas/fechas',
+      !CT.S.ledger.movements.some(m => m.type === 'legacy'), JSON.stringify(CT.S.ledger.movements.filter(m => m.type === 'legacy')));
     const nBefore = CT.S.ledger.movements.length;
+    CT.migrateLegacy(); // sigue rechazando el mismo lote, sin tocar el libro
+    check('segundo intento del lote inválido: el libro sigue intacto (nada añadido)',
+      CT.S.ledger === ledgerAntes && CT.S.ledger.movements.length === nBefore,
+      String(CT.S.ledger.movements.length - nBefore));
+    check('cadena de hashes del libro sigue íntegra', engine.verifyChain(CT.S.ledger.movements) === true);
+    // Un lote válido sí migra completo (y recién entonces se publica el clon).
+    localStorage.setItem('consumo_operations', JSON.stringify([
+      { fecha: '2026-01-05', origen: 'PEN', destino: 'VES', sale: 100, saleRate: 3.7, entry: 26, entryRate: 14.2, obs: 'a', tercero: false }
+    ]));
+    CT.migrateLegacy();
+    const movsOk = CT.S.ledger.movements.filter(m => m.type === 'legacy');
+    check('lote válido: migra la operación legacy (1 movimiento, fecha/montos preservados)',
+      CT.S.ledger !== ledgerAntes && movsOk.length === 1 &&
+      movsOk[0].out && movsOk[0].out.amount === 100 && movsOk[0].out.currency === 'PEN' &&
+      movsOk[0].in && movsOk[0].in.amount === 26 && movsOk[0].in.currency === 'VES' &&
+      movsOk[0].date === '2026-01-05', JSON.stringify(movsOk));
+    const nDespues = CT.S.ledger.movements.length;
     CT.migrateLegacy(); // idempotente por legacyKey
     check('migración idempotente (segunda pasada añade nada)',
-      CT.S.ledger.movements.length === nBefore, String(CT.S.ledger.movements.length - nBefore));
-    check('cadena de hashes del libro sigue íntegra', engine.verifyChain(CT.S.ledger.movements) === true);
+      CT.S.ledger.movements.length === nDespues, String(CT.S.ledger.movements.length - nDespues));
+    check('cadena de hashes íntegra tras migrar el lote válido', engine.verifyChain(CT.S.ledger.movements) === true);
   } catch (e) { failures++; console.error('  ✗ import/migración: ' + e.message); }
 
   console.log('\n[Test 4] Render de las 5 pestañas con rates.json real');

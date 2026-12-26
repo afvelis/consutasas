@@ -1073,7 +1073,7 @@ try {
   CT.renderTab('casos');
 
   /* ---- registro de la operación ---- */
-  const st = CT.S.ledger;
+  let st = CT.S.ledger;
   const movsBefore = st.movements.length;
   sandbox.document.getElementById('casos-cuenta-in').value = 'peru';
   sandbox.document.getElementById('casos-cuenta-out').value = 'efectivo-ves';
@@ -1658,12 +1658,21 @@ try {
     { fecha: '2025-12-05', origen: 'PEN', destino: 'VES', sale: 100, saleRate: 3.7, entry: 360, entryRate: 1080, obs: 'yape', tercero: true },
     { fecha: 'malo', origen: 'PEN', destino: 'VES', sale: 50, entry: 180 }
   ]));
+  const ledgerPreMigracion = CT.S.ledger;
   CT.migrateLegacy();
-  check('migración v1: 2 movimientos legacy con date preservado/null', (() => {
-    const leg = st.movements.filter(m => m.type === 'legacy');
-    return leg.length === 2 && leg[0].date === '2025-12-05' && leg[1].date === null;
+  /* La migración v1 es atómica: trabaja sobre un clon y recién lo publica en
+   * S.ledger si TODO el lote se aplicó y guardó. El test sigue el libro vigente. */
+  st = CT.S.ledger;
+  check('migración v1: 2 movimientos legacy con date preservado/null (sobre el libro vigente)',
+    st !== ledgerPreMigracion && (() => {
+      const leg = st.movements.filter(m => m.type === 'legacy');
+      return leg.length === 2 && leg[0].date === '2025-12-05' && leg[1].date === null;
+    })());
+  check('migración idempotente (segunda pasada no reemplaza el libro)', (() => {
+    const actual = CT.S.ledger;
+    CT.migrateLegacy();
+    return CT.S.ledger === actual && st.movements.filter(m => m.type === 'legacy').length === 2;
   })());
-  check('migración idempotente', CT.migrateLegacy() === undefined && st.movements.filter(m => m.type === 'legacy').length === 2);
 
   /* ---- hooks de tasas.js (placeholder honesto) ---- */
   CT.switchTab('tasas');
