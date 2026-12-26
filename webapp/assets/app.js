@@ -6686,9 +6686,15 @@
             try {
               var reversal = createReversal(mv);
               if (reversal) {
-                eng.appendMovement(S.ledger, reversal);
+                // `appendMovement` devuelve el movimiento ya anexado (con su seq); la reversa
+                // no lo tiene antes de append, así que el toast usa el retorno.
+                var added = eng.appendMovement(S.ledger, reversal);
+                var newSeq = added && added.seq != null
+                  ? added.seq
+                  : (S.ledger.movements.length ? S.ledger.movements[S.ledger.movements.length - 1].seq : null);
                 eng.save(S.ledger);
-                toast('Reversa de #' + seq + ' registrada (movimiento #' + reversal.seq + ').');
+                toast('Reversa de #' + seq + ' registrada' +
+                  (newSeq != null ? ' (movimiento #' + newSeq + ').' : '.'));
                 // La reversa puede añadir/cambiar alertas de integridad (pata sin cuenta):
                 // mismo refresco global que cualquier otra mutación del libro.
                 afterLedgerMutation();

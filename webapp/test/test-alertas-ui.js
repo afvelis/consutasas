@@ -417,7 +417,9 @@ async function until(fn, ms) {
     st.movements[1].out && st.movements[1].out.account === 'zelle',
     JSON.stringify({ in: st.movements[1].in, out: st.movements[1].out }));
   check('la reversa usa la fecha fija de hoy (2026-01-15)', st.movements[1].date === '2026-01-15', st.movements[1].date);
-  check('toast confirma la reversa', /Reversa de #1 registrada/.test(toastText()), toastText());
+  check('el toast de la reversa dice el movimiento nuevo devuelto por appendMovement',
+    toastText() === 'Reversa de #1 registrada (movimiento #2).', JSON.stringify(toastText()));
+  check('el toast de la reversa no contiene undefined', !/undefined/.test(toastText()), JSON.stringify(toastText()));
 
   const despues = engine.alertasMovimientos(st);
   check('engine reporta 2 movimientos sin cuenta (original #1 y reversa #2)',
