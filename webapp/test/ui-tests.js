@@ -55,6 +55,7 @@ const engine = require('../assets/engine.js');
 const appSrc = fs.readFileSync(path.join(__dirname, '..', 'assets', 'app.js'), 'utf8');
 const engineSrc = fs.readFileSync(path.join(__dirname, '..', 'assets', 'engine.js'), 'utf8');
 const indexSrc = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const buildSrc = fs.readFileSync(path.join(__dirname, '..', 'build.sh'), 'utf8');
 
 let failures = 0, checks = 0;
 function check(name, cond, detail) {
@@ -300,6 +301,30 @@ try {
     /connect-src.*https:\/\/api\.github\.com/.test(indexSrc));
   check('index.html CSP: connect-src incluye el Worker (fuente primaria del snapshot)',
     /connect-src.*https:\/\/consutasas-rates-test\.secrfinanzas\.workers\.dev/.test(indexSrc));
+
+  /* ---- favicon embebido (data URI SVG): sin petición externa a /favicon.ico ---- */
+  const faviconLink = (indexSrc.match(/<link\b[^>]*\brel="icon"[^>]*>/) || [''])[0];
+  const faviconHref = (faviconLink.match(/\bhref="([^"]*)"/) || ['', ''])[1];
+  check('index.html: rel="icon" declarado dentro de <head> (antes de </head>)',
+    faviconLink !== '' && indexSrc.indexOf(faviconLink) > indexSrc.indexOf('<head>') &&
+    indexSrc.indexOf(faviconLink) < indexSrc.indexOf('</head>'),
+    faviconLink);
+  check('favicon: data URI image/svg+xml (sin favicon externo ni /favicon.ico)',
+    /^data:image\/svg\+xml,/.test(faviconHref) &&
+    !/favicon\.(ico|svg|png)/i.test(indexSrc) &&
+    (indexSrc.match(/<link\b[^>]*\brel="[^"]*icon[^"]*"[^>]*>/g) || []).length === 1,
+    faviconHref.slice(0, 80));
+  let faviconSvg = '';
+  try {
+    faviconSvg = decodeURIComponent(faviconHref.slice('data:image/svg+xml,'.length));
+  } catch (e) { faviconSvg = ''; }
+  check('favicon: el data URI decodifica a un SVG válido con fondo #0f1420 y símbolo azul',
+    /^<svg\b[^>]*xmlns="http:\/\/www\.w3\.org\/2000\/svg"[^>]*>[\s\S]*<\/svg>$/.test(faviconSvg) &&
+    /fill="#0f1420"/.test(faviconSvg) && /stroke="#4da3ff"/.test(faviconSvg),
+    faviconSvg);
+  check('build.sh conserva la línea del favicon al reescribir index.html (sed solo toca styles.css y app.js)',
+    /index\.html > dist\/index\.html/.test(buildSrc) &&
+    !/assets\/styles\.css|assets\/app\.js/.test(faviconLink), faviconLink);
 
   /* ---- pestañas ---- */
   CT.switchTab('cuentas');
