@@ -532,6 +532,20 @@ export default {
       if (result.ok) {
         return jsonResponse({ ok: true, dispatched: true, status: result.status });
       }
+      // 401 de GitHub: el PAT venció (caduca a los 90 días) o se revocó. Se responde
+      // 502 —el fallo es del Worker contra GitHub, no del cliente— con un error
+      // accionable en vez del texto crudo de GitHub.
+      if (result.status === 401) {
+        return jsonResponse(
+          {
+            ok: false,
+            status: result.status,
+            error: 'token_expired',
+            message: 'El token GH_TOKEN de GitHub expiró o es inválido. Renová el PAT y actualizá el secret GH_TOKEN del Worker.',
+          },
+          { status: 502 }
+        );
+      }
       // Sin status de GitHub (red/timeout) se responde 502; si lo hay, se refleja para no ocultarlo.
       const status = typeof result.status === 'number' && result.status >= 400 ? result.status : 502;
       return jsonResponse({ ok: false, status: result.status, error: result.error }, { status });

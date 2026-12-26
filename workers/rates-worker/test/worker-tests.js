@@ -457,6 +457,30 @@ async function main() {
       usarCaches(null);
     }
   });
+
+  // ============================================================
+  // 16) GitHub responde 401 en el dispatch → 502 token_expired
+  // ============================================================
+  console.log('[Caso 16] dispatch con 401 de GitHub → 502 token_expired');
+  await caso('responde 502 con error token_expired y mensaje accionable', async () => {
+    stubFetch([
+      {
+        match: function (u) { return u === RUNS_URL; },
+        reply: reply({ workflow_runs: [{ id: 13, status: 'completed' }] }),
+      },
+      {
+        match: function (u) { return u === DISPATCH_URL; },
+        reply: reply({ message: 'Bad credentials' }, { status: 401 }),
+      },
+    ]);
+    const { res, json } = await pedir('/refresh', { method: 'POST', headers: { Origin: ORIGIN_PROD } });
+    assert(res.status === 502, 'status=' + res.status);
+    assert(json.ok === false, 'ok=' + json.ok);
+    assert(json.error === 'token_expired', 'error=' + json.error);
+    assert(/Renová el PAT/.test(json.message || ''), 'message=' + json.message);
+    assert(json.status === 401, 'status de GitHub=' + json.status);
+    assert(llamadasA(DISPATCH_URL).length === 1, 'dispatches=' + llamadasA(DISPATCH_URL).length);
+  });
 }
 
 main().then(function () {

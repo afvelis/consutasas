@@ -1,0 +1,9 @@
+name = "consutasas-sync"
+main = "src/index.js"
+compatibility_date = "2026-11-24"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "consutasas-ledger"
+database_id = "a08541eb-493d-44ff-a499-4d4b554fd230"

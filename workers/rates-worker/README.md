@@ -12,7 +12,7 @@ Motivo del proxy: el navegador no puede saltarse el CDN de `raw.githubuserconten
 - `GET /debug/sources` → diagnóstico de las 4 fuentes fijas (`bcv`, `dolarapi-dolares`, `dolarapi-euros`, `frankfurter-eur-usd`), con `ok`, `status`, `ms`, `preview` (primeros 300 chars) y error por cada una. Timeout de 8s por fuente (incluye la lectura del body). No expone secretos ni URLs controladas por el usuario.
 - `GET /debug/p2p` → diagnóstico de 4 pruebas fijas P2P en VES (`binance-buy`, `binance-sell`, `bybit-buy`, `bybit-sell`), mismas métricas y timeout de 8s que `/debug/sources`. Payloads cablados desde `scripts/build_rates.py` (Binance: POST JSON `tradeType` BUY/SELL; Bybit: POST form-urlencoded `side` "1"/"0", page 1, rows/size 20). Sin parámetros de usuario.
 - `GET /debug/gh` → diagnóstico de alcanzabilidad de `api.github.com` desde el Worker, con 2 pruebas fijas: `gh-repo` (`GET https://api.github.com/repos/afvelis/consutasas`, esperado 200) y `gh-dispatch-probe` (`POST .../actions/workflows/rates.yml/dispatches` **sin token**, esperado 401). Mismas métricas y timeout de 8s que `/debug/sources`. No usa secretos.
-- `POST /refresh` → dispara `workflow_dispatch` del workflow `rates.yml` (ref `main`) en `afvelis/consutasas` y responde `{ok:true, dispatched:true, status:204}` si GitHub acepta el dispatch, o `{ok:false, status:<n>, error:<texto>}` si falla (sin status de GitHub — red/timeout — responde 502). **Dedupe**: antes consulta `runs?per_page=1`; si el último run está en `queued`, `in_progress`, `requested`, `waiting` o `pending` no dispara y responde `{ok:true, skipped:'en curso', run_status:<status>, run_id:<id>}` (200), porque ese run ya publica el ciclo que se espera. **Requiere el secret `GH_TOKEN`** en el Worker: un fine-grained PAT con permiso `Actions: write` sobre el repo `afvelis/consutasas`. Sin el secret responde 500 `{ok:false, error:'missing_secret', ...}`. Antes de consultar GitHub aplica dos defensas (ver [Defensas de `/refresh`](#defensas-de-refresh)).
+- `POST /refresh` → dispara `workflow_dispatch` del workflow `rates.yml` (ref `main`) en `afvelis/consutasas` y responde `{ok:true, dispatched:true, status:204}` si GitHub acepta el dispatch, o `{ok:false, status:<n>, error:<texto>}` si falla (sin status de GitHub — red/timeout — responde 502). Si GitHub responde **401** (PAT vencido o revocado) responde **502** `{ok:false, status:401, error:'token_expired', message:'El token GH_TOKEN de GitHub expiró o es inválido. Renová el PAT y actualizá el secret GH_TOKEN del Worker.'}`; ver [Renovación del GH_TOKEN](#renovación-del-ghtoken-caduca-a-los-90-días). **Dedupe**: antes consulta `runs?per_page=1`; si el último run está en `queued`, `in_progress`, `requested`, `waiting` o `pending` no dispara y responde `{ok:true, skipped:'en curso', run_status:<status>, run_id:<id>}` (200), porque ese run ya publica el ciclo que se espera. **Requiere el secret `GH_TOKEN`** en el Worker: un fine-grained PAT con permiso `Actions: write` sobre el repo `afvelis/consutasas`. Sin el secret responde 500 `{ok:false, error:'missing_secret', ...}`. Antes de consultar GitHub aplica dos defensas (ver [Defensas de `/refresh`](#defensas-de-refresh)).
 - `OPTIONS *` → 204 (CORS preflight, permite `GET, POST`)
 - Cualquier otra ruta → 404 JSON
 
@@ -65,6 +65,23 @@ Prueba:
 curl -s https://consutasas-rates-test.<tu-subdominio>.workers.dev/health
 curl -s https://consutasas-rates-test.<tu-subdominio>.workers.dev/rates.json
 ```
+
+## Renovación del GH_TOKEN (caduca a los 90 días)
+
+Los fine-grained PAT de GitHub **caducan a los 90 días** (o antes si se revocan). Cuando eso pasa, `POST /refresh` deja de poder disparar el workflow y responde:
+
+```json
+{ "ok": false, "status": 401, "error": "token_expired", "message": "El token GH_TOKEN de GitHub expiró o es inválido. Renová el PAT y actualizá el secret GH_TOKEN del Worker." }
+```
+
+con HTTP 502 (el fallo es del Worker contra GitHub, no del cliente). El snapshot publicado (`GET /rates.json`) sigue sirviéndose: solo se rompe el disparo manual.
+
+Cómo renovarlo:
+
+1. GitHub → **Settings → Developer settings → Fine-grained personal access tokens** → el PAT del Worker → **Regenerate token** (o crea uno nuevo con `Actions: write` sobre `afvelis/consutasas` y fecha de caducidad lo más lejana posible).
+2. Actualiza el secret del Worker: `cd workers/rates-worker && npx wrangler secret put GH_TOKEN` (o dashboard → Worker → **Settings → Variables and Secrets**).
+3. No hace falta redeploy: el secret queda disponible en la siguiente petición. Comprueba con `curl -X POST -H 'Origin: https://afvelis.github.io' https://<worker>/refresh` → `{ok:true, dispatched:true, ...}`.
+4. Nunca pegues el PAT en chats, issues o PRs.
 
 ## Seguridad
 
